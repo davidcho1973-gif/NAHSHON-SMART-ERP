@@ -1,3 +1,12 @@
+## Cowork (Claude) — 2026-11-08 마감 공정 보드 (Closeout board)
+- 요청: 건축·토목·전기·배관·덕트를 11/25 까지 마무리 — 공종별 담당자가 진척률을 적는 새 도구. 오너가 기존 WBS 와 별개의 도구를 명시적으로 원함.
+- 설계 원칙: 공종 % 를 담당자가 직접 적게 하면 근거 없는 숫자가 되고 마감 직전 90% 에서 멈춘다. 관리자가 남은 일을 항목(비중 포함)으로 쪼개고, 책임자는 항목별 % 만 적는다. 공종 % 는 저장하지 않고 항목에서 매번 계산(같은 사실을 두 곳에 두지 않음).
+- 새 표 4개(`closeout_plans/trades/items/progress_logs`, 전부 `site_id` 스코프), `App\Services\Closeout\CloseoutService`, 화면 `public/js/admin-closeout.js`(AdminUI 위), 사이드바·휴대폰 타일·사용 설명서 GUIDE 53.
+- 보드 계산: 남은 근무일(현장 WorkCalendar — 휴일·주 작업일), 하루 필요 %p, 최근 7일 실제 %p/일, 예상 완료일, 상태(완료/마감 안/지연 예상/7일 진척 없음/마감 지남), 오늘 미보고 공종, 막힌 항목. 변동 없는 보고도 이력으로 남겨 «미보고» 가 정확하게 함. 진척 하향은 이유 필수.
+- 권한: 계획·항목·책임자 지정 = `AccessPolicy::canManageSite`, 보고 = 그 공종 책임자 또는 관리자, 전부 현장 접근(`AiInformationAccess::canUseSite`) 확인. job_endpoints 에 `progress` 모듈로 등록.
+- 공유 파일 변경: `SmartCompanyData`(디스패치 8줄), `config/job_endpoints.php`, `index.blade.php`(메뉴·스크립트), 설명서. WBS 파일은 건드리지 않음.
+- 시험: `tests/Feature/CloseoutBoardTest.php`(6건). 로컬 PHP 가 8.3 이라(저장소는 8.4 필요, 8.4 내려받기는 네트워크 정책상 차단) 서버 시험은 GitHub CI 에서 확인.
+
 ## CODEX — 2026-10-25 Precision overlay drafting and boundary editing
 - Root cause: native CAD numeric/inference tools were not shared with overlay gestures, and overlay storage had no parametric arc/Bezier contract. Add exact affine arcs/sectors and cubic curves across validation, picking, drawing, measurements, revisions, recovery and print; retain source CAD bytes and the native editing workflows. The owner explicitly requested implementation and deployment.
 - Add endpoint/midpoint/center/intersection/guide snapping, direction locks, live numeric entry, three arc construction modes, sectors, tangent curve arrows, cubic control grips, rotated/rounded rectangles and capsules. Keep ordinary selection and basic shapes first in the palette. Large-coordinate curve picking solves stationary distances instead of approximating a curve with fixed chords; length uses bounded adaptive integration.

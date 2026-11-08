@@ -56,6 +56,7 @@ use App\Services\Attendance\SiteWifiService;
 use App\Services\AttendanceQrService;
 use App\Services\Auth\ManagerInvitationService;
 use App\Services\CommandCenter\ConstructionCommandCenterService;
+use App\Services\Closeout\CloseoutService;
 use App\Services\DashboardService;
 use App\Services\DocumentExpiryService;
 use App\Services\Drawings\DrawingMarkService;
@@ -194,6 +195,17 @@ class SmartCompanyData
             'api_setMySiteGeofence' => self::setMySiteGeofence($args[0] ?? null, $args[1] ?? null, $args[2] ?? null, $args[3] ?? null),
             'api_getGeofenceSites' => self::getGeofenceSites(),
             'api_suggestSiteGeofence' => self::suggestSiteGeofence($args[0] ?? null),
+
+            // 마감 공정 보드 — 공종별 마감 진척. 권한은 서비스 안에서 판단한다
+            // (계획·항목은 현장 관리자, 진척 보고는 그 공종 책임자).
+            'api_getCloseoutBoard' => app(CloseoutService::class)->board($siteId, $args[0] ?? null),
+            'api_saveCloseoutPlan' => app(CloseoutService::class)->savePlan(is_array($args[0] ?? null) ? $args[0] : []),
+            'api_saveCloseoutTrade' => app(CloseoutService::class)->saveTrade($args[0] ?? null, is_array($args[1] ?? null) ? $args[1] : []),
+            'api_addCloseoutItems' => app(CloseoutService::class)->addItems($args[0] ?? null, (string) ($args[1] ?? '')),
+            'api_saveCloseoutItem' => app(CloseoutService::class)->saveItem(is_array($args[0] ?? null) ? $args[0] : []),
+            'api_deleteCloseoutItem' => app(CloseoutService::class)->deleteItem($args[0] ?? null),
+            'api_reportCloseoutProgress' => app(CloseoutService::class)->report($args[0] ?? null, is_array($args[1] ?? null) ? $args[1] : []),
+            'api_getCloseoutHistory' => app(CloseoutService::class)->history($args[0] ?? null),
 
             // 장비 사용 점검 — QR 로 들어온 기록을 보고, 못 쓰게 세워 둔 장비를 풀고,
             // 질문지를 고친다.

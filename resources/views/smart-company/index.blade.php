@@ -54,6 +54,7 @@
     <script src="{{ asset('js/admin-org.js') }}?v={{ filemtime(public_path('js/admin-org.js')) }}" defer></script>
     <script src="{{ asset('js/admin-messenger.js') }}?v={{ filemtime(public_path('js/admin-messenger.js')) }}" defer></script>
     <script src="{{ asset('js/admin-dailyreport.js') }}?v={{ filemtime(public_path('js/admin-dailyreport.js')) }}" defer></script>
+    <script src="{{ asset('js/admin-closeout.js') }}?v={{ filemtime(public_path('js/admin-closeout.js')) }}" defer></script>
     <script src="{{ asset('js/admin-equipment-checks.js') }}?v={{ filemtime(public_path('js/admin-equipment-checks.js')) }}" defer></script>
     <script src="{{ asset('js/admin-correspondence.js') }}?v={{ filemtime(public_path('js/admin-correspondence.js')) }}" defer></script>
     <script src="{{ asset('js/smart-language.js') }}?v={{ filemtime(public_path('js/smart-language.js')) }}" defer></script>
@@ -182,6 +183,9 @@
                 <i class="ph ph-calendar-check" style="color:#16a34a"></i><span>공정 관리</span>
               </li>
             <ul class="nav-sub" data-sub="g-site">
+              <li class="nav-item nav-child" data-view="closeout" id="nav-closeout">
+                <i class="ph ph-flag-checkered" style="color:#dc2626"></i><span>마감 공정 보드</span>
+              </li>
               <li class="nav-item nav-child" data-view="section-drawings" id="nav-section-drawings">
                 <i class="ph ph-map-trifold" style="color:#0891b2"></i><span>공정별 도면</span>
               </li>
@@ -380,6 +384,7 @@
           <button class="mobile-more-tile" type="button" data-mobile-view="dashboard"><i class="ph ph-squares-four"></i><span>대시보드</span></button>
           <button class="mobile-more-tile" type="button" data-mobile-view="command"><i class="ph ph-command"></i><span>AI 현장 지휘실</span></button>
           <button class="mobile-more-tile" type="button" data-mobile-view="alerts"><i class="ph ph-bell-ringing"></i><span>알림</span></button>
+          <button class="mobile-more-tile" type="button" data-mobile-view="closeout"><i class="ph ph-flag-checkered"></i><span>마감 공정 보드</span></button>
           <button class="mobile-more-tile" type="button" data-mobile-view="week-board"><i class="ph ph-calendar-check"></i><span>공정 관리 (작업판)</span></button>
           <button class="mobile-more-tile" type="button" data-mobile-view="section-drawings"><i class="ph ph-map-trifold"></i><span>공정별 도면</span></button>
           <button class="mobile-more-tile" type="button" data-mobile-view="wbs"><i class="ph ph-tree-structure"></i><span>정식 공정표</span></button>
@@ -1401,7 +1406,7 @@
       const authenticatedAccount = @json($authUser);
       // 별도 스크립트 블록(출퇴근 모달 등)에서도 참조할 수 있도록 전역 노출.
       window.authenticatedAccount = authenticatedAccount;
-      const jobViewModules={'week-board':'progress','section-drawings':'progress',wbs:'progress',opsroom:'reports','daily-report':'reports',correspondence:'reports',safety:'safety','attendance-logs':'attendance',hr:'people','employee-admin':'people','applicant-admin':'people','access-control':'system',payroll:'payroll','pay-profiles':'payroll',inventory:'materials','purchase-requests':'purchasing','material-receipts':'materials','item-master':'materials','equipment-checks':'materials',boq:'progress',vendors:'purchasing',vehicle:'office',housing:'office',finance:'finance','billing-admin':'contracts','document-hub':'documents',docs:'documents','email-ai':'documents','contract-admin':'contracts',submittals:'progress','crew-setup':'system','kakao-reminders':'system','site-admin':'system','org-settings':'system','messenger-admin':'system',messenger:'messages',command:'reports'};
+      const jobViewModules={'week-board':'progress',closeout:'progress','section-drawings':'progress',wbs:'progress',opsroom:'reports','daily-report':'reports',correspondence:'reports',safety:'safety','attendance-logs':'attendance',hr:'people','employee-admin':'people','applicant-admin':'people','access-control':'system',payroll:'payroll','pay-profiles':'payroll',inventory:'materials','purchase-requests':'purchasing','material-receipts':'materials','item-master':'materials','equipment-checks':'materials',boq:'progress',vendors:'purchasing',vehicle:'office',housing:'office',finance:'finance','billing-admin':'contracts','document-hub':'documents',docs:'documents','email-ai':'documents','contract-admin':'contracts',submittals:'progress','crew-setup':'system','kakao-reminders':'system','site-admin':'system','org-settings':'system','messenger-admin':'system',messenger:'messages',command:'reports'};
       function jobViewAllowed(view){return !authenticatedAccount.job_role || authenticatedAccount.raw_role==='super_admin' || ['dashboard','my-attendance','alerts','account-profile','account-update-profile','account-ui-settings','account-password'].includes(view) || (authenticatedAccount.job_permissions && (authenticatedAccount.job_permissions[jobViewModules[view]]||[]).includes('view'));}
       if(authenticatedAccount.job_role && authenticatedAccount.raw_role!=='super_admin')document.querySelectorAll('[data-view]').forEach(function(el){if(!jobViewAllowed(el.dataset.view))el.hidden=true;});
 
@@ -1504,6 +1509,7 @@
         'correspondence': { title: '서신 원장', render: function () { return window.AdminCorrespondence.render(); } },
         'access-control': { title: '계정 · 권한 관리', render: function () { return window.AdminAccess.render(); } },
         'attendance-logs': { title: '출퇴근 기록', render: function () { return window.AdminAttendance.render(); } },
+        'closeout': { title: '마감 공정 보드', render: function () { return window.AdminCloseout.render(); } },
         'week-board': { title: '공정 관리 — 이번 주 작업판', render: function () { return window.AdminWeekBoard.render(); } },
         'section-drawings': { title: '공정별 도면', render: function () { return window.AdminSectionDrawings.render(); } },
         'material-receipts': { title: '자재 입고', render: function () { return window.AdminMaterialReceipts.render(); } },
