@@ -77,4 +77,9 @@ test('chat installation provides iPhone and manual fallback without mistaking di
     assert.equal(run.element('chat-install-dialog').open, true);
     assert.equal(run.element('chat-install-manual').hidden, false);
     assert.equal(run.app.installed(), false);
+
+    const translated = installer({ standalone: true });
+    translated.element('chat-install-dialog').dataset = { installedText: 'Está usando la app.', readyText: 'Instalar app' };
+    translated.app.show();
+    assert.equal(translated.element('chat-install-summary').textContent, 'Está usando la app.');
 });

@@ -93,8 +93,9 @@ class AccessPolicyTest extends TestCase
 
     public function test_a_partner_manager_cannot_reach_other_companies_people(): void
     {
-        $this->employee($this->partner, 'Mine');
-        $this->employee($this->rival, 'Theirs');
+        // Both contacts can use chat; only the company boundary must exclude Theirs.
+        $this->user($this->employee($this->partner, 'Mine'), 'foreman');
+        $this->user($this->employee($this->rival, 'Theirs'), 'foreman');
         $manager = $this->user($this->employee($this->partner, 'PM2'), 'vendor_admin', 'all_sites');
 
         $names = app(CommunicationService::class)

@@ -1,11 +1,11 @@
-<nav class="chat-rail" aria-label="메신저 메뉴">
-    <a class="chat-brand" href="{{ route('communication.index') }}" aria-label="나손 메신저">N<span></span></a>
+<nav class="chat-rail" aria-label="{{ __('메신저 메뉴') }}">
+    <a class="chat-brand" href="{{ route('communication.index') }}" aria-label="{{ \App\Support\Org::name() }} {{ __('메신저') }}">{{ mb_substr(\App\Support\Org::shortName(), 0, 1) }}<span></span></a>
     <a class="rail-link {{ request()->routeIs('communication.index', 'communication.show') ? 'active' : '' }}" href="{{ route('communication.index') }}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H4v-8a8 8 0 0 1 16 0Z"/><path d="M8 10h8M8 14h5"/></svg><span>대화</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H4v-8a8 8 0 0 1 16 0Z"/><path d="M8 10h8M8 14h5"/></svg><span>{{ __('대화') }}</span>
     </a>
-    <a class="rail-link" href="{{ route('communication.activity') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v6l2 3H4l2-3V9ZM10 21h4"/></svg><span>활동</span></a>
-    <a class="rail-link" href="{{ route('communication.search') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>검색</span></a>
+    <a class="rail-link" href="{{ route('communication.activity') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v6l2 3H4l2-3V9ZM10 21h4"/></svg><span>{{ __('활동') }}</span></a>
+    <a class="rail-link" href="{{ route('communication.search') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>{{ __('검색') }}</span></a>
     <div class="rail-spacer"></div>
-    <button class="rail-link" type="button" onclick="window.ChatInstall?.show()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4M12 6v8m-3-3 3 3 3-3"/></svg><span>앱 설치</span></button>
-    <a class="rail-profile" href="{{ route('attendance-app.index') }}" title="내 개인앱">{{ mb_substr($employee?->name ?? $user->name, 0, 1) }}</a>
+    <button class="rail-link" type="button" onclick="window.ChatInstall?.show()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4M12 6v8m-3-3 3 3 3-3"/></svg><span>{{ __('앱 설치') }}</span></button>
+    <a class="rail-profile" href="{{ route('attendance-app.index') }}" title="{{ __('내 개인앱') }}">{{ mb_substr($employee?->name ?? $user->name, 0, 1) }}</a>
 </nav>

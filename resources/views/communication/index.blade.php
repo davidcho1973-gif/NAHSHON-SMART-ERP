@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ \App\Support\Org::name() }} 메신저</title>
+    <title>{{ \App\Support\Org::name() }} {{ __('메신저') }}</title>
     @include('partials.field-app-theme')
     @include('partials.chat-app-meta')
     <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
@@ -14,8 +14,8 @@
     @include('communication.partials.rail')
     <div class="app field-shell">
         <header class="field-header"><div class="top">
-            <div><div class="chat-eyebrow">NAHSHON · WORK TOGETHER</div><h1>우리의 대화, 하나의 공간.</h1><div class="who">{{ $employee?->name ?? $user->name }} · {{ \App\Support\Org::name() }}</div></div>
-            <div class="header-actions"><button type="button" id="push-bell" class="icon-btn" hidden aria-label="알림 설정">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">앱 설치</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ 새 대화방</button>@endif</div>
+            <div><div class="chat-eyebrow">{{ \App\Support\Org::shortName() }} · WORK TOGETHER</div><h1>{{ __('우리의 대화, 하나의 공간.') }}</h1><div class="who">{{ $employee?->name ?? $user->name }} · {{ \App\Support\Org::name() }}</div></div>
+            <div class="header-actions"><button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
         </div></header>
         <main class="field-content">
             <div class="pad">@include('partials.push-optin')</div>
@@ -23,33 +23,33 @@
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif
             <div class="chat-dashboard"><section>
                 <div class="shortcuts">
-                    <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">활동 @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
-                    <a class="shortcut" id="link-search" href="{{ route('communication.search') }}">메시지 · 파일 검색</a>
-                    <a class="shortcut" id="link-browse" href="{{ route('communication.browse') }}">방 찾기</a>
+                    <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">{{ __('활동') }} @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
+                    <a class="shortcut" id="link-search" href="{{ route('communication.search') }}">{{ __('메시지 · 파일 검색') }}</a>
+                    <a class="shortcut" id="link-browse" href="{{ route('communication.browse') }}">{{ __('방 찾기') }}</a>
                 </div>
                 @if($canManageRooms)
-                    <div id="new-room" class="chat-card" hidden><h2>새 대화방</h2>
+                    <div id="new-room" class="chat-card" hidden><h2>{{ __('새 대화방') }}</h2>
                         <form method="POST" action="{{ route('communication.room.store') }}" class="chat-form">@csrf
-                            <label>방 이름<input name="name" maxlength="255" value="{{ old('name') }}" placeholder="예: 자재 구매 · 입고" required></label>
-                            <label>공개 범위<select name="type"><option value="group">비공개 · 초대한 사람만</option><option value="topic">주제방 · 같은 회사에서 참여</option></select></label>
-                            @if($siteOptions->isNotEmpty())<label>현장<select name="site_id"><option value="">현장 지정 안 함</option>@foreach($siteOptions as $option)<option value="{{ $option->id }}">{{ $option->code }} · {{ $option->name }}</option>@endforeach</select></label>@endif
-                            <label>설명<input name="description" maxlength="500" placeholder="이 방에서 나눌 이야기 (선택)"></label>
-                            <div class="chat-form-actions"><button type="button" id="new-room-cancel" class="chat-secondary">취소</button><button type="submit" class="chat-primary">만들기</button></div>
+                            <label>{{ __('방 이름') }}<input name="name" maxlength="255" value="{{ old('name') }}" placeholder="{{ __('예: 자재 구매 · 입고') }}" required></label>
+                            <label>{{ __('공개 범위') }}<select name="type"><option value="group">{{ __('비공개 · 초대한 사람만') }}</option><option value="topic">{{ __('주제방 · 같은 회사에서 참여') }}</option></select></label>
+                            @if($siteOptions->isNotEmpty())<label>{{ __('현장') }}<select name="site_id"><option value="">{{ __('현장 지정 안 함') }}</option>@foreach($siteOptions as $option)<option value="{{ $option->id }}">{{ $option->code }} · {{ $option->name }}</option>@endforeach</select></label>@endif
+                            <label>{{ __('설명') }}<input name="description" maxlength="500" placeholder="{{ __('이 방에서 나눌 이야기 (선택)') }}"></label>
+                            <div class="chat-form-actions"><button type="button" id="new-room-cancel" class="chat-secondary">{{ __('취소') }}</button><button type="submit" class="chat-primary">{{ __('만들기') }}</button></div>
                         </form>
                     </div>
                 @endif
-                <div class="chat-section-title">내 대화방 <small>{{ $rooms->count() }}개</small></div>
-                <label class="room-filter"><input type="search" data-room-filter placeholder="대화방 이름으로 찾기" aria-label="대화방 이름으로 찾기"></label>
+                <div class="chat-section-title">{{ __('내 대화방') }} <small>{{ __(':count개', ['count' => $rooms->count()]) }}</small></div>
+                <label class="room-filter"><input type="search" data-room-filter placeholder="{{ __('대화방 이름으로 찾기') }}" aria-label="{{ __('대화방 이름으로 찾기') }}"></label>
             <section class="rooms">
                 @php
                     $typeLabels = [
-                        'site_announcement' => '공지',
-                        'site_chat' => '현장',
-                        'site_ops' => '상황실',
-                        'company' => '회사',
-                        'team' => '팀',
-                        'topic' => '주제',
-                        'group' => '비공개',
+                        'site_announcement' => __('공지'),
+                        'site_chat' => __('현장'),
+                        'site_ops' => __('상황실'),
+                        'company' => __('회사'),
+                        'team' => __('팀'),
+                        'topic' => __('주제'),
+                        'group' => __('비공개'),
                         'direct' => '1:1',
                     ];
                 @endphp
@@ -66,8 +66,8 @@
                             ? mb_substr($label, 0, 2)
                             : mb_strtoupper(mb_substr($label, 0, 2));
                         $preview = $latest?->removed_at
-                            ? '삭제된 메시지입니다.'
-                            : ($latest?->body ? \Illuminate\Support\Str::limit($latest->body, 40) : ($room->description ?: '새 메시지가 없습니다.'));
+                            ? __('삭제된 메시지입니다.')
+                            : ($latest?->body ? \Illuminate\Support\Str::limit($latest->body, 40) : ($room->description ?: __('새 메시지가 없습니다.')));
                     @endphp
                     <a class="room" data-room-label="{{ $label }}" href="{{ route('communication.show', ['room' => $room]) }}">
                         <div class="{{ $faceClass }}">{{ $initial }}</div>
@@ -97,20 +97,20 @@
             </section>
 
 
-                <p id="room-filter-empty" class="empty" hidden>일치하는 대화방이 없습니다.</p>
+                <p id="room-filter-empty" class="empty" hidden>{{ __('일치하는 대화방이 없습니다.') }}</p>
             </section><aside class="chat-aside">
-                <div class="chat-card chat-install-card"><div class="chat-eyebrow">ALWAYS WITH YOUR TEAM</div><h2>현장에서도, 사무실에서도.</h2><p>휴대폰 홈 화면에서 바로 대화하고<br>새 메시지는 알림으로 확인하세요.</p><button class="chat-primary" type="button" onclick="window.ChatInstall?.show()">휴대폰에 설치하기 ↗</button></div>
+                <div class="chat-card chat-install-card"><div class="chat-eyebrow">ALWAYS WITH YOUR TEAM</div><h2>{{ __('현장에서도, 사무실에서도.') }}</h2><p>{{ __('휴대폰 홈 화면에서 바로 대화하고 새 메시지는 알림으로 확인하세요.') }}</p><button class="chat-primary" type="button" onclick="window.ChatInstall?.show()">{{ __('휴대폰에 설치하기') }} ↗</button></div>
                 @if($employee)
-                <div class="chat-card"><h2>동료에게 바로 대화</h2>
-                    <form class="picker" method="GET" action="{{ route('communication.index') }}"><input type="search" name="people" value="{{ $peopleSearch }}" placeholder="직원 이름 검색 후 Enter" aria-label="직원 이름 검색"></form>
+                <div class="chat-card"><h2>{{ __('동료에게 바로 대화') }}</h2>
+                    <form class="picker" method="GET" action="{{ route('communication.index') }}"><input type="search" name="people" value="{{ $peopleSearch }}" placeholder="{{ __('직원 이름 검색 후 Enter') }}" aria-label="{{ __('직원 이름 검색') }}"></form>
                     @forelse($dmCandidates as $candidate)
                         <div class="cand"><span>{{ $candidate->name }}<small>{{ $candidate->role ?? $candidate->site?->name ?? '' }}</small></span>
-                            <form method="POST" action="{{ route('communication.direct.start') }}">@csrf<input type="hidden" name="employee_id" value="{{ $candidate->id }}"><button type="submit">대화</button></form>
+                            <form method="POST" action="{{ route('communication.direct.start') }}">@csrf<input type="hidden" name="employee_id" value="{{ $candidate->id }}"><button type="submit">{{ __('대화') }}</button></form>
                         </div>
-                    @empty<p>검색 가능한 동료가 없습니다.</p>@endforelse
+                    @empty<p>{{ __('검색 가능한 동료가 없습니다.') }}</p>@endforelse
                 </div>
                 @endif
-                <a class="chat-secondary" href="{{ route('attendance-app.index') }}">내 개인앱으로 이동 ↗</a>
+                <div class="header-actions"><a class="chat-secondary" href="{{ route('attendance-app.index', ['tab' => 'work']) }}">{{ __('근무') }} ↗</a><a class="chat-secondary" href="{{ route('attendance-app.index', ['tab' => 'me']) }}">{{ __('나') }} ↗</a></div>
             </aside></div>
         </main>
     </div>

@@ -16,7 +16,8 @@
         document.getElementById('chat-install-ios').hidden = installed() || !!deferred || !ios;
         document.getElementById('chat-install-manual').hidden = installed() || !!deferred || ios;
         document.getElementById('chat-install-summary').textContent = installed()
-            ? '홈 화면 앱으로 실행 중입니다.' : '홈 화면에서 바로 대화를 여세요.';
+            ? (dialog.dataset?.installedText || '홈 화면 앱으로 실행 중입니다.')
+            : (dialog.dataset?.readyText || '홈 화면에서 바로 대화를 여세요.');
     }
     function show() {
         paint();
