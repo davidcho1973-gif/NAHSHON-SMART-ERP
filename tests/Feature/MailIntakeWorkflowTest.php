@@ -158,6 +158,17 @@ class MailIntakeWorkflowTest extends TestCase
         $this->assertDatabaseMissing('knowledge_facts', ['intelligent_document_id' => $doc->id]);
     }
 
+    public function test_analysis_is_queued_once_on_the_dedicated_mail_queue(): void
+    {
+        $doc = $this->ingest();
+        Bus::fake();
+        $this->actingAs($this->owner)->postJson('/email-ai/documents/'.$doc->id.'/analyze')->assertStatus(202);
+        $this->postJson('/email-ai/documents/'.$doc->id.'/analyze')->assertStatus(202);
+        Bus::assertDispatchedTimes(\App\Jobs\AnalyzeIntelligentDocumentJob::class, 1);
+        Bus::assertDispatched(\App\Jobs\AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->documentId === $doc->id && $job->queue === 'mail-intake' && $job->connection === 'database');
+        $this->assertSame('private', $doc->fresh()->access_level);
+    }
+
     public function test_archive_does_not_claim_success_when_remote_bytes_differ(): void
     {
         $doc = $this->ingest();

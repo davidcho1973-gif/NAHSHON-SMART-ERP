@@ -88,17 +88,19 @@ class MailIntakeController extends Controller
     {
         $this->own($request, $document);
         abort_unless($document->access_level === 'private', 409, '공유를 해제한 뒤 재분석해 주세요.');
-        Cache::lock('mail-analysis:'.$document->id, 600)->block(1, function () use ($document): void {
-            $document->refresh();
+        DB::transaction(function () use ($document): void {
+            \App\Models\EmailThread::whereKey($document->email_thread_id)->lockForUpdate()->firstOrFail();
+            $document = IntelligentDocument::whereKey($document->id)->lockForUpdate()->firstOrFail();
+            abort_unless($document->access_level === 'private', 409, '공유 상태가 바뀌었습니다. 새로고침해 주세요.');
             abort_if($document->ai_status === 'analyzing', 409, '현재 분석 중입니다.');
-            $document->update(['ai_status' => 'queued', 'ai_error' => null]);
-            // One selected document, no persistent queue worker and no unrelated queued jobs.
-            AnalyzeIntelligentDocumentJob::dispatchSync($document->id);
+            if ($document->ai_status === 'queued' && ! empty($document->ai_payload['mail_analysis_requested'])) return;
+            $payload = (array) $document->ai_payload;
+            $payload['mail_analysis_requested'] = now()->toIso8601String();
+            $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
+            // Dedicated finite worker consumes only explicitly requested mail jobs; existing stopped queues stay untouched.
+            AnalyzeIntelligentDocumentJob::dispatch($document->id)->onConnection('database')->onQueue('mail-intake')->afterCommit();
         });
-        $document->refresh();
-        return response()->json(['success' => in_array($document->ai_status, ['ready', 'review_required']),
-            'message' => in_array($document->ai_status, ['ready', 'review_required']) ? '개인 분석을 완료했습니다. 요약을 확인해 주세요.' : '분석을 완료하지 못했습니다. 원본은 보존되어 있습니다.',
-            'status' => $document->ai_status]);
+        return response()->json(['success' => true, 'message' => '개인 분석을 접수했습니다. 약 1분 내 시작하며 결과는 자동 갱신됩니다.', 'status' => 'queued'], 202);
     }
 
     private function own(Request $request, IntelligentDocument $document): void

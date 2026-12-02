@@ -15,7 +15,7 @@ The existing `/email-ai` inbox owns the workflow. No second mailbox database or 
 - API reference: https://developers.openai.com/api/docs/models/gpt-6.2-astra and https://developers.openai.com/api/docs/guides/file-inputs . Actual account model access must still be tested.
 
 - Uses the existing confidential Microsoft application and `MICROSOFT_MAIL_*` settings. Add delegated `Files.ReadWrite` to that application's consent setup if required by the tenant, then use the inbox's OneDrive connect action. Never copy browser tokens into configuration.
-- The persistent document worker was intentionally stopped by the owner; this change does not restart it. Per-document analysis runs only on an explicit request. Normal background sync/queued analysis is not represented as continuously healthy.
+- The persistent document worker was intentionally stopped by the owner; this change does not restart it. Explicit mail-analysis requests use a dedicated `mail-intake` database queue. The existing scheduler launches a finite worker once a minute, processes at most one requested mail document, and exits; it never drains the stopped document/default queues. The inbox refreshes pending results. This avoids Laravel Cloud's 60-second HTTP limit. Normal background mailbox sync/other queued analysis is not represented as continuously healthy.
 - No live mail or credentials belong in source control or automated tests. Microsoft/OneDrive regression tests use HTTP fakes and a disposable PostgreSQL database.
 - Actual live verification must record message/document IDs, attachment count, returned drive item ID, SHA-256 match, and private/shared state. A successful fake test or OAuth callback is not an upload receipt.
 

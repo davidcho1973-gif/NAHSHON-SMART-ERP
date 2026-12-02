@@ -183,6 +183,7 @@ class EmailAiInboxController extends Controller
             $scope = $scopes->normalize(['project_id' => (int) $data['project_id']], $request->user());
             $documents = $thread->documents()->when(isset($data['document_ids']), fn ($q) => $q->whereIn('id', $data['document_ids']))->lockForUpdate()->get();
             abort_if($documents->contains('ai_status', 'analyzing'), 409, '분석이 끝난 뒤 공유해 주세요.');
+            abort_if($documents->contains(fn ($doc) => $doc->ai_status === 'queued' && ! empty($doc->ai_payload['mail_analysis_requested'])), 409, '요청한 분석이 끝난 뒤 결과를 확인하고 공유해 주세요.');
             if (isset($data['document_ids'])) abort_unless($documents->count() === count(array_unique($data['document_ids'])), 422);
             abort_unless($documents->every(fn ($doc) => ! $doc->mail_work_item_id || \App\Models\WbsItem::whereKey($doc->mail_work_item_id)->where('project_id', $scope['project_id'])->exists()), 422, '연결 업무와 공유 프로젝트가 다릅니다.');
             $thread->update([...$scope, 'visibility' => 'project', 'shared_by' => $request->user()->id, 'shared_at' => now()]);

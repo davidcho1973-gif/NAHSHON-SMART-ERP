@@ -112,4 +112,14 @@
     });
     const current = document.querySelector('.thread.active') || document.querySelector('.thread');
     if (current) openThread(current);
+    // Refresh only an active pending analysis; do not overwrite a review the owner is editing.
+    let polling = false;
+    setInterval(async () => {
+        if (polling || !documentRecord || !['queued', 'analyzing'].includes(documentRecord.status)
+            || (box.contains(document.activeElement) && document.activeElement.matches('input,textarea,select'))) return;
+        const button = document.querySelector('.thread[data-id="' + selected + '"]');
+        if (!button) return;
+        polling = true;
+        try { await openThread(button); } finally { polling = false; }
+    }, 8000);
 })();
