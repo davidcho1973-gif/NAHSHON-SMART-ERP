@@ -164,6 +164,8 @@ class EmailAiInboxController extends Controller
         if ($data['visibility'] === 'project' && empty($data['project_id'])) {
             return response()->json(['success' => false, 'error' => '공유할 프로젝트를 선택해 주세요.'], 422);
         }
+        \Illuminate\Support\Facades\DB::transaction(function () use ($data, $thread, $scopes, $request, $bridge): void {
+        $thread = EmailThread::whereKey($thread->id)->lockForUpdate()->firstOrFail();
         if ($data['visibility'] === 'private') {
             $thread->update(['visibility' => 'private', 'shared_by' => null, 'shared_at' => null]);
             $thread->documents()->get()->each(function ($doc): void {
@@ -189,6 +191,7 @@ class EmailAiInboxController extends Controller
             });
         }
 
+        });
         return response()->json(['success' => true, 'message' => $data['visibility'] === 'private' ? '본인 전용으로 변경했습니다.' : '프로젝트 문서함에 공유했습니다.']);
     }
 
