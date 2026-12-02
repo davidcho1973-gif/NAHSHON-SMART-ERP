@@ -1,5 +1,14 @@
 <?php
 
+\Illuminate\Support\Facades\Artisan::command('mail-ai:refresh-model', function () {
+    $state = app(\App\Services\Mail\MailAiModelPolicy::class)->refresh();
+    $this->line(json_encode($state, JSON_UNESCAPED_UNICODE));
+    return $state?->model ? 0 : 1;
+})->purpose('Verify the latest available flagship GPT for mail analysis without company data');
+\Illuminate\Support\Facades\Schedule::command('mail-ai:refresh-model')->dailyAt('05:20')->timezone('America/New_York')->withoutOverlapping(10);
+\Illuminate\Support\Facades\Schedule::command('queue:work database --queue=mail-intake --stop-when-empty --max-jobs=1 --timeout=600 --tries=1')
+    ->everyMinute()->name('mail-intake-one-request')->withoutOverlapping(15)->runInBackground();
+
 use App\Models\SystemHeartbeat;
 use App\Support\Org;
 use App\Support\SiteSchedule;

@@ -18,7 +18,7 @@ class MicrosoftMailboxClient
             && filled(config('services.microsoft_mail.client_secret'));
     }
 
-    public function authorizationUrl(string $state): string
+    public function authorizationUrl(string $state, bool $archive = false): string
     {
         $this->assertConfigured();
         $tenant = rawurlencode((string) config('services.microsoft_mail.tenant', 'organizations'));
@@ -28,16 +28,17 @@ class MicrosoftMailboxClient
             'response_type' => 'code',
             'redirect_uri' => $this->redirectUri(),
             'response_mode' => 'query',
-            'scope' => config('services.microsoft_mail.scopes'),
+            'scope' => config('services.microsoft_mail.scopes').($archive ? ' Files.ReadWrite' : ''),
             'state' => $state,
             'prompt' => 'select_account',
         ]);
     }
 
     /** @return array<string,mixed> */
-    public function exchangeCode(string $code): array
+    public function exchangeCode(string $code, bool $archive = false): array
     {
-        return $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => $this->redirectUri()]);
+        return $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => $this->redirectUri(),
+            'scope' => config('services.microsoft_mail.scopes').($archive ? ' Files.ReadWrite' : '')]);
     }
 
     /** @return array<string,mixed> */
@@ -63,7 +64,8 @@ class MicrosoftMailboxClient
         if (blank($connection->refresh_token)) {
             throw new RuntimeException('Microsoft 연결이 만료되었습니다. 이메일을 다시 연결해 주세요.');
         }
-        $token = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $connection->refresh_token]);
+        $token = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $connection->refresh_token,
+            'scope' => $connection->granted_scopes ?: config('services.microsoft_mail.scopes')]);
         $connection->forceFill([
             'access_token' => $token['access_token'],
             'refresh_token' => $token['refresh_token'] ?? $connection->refresh_token,
@@ -74,7 +76,9 @@ class MicrosoftMailboxClient
 
     public function redirectUri(): string
     {
-        return (string) (config('services.microsoft_mail.redirect') ?: route('email-ai.microsoft.callback'));
+        // One canonical origin keeps the OAuth callback on the authenticated ERP session.
+        // A separate redirect setting previously retained the retired Cloud hostname.
+        return rtrim((string) config('app.url'), '/').'/email-ai/microsoft/callback';
     }
 
     /** @return array<string,mixed> */

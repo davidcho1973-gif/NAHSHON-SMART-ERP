@@ -24,11 +24,24 @@ class EmailMessageIngestor
             ->where('mailbox_connection_id', $connection->id)
             ->where('provider_message_id', $providerId)->first();
         if ($existing) {
+            $original = $existing->document;
+            if ($original && ! Storage::disk($original->disk)->exists($original->file_path)) {
+                if (! hash_equals($original->sha256, hash('sha256', $rawMime))) {
+                    throw new \RuntimeException('다시 받은 이메일이 기존 원본과 달라 자동 복원하지 않았습니다.');
+                }
+                if (! Storage::disk($original->disk)->put($original->file_path, $rawMime)) {
+                    throw new \RuntimeException('이메일 원본을 복원하지 못했습니다.');
+                }
+            }
+            // A previous run may have saved the body before attachment retrieval failed.
+            foreach ($attachments as $attachment) {
+                $this->ingestAttachment($connection, $existing->thread, $providerId, $attachment);
+            }
             return $existing;
         }
 
         $threadId = (string) ($remote['conversationId'] ?? $providerId);
-        $from = $this->address(data_get($remote, 'from.emailAddress'));
+        $from = $this->address((array) data_get($remote, 'from.emailAddress', []));
         $recipients = collect(array_merge((array) ($remote['toRecipients'] ?? []), (array) ($remote['ccRecipients'] ?? [])))
             ->map(fn ($row) => $this->address((array) data_get($row, 'emailAddress', [])))->filter()->unique()->values()->all();
         $sentAt = $remote['sentDateTime'] ?? $remote['receivedDateTime'] ?? now()->toIso8601String();
@@ -46,7 +59,7 @@ class EmailMessageIngestor
             'last_message_at' => $sentAt,
             'visibility' => 'private',
         ]);
-        $thread->forceFill([
+        if ($thread->visibility === 'private') $thread->forceFill([
             'subject' => $remote['subject'] ?? $thread->subject,
             'participants' => array_values(array_unique(array_filter([...(array) $thread->participants, $from, ...$recipients]))),
             'first_message_at' => min($thread->first_message_at?->toIso8601String() ?: $sentAt, $sentAt),
@@ -115,8 +128,17 @@ class EmailMessageIngestor
             return;
         }
         $externalId = $messageId.':'.(string) ($attachment['id'] ?? hash('sha256', $name));
-        if (IntelligentDocument::query()->where('source', 'email_attachment')->where('external_id', $externalId)
-            ->where('owner_user_id', $connection->user_id)->exists()) {
+        $existing = IntelligentDocument::query()->where('source', 'email_attachment')->where('external_id', $externalId)
+            ->where('owner_user_id', $connection->user_id)->first();
+        if ($existing) {
+            if (! Storage::disk($existing->disk)->exists($existing->file_path)) {
+                if (! hash_equals($existing->sha256, hash('sha256', $bytes))) {
+                    throw new \RuntimeException('첨부의 기존 원본과 재수집 내용이 다릅니다.');
+                }
+                if (! Storage::disk($existing->disk)->put($existing->file_path, $bytes)) {
+                    throw new \RuntimeException('첨부 원본을 복원하지 못했습니다.');
+                }
+            }
             return;
         }
         $sha = hash('sha256', $bytes);

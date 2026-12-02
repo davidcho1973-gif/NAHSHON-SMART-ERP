@@ -15,14 +15,13 @@ use RuntimeException;
  *
  * 형식은 앞의 두 엔진과 다르다:
  *  - 이미지는 image_url 에 data URI 로 넣는다(별도 image 블록이 없다).
- *  - PDF 는 vision 입력으로 못 넣는다. 그래서 PDF 는 이 엔진이 받지 않고 예외를 던져
- *    호출한 쪽이 다른 엔진으로 가게 한다 — 조용히 빈 결과를 주면 그게 더 나쁘다.
+ *  - PDF 는 Chat Completions의 file content part로 전달한다.
  *  - 구조 강제는 response_format.json_schema(strict) 이며, strict 모드는 모든 object 에
  *    additionalProperties:false 와 required 를 요구한다(Claude 와 같은 요구라 정규화를 공유한다).
  */
 class OpenAiOcrEngine implements OcrEngine
 {
-    public function __construct(private readonly HttpFactory $http) {}
+    public function __construct(private readonly HttpFactory $http, private readonly ?string $selectedModel = null) {}
 
     public function name(): string
     {
@@ -53,7 +52,7 @@ class OpenAiOcrEngine implements OcrEngine
         }
 
         $endpoint = rtrim((string) config('services.openai.endpoint', 'https://api.openai.com'), '/').'/v1/chat/completions';
-        $model = (string) config('services.openai.model', 'gpt-5');
+        $model = $this->selectedModel ?? (string) config('services.openai.model', 'gpt-5');
 
         $content = [];
         foreach ($images as $img) {
@@ -63,8 +62,9 @@ class OpenAiOcrEngine implements OcrEngine
             }
             $mime = (string) ($img['mime_type'] ?? 'image/jpeg');
             if (str_contains($mime, 'pdf')) {
-                // 여기서 삼키면 "PDF 만 답이 부실한" 원인 모를 증상이 된다.
-                throw new RuntimeException('OpenAI 비전 입력은 PDF 를 직접 받지 않습니다. 이미지로 변환하거나 다른 엔진을 쓰세요.');
+                $content[] = ['type' => 'file', 'file' => ['filename' => 'document.pdf',
+                    'file_data' => "data:application/pdf;base64,{$data}"]];
+                continue;
             }
             $content[] = ['type' => 'image_url', 'image_url' => ['url' => "data:{$mime};base64,{$data}"]];
         }
@@ -79,6 +79,7 @@ class OpenAiOcrEngine implements OcrEngine
             ])
             ->post($endpoint, [
                 'model' => $model,
+                'store' => false,
                 'messages' => [['role' => 'user', 'content' => $content]],
                 'response_format' => [
                     'type' => 'json_schema',

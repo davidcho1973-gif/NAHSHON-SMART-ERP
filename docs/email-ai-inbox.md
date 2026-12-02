@@ -25,13 +25,7 @@ Entra ID에서 Web 앱 등록을 만들고 다음 delegated 권한을 설정한�
 - `User.Read`
 - `Mail.Read`
 
-`Mail.ReadWrite`와 `Mail.Send`는 요청하지 않는다. 운영 Redirect URI는 다음과 같다.
-
-```text
-https://nahshon-smart-erp-nahshon-mep-hntasf.laravel.cloud/email-ai/microsoft/callback
-```
-
-커스텀 도메인이 실제 연결된 뒤에는 아래 URI도 추가한다.
+`Mail.ReadWrite`와 `Mail.Send`는 요청하지 않는다. 복귀 주소는 `APP_URL`에 `/email-ai/microsoft/callback`을 붙여 만든다. Entra Web Redirect URI에도 동일한 주소를 등록한다. 별도 `MICROSOFT_MAIL_REDIRECT_URI`는 사용하지 않는다. 운영 주소는 다음과 같다.
 
 ```text
 https://erp.nahshonmep.com/email-ai/microsoft/callback
@@ -43,7 +37,7 @@ Laravel Cloud NAHSHON MEP 환경에 다음 변수를 등록한다.
 MICROSOFT_MAIL_TENANT=organizations
 MICROSOFT_MAIL_CLIENT_ID=
 MICROSOFT_MAIL_CLIENT_SECRET=
-MICROSOFT_MAIL_REDIRECT_URI=https://nahshon-smart-erp-nahshon-mep-hntasf.laravel.cloud/email-ai/microsoft/callback
+APP_URL=https://erp.nahshonmep.com
 MICROSOFT_MAIL_INITIAL_DAYS=90
 MICROSOFT_MAIL_MAX_PAGES_PER_SYNC=4
 ```

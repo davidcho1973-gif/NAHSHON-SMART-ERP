@@ -60,6 +60,8 @@ final class AiInformationAccess
         // not use the document-hub role gate. Add only the mailbox privacy boundary here.
         $query = IntelligentDocument::query()
             ->where('ai_status', 'ready')
+            ->where(fn (Builder $mail) => $mail->whereNotIn('source', ['email', 'email_attachment'])
+                ->orWhere('access_level', '!=', 'private'))
             ->where(function (Builder $access) use ($user): void {
                 $access->whereNull('access_level')
                     ->orWhere('access_level', '!=', 'private')

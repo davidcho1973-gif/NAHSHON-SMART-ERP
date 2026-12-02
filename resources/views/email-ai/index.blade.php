@@ -10,6 +10,7 @@
 <body><div class="shell">
 @unless(request()->boolean('embed'))<div class="top"><div class="crumb">{{ \App\Support\Org::name() }} 통합관리　›　문서함　›　<b>회사 이메일 분석함</b></div><a class="btn" href="/">ERP 홈</a></div>@endunless
 <main class="content">
+<div class="box"><b>메일·첨부 분석: OpenAI · {{ $mailAiPolicy?->model ?: '최신 GPT 연결 확인 대기' }}</b><p class="sub">최신 정식 Astra 모델을 매일 확인하고 호환성 검사 후 적용합니다. 검사 실패 시 마지막 검증 모델을 유지합니다. 상태: {{ $mailAiPolicy?->status ?: '미확인' }} · 최근 확인: {{ $mailAiPolicy?->checked_at ?: '-' }}</p></div>
 <div class="hero"><h1>회사 이메일 AI 분석함</h1><p>Outlook 이메일과 첨부파일을 자동 분석하고, 공유를 승인한 업무만 프로젝트 문서함에 정리합니다.</p></div>
 @forelse($connections as $connection)
 <section class="connection"><div class="outlook">O</div><div class="grow"><div class="mail">{{ $connection->email }}</div><div class="sub">최근 동기화 {{ $connection->last_synced_at?->diffForHumans() ?: '대기 중' }} · 개인 원문은 본인만 열람</div></div><span class="pill {{ $connection->status === 'active' ? 'ok' : ($connection->status === 'error' ? 'bad' : 'warn') }}">{{ ['active'=>'정상 연결','error'=>'확인 필요','disconnected'=>'연결 해제'][$connection->status] ?? $connection->status }}</span>@if($connection->status !== 'disconnected')<button class="btn sync" data-id="{{ $connection->id }}">↻ 지금 동기화</button><button class="btn danger disconnect" data-id="{{ $connection->id }}">연결 해제</button>@else<a class="btn primary" href="{{ route('email-ai.microsoft.connect') }}" target="_top">Outlook 다시 연결</a>@endif</section>
@@ -36,4 +37,4 @@ async function openThread(button){document.querySelectorAll('.thread').forEach(x
 document.getElementById('share-button').onclick=()=>share('project');document.getElementById('private-button').onclick=()=>share('private');async function share(v){if(!selected)return toast('이메일을 먼저 선택하세요.');try{let j=await request('/email-ai/threads/'+selected+'/share',{method:'PATCH',body:JSON.stringify({visibility:v,project_id:v==='project'?document.getElementById('share-project').value:null})});toast(j.message);setTimeout(()=>location.reload(),700)}catch(e){toast(e.message)}}
 document.getElementById('ask-button').onclick=async()=>{let q=document.getElementById('question').value.trim();if(!q)return toast('질문을 입력하세요.');let box=document.getElementById('answer');box.textContent='자료를 확인하고 있습니다…';box.classList.remove('hidden');try{let j=await request('/email-ai/ask',{method:'POST',body:JSON.stringify({question:q})});box.textContent=j.answer||j.error||'답을 만들지 못했습니다.'}catch(e){box.textContent=e.message}};
 function esc(v){let d=document.createElement('div');d.textContent=v==null?'':String(v);return d.innerHTML}let first=document.querySelector('.thread');if(first)openThread(first);
-</script></body></html>
+</script><script src="{{ asset('js/mail-intake.js') }}?v=20261202"></script></body></html>

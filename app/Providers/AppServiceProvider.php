@@ -193,7 +193,8 @@ class AppServiceProvider extends ServiceProvider
             }
             // Only the email body represents the thread. Attachment analysis must not
             // overwrite the thread summary or classification with a single file's result.
-            if ($d->email_thread_id && $d->source === 'email') {
+            if ($d->email_thread_id && $d->source === 'email' && ! $d->emailThread?->reviewed_at
+                && ($d->emailThread?->visibility === 'private' || $d->access_level !== 'private')) {
                 $d->emailThread?->forceFill([
                     'summary_ko' => $d->summary ?: $d->emailThread?->summary_ko,
                     'classification' => $d->document_type ?: $d->emailThread?->classification,

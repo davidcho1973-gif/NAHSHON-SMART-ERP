@@ -711,6 +711,31 @@ class DocumentIntelligenceController extends Controller
         // 여기서도 확장자 칸이 비었으면 파일 이름을 본다.
         $ext = (string) ($document->extension ?: pathinfo((string) $document->original_file_name, PATHINFO_EXTENSION));
 
+        if (strtolower($ext) === 'eml' || strtolower(trim(explode(';', (string) $document->mime_type)[0])) === 'message/rfc822') {
+            $error = null;
+            try {
+                $mail = app(\App\Services\Documents\DocumentTextExtractor::class)->readableEmail((string) $disk->get($document->file_path));
+            } catch (\RuntimeException $e) {
+                $mail = ['headers' => [], 'body' => '', 'has_attachments' => false];
+                $error = '메일 본문을 표시하지 못했습니다. 원본 파일을 다운로드해 확인해 주세요.';
+            }
+            $attachments = collect();
+            if ($document->source === 'email' && filled($document->external_id)) {
+                // Match the exact source message, not every attachment in the conversation.
+                $prefix = $document->external_id.':';
+                $attachments = IntelligentDocument::query()->visibleTo($request->user())
+                    ->where('source', 'email_attachment')->where('owner_user_id', $document->owner_user_id)
+                    ->where('email_thread_id', $document->email_thread_id)
+                    ->whereRaw('left(external_id, ?) = ?', [mb_strlen($prefix), $prefix])
+                    ->orderBy('id')->get();
+            }
+            return response()->view('documents.email-preview', compact('document', 'mail', 'attachments', 'error'), 200, [
+                'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
+                'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+                'Referrer-Policy' => 'no-referrer',
+            ]);
+        }
+
         if (OfficePreview::supports($ext)) {
             $html = OfficePreview::html(
                 (string) $disk->get($document->file_path),
@@ -732,7 +757,6 @@ class DocumentIntelligenceController extends Controller
             'tiff' => 'image/tiff',
             'txt' => 'text/plain; charset=UTF-8',
             'csv' => 'text/csv; charset=UTF-8',
-            'eml' => 'text/plain; charset=UTF-8',
         ];
         // 확장자 칸을 믿을 수 없다 — 일괄 임포트로 들어온 문서는 이 칸이 비어 있어
         // PDF 인데도 415 로 막혔다(703K 도면·시방 전부가 그랬다). 그래서 파일 이름과
