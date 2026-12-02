@@ -75,6 +75,18 @@ class MailIntakeWorkflowTest extends TestCase
         $this->assertSame('inspection attachment', Storage::disk('local')->get($doc->file_path));
     }
 
+    public function test_long_opaque_attachment_identity_is_preserved_and_deduplicated(): void
+    {
+        $id = str_repeat('message-id-', 20);
+        $attachmentId = bin2hex(random_bytes(2000));
+        $attachment = ['id' => $attachmentId, 'name' => 'checklist.txt', 'bytes' => 'synthetic inspection checklist'];
+        $this->ingest($id, [$attachment]);
+        $this->ingest($id, [$attachment]);
+        $doc = IntelligentDocument::where('source', 'email_attachment')->sole();
+        $this->assertSame($id.':'.$attachmentId, $doc->external_id);
+        $this->assertSame('synthetic inspection checklist', Storage::disk('local')->get($doc->file_path));
+    }
+
     public function test_failed_attachment_request_is_not_reported_as_success(): void
     {
         Http::fake(['*/$value' => Http::response('raw'), '*/attachments' => Http::response([], 403)]);
