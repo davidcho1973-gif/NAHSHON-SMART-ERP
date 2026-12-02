@@ -31,7 +31,7 @@ class EmailAiInboxTest extends TestCase
             'services.microsoft_mail.client_id' => 'client-id',
             'services.microsoft_mail.client_secret' => 'secret',
             'services.microsoft_mail.tenant' => 'organizations',
-            'services.microsoft_mail.redirect' => 'https://erp.example.test/email-ai/microsoft/callback',
+            'app.url' => 'https://erp.example.test',
         ]);
     }
 

@@ -10,7 +10,6 @@ return [
         'tenant' => env('MICROSOFT_MAIL_TENANT_ID', 'organizations'),
         'client_id' => env('MICROSOFT_MAIL_CLIENT_ID'),
         'client_secret' => env('MICROSOFT_MAIL_CLIENT_SECRET'),
-        'redirect' => env('MICROSOFT_MAIL_REDIRECT_URI'),
         'scopes' => 'openid profile offline_access User.Read Mail.Read',
         'initial_days' => (int) env('MICROSOFT_MAIL_INITIAL_DAYS', 90),
         'max_pages_per_sync' => (int) env('MICROSOFT_MAIL_MAX_PAGES', 4),

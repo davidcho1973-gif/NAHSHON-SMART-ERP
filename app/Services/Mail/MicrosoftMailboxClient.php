@@ -76,7 +76,9 @@ class MicrosoftMailboxClient
 
     public function redirectUri(): string
     {
-        return (string) (config('services.microsoft_mail.redirect') ?: route('email-ai.microsoft.callback'));
+        // One canonical origin keeps the OAuth callback on the authenticated ERP session.
+        // A separate redirect setting previously retained the retired Cloud hostname.
+        return rtrim((string) config('app.url'), '/').'/email-ai/microsoft/callback';
     }
 
     /** @return array<string,mixed> */

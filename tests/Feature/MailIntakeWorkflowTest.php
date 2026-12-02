@@ -49,6 +49,18 @@ class MailIntakeWorkflowTest extends TestCase
         return $message->document;
     }
 
+    public function test_oauth_uses_canonical_erp_origin_in_authorization_and_token_exchange(): void
+    {
+        config(['app.url' => 'https://erp.example.test', 'services.microsoft_mail.redirect' => 'https://retired.example.test/callback',
+            'services.microsoft_mail.client_id' => 'synthetic-id', 'services.microsoft_mail.client_secret' => 'synthetic-secret']);
+        $client = app(\App\Services\Mail\MicrosoftMailboxClient::class);
+        parse_str(parse_url($client->authorizationUrl('synthetic-state', true), PHP_URL_QUERY), $query);
+        $this->assertSame('https://erp.example.test/email-ai/microsoft/callback', $query['redirect_uri']);
+        Http::fake(['*/oauth2/v2.0/token' => Http::response(['access_token' => 'synthetic'])]);
+        $client->exchangeCode('synthetic-code', true);
+        Http::assertSent(fn ($request) => $request['redirect_uri'] === $query['redirect_uri']);
+    }
+
     public function test_token_expiry_preserves_instant_with_a_different_database_timezone(): void
     {
         \Illuminate\Support\Facades\DB::statement("SET LOCAL TIME ZONE 'UTC'");
@@ -73,6 +85,18 @@ class MailIntakeWorkflowTest extends TestCase
         $this->assertSame(1, IntelligentDocument::where('source', 'email_attachment')->count());
         $doc = IntelligentDocument::where('source', 'email_attachment')->sole();
         $this->assertSame('inspection attachment', Storage::disk('local')->get($doc->file_path));
+    }
+
+    public function test_long_opaque_attachment_identity_is_preserved_and_deduplicated(): void
+    {
+        $id = str_repeat('message-id-', 20);
+        $attachmentId = bin2hex(random_bytes(2000));
+        $attachment = ['id' => $attachmentId, 'name' => 'checklist.txt', 'bytes' => 'synthetic inspection checklist'];
+        $this->ingest($id, [$attachment]);
+        $this->ingest($id, [$attachment]);
+        $doc = IntelligentDocument::where('source', 'email_attachment')->sole();
+        $this->assertSame($id.':'.$attachmentId, $doc->external_id);
+        $this->assertSame('synthetic inspection checklist', Storage::disk('local')->get($doc->file_path));
     }
 
     public function test_failed_attachment_request_is_not_reported_as_success(): void
