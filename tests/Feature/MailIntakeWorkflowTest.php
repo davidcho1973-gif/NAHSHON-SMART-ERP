@@ -1,0 +1,162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Company;
+use App\Models\EmailThread;
+use App\Models\IntelligentDocument;
+use App\Models\MailboxConnection;
+use App\Models\Project;
+use App\Models\Site;
+use App\Models\User;
+use App\Services\Mail\EmailMessageIngestor;
+use App\Services\Mail\MailboxSyncService;
+use App\Services\Mail\MailOneDriveArchive;
+use App\Support\AiInformationAccess;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class MailIntakeWorkflowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+    private MailboxConnection $connection;
+    private Project $project;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Bus::fake(); Storage::fake('local');
+        config(['document-intelligence.disk' => 'local', 'documents.disk' => 'local']);
+        $company = Company::create(['code' => 'MAIL', 'name' => 'Mail test', 'status' => 'active']);
+        $site = Site::create(['company_id' => $company->id, 'code' => '703K', 'name' => '703K', 'status' => 'active']);
+        $this->project = Project::create(['company_id' => $company->id, 'site_id' => $site->id, 'project_code' => '703K', 'name' => '703K', 'construction_type' => 'commercial', 'project_stage' => 'awarded']);
+        $this->owner = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $this->connection = MailboxConnection::create(['user_id' => $this->owner->id, 'company_id' => $company->id,
+            'provider' => 'microsoft', 'provider_user_id' => 'owner-id', 'email' => 'owner@example.test',
+            'access_token' => 'fake', 'token_expires_at' => now()->addHour(), 'status' => 'active', 'granted_scopes' => 'Mail.Read Files.ReadWrite']);
+    }
+
+    private function ingest(string $id = 'm1', array $attachments = []): IntelligentDocument
+    {
+        $message = app(EmailMessageIngestor::class)->ingest($this->connection,
+            ['id' => $id, 'conversationId' => 'same-thread', 'subject' => '703K inspection', 'bodyPreview' => 'private '.$id],
+            "Subject: 703K\r\n\r\nBody {$id}", $attachments);
+        return $message->document;
+    }
+
+    public function test_retry_recovers_attachments_after_body_was_already_saved(): void
+    {
+        $this->ingest();
+        Http::fake([
+            '*/messages/m1/$value' => Http::response('original'),
+            '*/messages/m1/attachments' => Http::response(['value' => [['id' => 'a1', 'name' => 'inspection.txt', 'contentType' => 'text/plain', 'contentBytes' => base64_encode('inspection attachment')]]]),
+        ]);
+        app(MailboxSyncService::class)->ingestRemote($this->connection, ['id' => 'm1', 'hasAttachments' => true]);
+        app(MailboxSyncService::class)->ingestRemote($this->connection, ['id' => 'm1', 'hasAttachments' => true]);
+        $this->assertSame(1, IntelligentDocument::where('source', 'email_attachment')->count());
+        $doc = IntelligentDocument::where('source', 'email_attachment')->sole();
+        $this->assertSame('inspection attachment', Storage::disk('local')->get($doc->file_path));
+    }
+
+    public function test_failed_attachment_request_is_not_reported_as_success(): void
+    {
+        Http::fake(['*/$value' => Http::response('raw'), '*/attachments' => Http::response([], 403)]);
+        $this->expectException(\Illuminate\Http\Client\RequestException::class);
+        app(MailboxSyncService::class)->ingestRemote($this->connection, ['id' => 'm1', 'hasAttachments' => true]);
+    }
+
+    public function test_new_private_reply_is_not_returned_to_project_reader_after_earlier_share(): void
+    {
+        $doc = $this->ingest();
+        $thread = $doc->emailThread;
+        $this->actingAs($this->owner)->patchJson('/email-ai/threads/'.$thread->id.'/share', [
+            'visibility' => 'project', 'project_id' => $this->project->id, 'document_ids' => [$doc->id],
+        ])->assertOk();
+        $new = $this->ingest('m2');
+        $reader = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $result = $this->actingAs($reader)->getJson('/email-ai/threads/'.$thread->id)->assertOk();
+        $result->assertJsonCount(1, 'thread.messages')->assertJsonCount(1, 'thread.documents')->assertDontSee('private m2');
+        $this->assertSame('private', $new->access_level);
+    }
+
+    public function test_company_analysis_excludes_unapproved_mail_even_for_owner_and_revoke_removes_it(): void
+    {
+        $doc = $this->ingest(); $doc->update(['ai_status' => 'ready']);
+        $this->assertFalse(AiInformationAccess::documents($this->owner, null)->whereKey($doc)->exists());
+        $this->actingAs($this->owner)->patchJson('/email-ai/threads/'.$doc->email_thread_id.'/share', [
+            'visibility' => 'project', 'project_id' => $this->project->id, 'document_ids' => [$doc->id],
+        ])->assertOk();
+        $this->assertTrue(AiInformationAccess::documents($this->owner, null)->whereKey($doc)->exists());
+        $this->patchJson('/email-ai/threads/'.$doc->email_thread_id.'/share', ['visibility' => 'private'])->assertOk();
+        $this->assertFalse(AiInformationAccess::documents($this->owner, null)->whereKey($doc)->exists());
+    }
+
+    public function test_review_does_not_share_and_other_user_cannot_review_or_archive(): void
+    {
+        $doc = $this->ingest();
+        $this->actingAs($this->owner)->patchJson('/email-ai/documents/'.$doc->id.'/review', [
+            'summary' => '검사 준비', 'category' => 'quality', 'project_id' => $this->project->id,
+        ])->assertOk();
+        $this->assertSame('private', $doc->fresh()->access_level);
+        $this->assertSame('검사 준비', $doc->fresh()->summary);
+        $other = User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']);
+        $this->actingAs($other)->postJson('/email-ai/documents/'.$doc->id.'/archive')->assertForbidden();
+        $this->patchJson('/email-ai/documents/'.$doc->id.'/review', [])->assertForbidden();
+    }
+
+    public function test_archive_verifies_bytes_and_reuses_existing_original(): void
+    {
+        $doc = $this->ingest(); $bytes = Storage::disk('local')->get($doc->file_path); $puts = 0;
+        Http::fake(function ($request) use (&$puts, $bytes) {
+            $url = $request->url();
+            if (str_ends_with($url, '/permissions')) return Http::response(['value' => [['grantedToV2' => ['user' => ['id' => 'owner-id']], 'roles' => ['owner']]]]);
+            if ($request->method() === 'PUT') { $puts++; return Http::response(['id' => 'file', 'webUrl' => 'https://example.sharepoint.com/private', 'size' => strlen($bytes)]); }
+            if (str_ends_with($url, '/content')) return Http::response($bytes);
+            if (str_contains($url, '.eml')) return $puts ? Http::response(['id' => 'file']) : Http::response([], 404);
+            return Http::response(['id' => 'folder', 'folder' => (object) []]);
+        });
+        $first = app(MailOneDriveArchive::class)->store($doc);
+        $second = app(MailOneDriveArchive::class)->store($doc);
+        $this->assertSame('verified', $first['status']);
+        $this->assertSame($doc->sha256, $second['sha256']);
+        $this->assertSame(1, $puts);
+    }
+
+    public function test_archive_refuses_shared_folder_before_upload(): void
+    {
+        $doc = $this->ingest();
+        Http::fake(['*/permissions' => Http::response(['value' => [['link' => ['scope' => 'organization']]]]), '*' => Http::response(['id' => 'root'])]);
+        try { app(MailOneDriveArchive::class)->store($doc); $this->fail('Shared folder accepted'); }
+        catch (\RuntimeException $e) { $this->assertStringContainsString('공유 권한', $e->getMessage()); }
+        Http::assertNotSent(fn ($request) => $request->method() === 'PUT');
+        $this->assertNull($doc->fresh()->mail_archive);
+    }
+
+    public function test_private_mail_never_harvests_company_knowledge(): void
+    {
+        $doc = $this->ingest();
+        $doc->update(['key_facts' => ['Private inspection instructions'], 'ai_status' => 'ready']);
+        Http::preventStrayRequests();
+        $this->assertSame(0, app(\App\Services\Documents\KnowledgeKeeper::class)->harvest($doc));
+        $this->assertDatabaseMissing('knowledge_facts', ['intelligent_document_id' => $doc->id]);
+    }
+
+    public function test_archive_does_not_claim_success_when_remote_bytes_differ(): void
+    {
+        $doc = $this->ingest();
+        Http::fake(function ($request) {
+            if (str_ends_with($request->url(), '/permissions')) return Http::response(['value' => []]);
+            if (str_ends_with($request->url(), '/content')) return Http::response('wrong bytes');
+            if (str_contains($request->url(), '.eml')) return Http::response(['id' => 'file']);
+            return Http::response(['id' => 'folder', 'folder' => (object) []]);
+        });
+        try { app(MailOneDriveArchive::class)->store($doc); $this->fail('Corrupt archive accepted'); }
+        catch (\RuntimeException $e) { $this->assertStringContainsString('해시가 다릅니다', $e->getMessage()); }
+        $this->assertNull($doc->fresh()->mail_archive);
+    }
+}

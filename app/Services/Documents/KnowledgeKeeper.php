@@ -68,7 +68,7 @@ class KnowledgeKeeper
     /** 분석이 끝난 문서에서 지식 카드를 수확한다. 재분석하면 그 문서 카드는 갈아엎는다. */
     public function harvest(IntelligentDocument $document): int
     {
-        if (! self::ready()) {
+        if (! self::ready() || $document->access_level === 'private') {
             return 0;
         }
 

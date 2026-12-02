@@ -11,7 +11,7 @@ class MailboxConnection extends Model
     protected $fillable = [
         'user_id', 'company_id', 'provider', 'provider_user_id', 'email', 'access_token',
         'refresh_token', 'token_expires_at', 'selected_folders', 'sync_cursor', 'status',
-        'last_synced_at', 'last_error_at', 'last_error',
+        'last_synced_at', 'last_error_at', 'last_error', 'granted_scopes',
     ];
 
     protected $hidden = ['access_token', 'refresh_token'];
