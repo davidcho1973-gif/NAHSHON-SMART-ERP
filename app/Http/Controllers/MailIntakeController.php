@@ -54,6 +54,10 @@ class MailIntakeController extends Controller
             abort_unless(WbsItem::whereKey($data['work_item_id'])->where('project_id', $scope['project_id'])->exists(), 422, '선택한 프로젝트의 업무만 연결할 수 있습니다.');
         }
         DB::transaction(function () use ($document, $scope, $data, $request, $scopes): void {
+            \App\Models\EmailThread::whereKey($document->email_thread_id)->lockForUpdate()->firstOrFail();
+            $document = IntelligentDocument::whereKey($document->id)->lockForUpdate()->firstOrFail();
+            abort_unless($document->access_level === 'private', 409, '공유 상태가 바뀌었습니다. 새로고침해 주세요.');
+            abort_if($document->ai_status === 'analyzing', 409, '분석이 끝난 뒤 수정해 주세요.');
             $scopes->saveResolved($document, $scope, ['summary' => $data['summary'] ?? null,
                 'category' => $data['category'], 'mail_work_item_id' => $data['work_item_id'] ?? null,
                 'search_text' => implode("\n", array_filter([$document->title, $document->original_file_name, $data['summary'] ?? '', $document->extracted_text])),

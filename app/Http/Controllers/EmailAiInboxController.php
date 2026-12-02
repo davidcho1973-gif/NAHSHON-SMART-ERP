@@ -27,7 +27,10 @@ class EmailAiInboxController extends Controller
     {
         $user = $request->user();
         $connections = MailboxConnection::query()->where('user_id', $user->id)->latest()->get();
-        $threads = EmailThread::query()->where('owner_user_id', $user->id)->with(['messages.document', 'project'])->latest('last_message_at')->limit(50)->get();
+        $term = mb_substr(trim((string) $request->query('q', '')), 0, 120);
+        $threads = EmailThread::query()->where('owner_user_id', $user->id)
+            ->when($term !== '', fn ($q) => $q->whereRaw('position(lower(?) in lower(subject)) > 0', [$term]))
+            ->with(['messages.document', 'project'])->latest('last_message_at')->limit(50)->get();
         $own = EmailThread::query()->where('owner_user_id', $user->id);
 
         return view('email-ai.index', [
@@ -168,7 +171,7 @@ class EmailAiInboxController extends Controller
         $thread = EmailThread::whereKey($thread->id)->lockForUpdate()->firstOrFail();
         if ($data['visibility'] === 'private') {
             $thread->update(['visibility' => 'private', 'shared_by' => null, 'shared_at' => null]);
-            $thread->documents()->get()->each(function ($doc): void {
+            $thread->documents()->lockForUpdate()->get()->each(function ($doc): void {
                 $doc->update(['access_level' => 'private', 'mail_shared_at' => null]);
                 if ($mirror = IntegratedDocument::query()->where('source_document_id', $doc->id)->first()) {
                     try { Storage::disk($mirror->disk)->delete($mirror->path); } catch (\Throwable) {}
@@ -177,7 +180,7 @@ class EmailAiInboxController extends Controller
             });
         } else {
             $scope = $scopes->normalize(['project_id' => (int) $data['project_id']], $request->user());
-            $documents = $thread->documents()->when(isset($data['document_ids']), fn ($q) => $q->whereIn('id', $data['document_ids']))->get();
+            $documents = $thread->documents()->when(isset($data['document_ids']), fn ($q) => $q->whereIn('id', $data['document_ids']))->lockForUpdate()->get();
             abort_if($documents->contains('ai_status', 'analyzing'), 409, '분석이 끝난 뒤 공유해 주세요.');
             if (isset($data['document_ids'])) abort_unless($documents->count() === count(array_unique($data['document_ids'])), 422);
             abort_unless($documents->every(fn ($doc) => ! $doc->mail_work_item_id || \App\Models\WbsItem::whereKey($doc->mail_work_item_id)->where('project_id', $scope['project_id'])->exists()), 422, '연결 업무와 공유 프로젝트가 다릅니다.');

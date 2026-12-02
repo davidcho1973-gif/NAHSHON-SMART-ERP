@@ -2,6 +2,9 @@
 (() => {
     const pane = document.getElementById('analysis-pane');
     if (!pane) return;
+    const search = document.createElement('form'); search.method = 'GET'; search.action = '/email-ai';
+    search.innerHTML = '<input class="search" name="q" aria-label="전체 메일 제목 검색" placeholder="전체 보관 메일 제목 검색"><button class="btn">찾기</button> <a class="btn" href="/email-ai?q=703K">703K 자료 보기</a>';
+    document.getElementById('threads').before(search);
     let thread = null, documentRecord = null;
     const box = document.createElement('section');
     box.className = 'box hidden';
@@ -102,7 +105,7 @@
         const button = document.createElement('button'); button.className = 'btn primary'; button.textContent = '703K 3건 수집·첨부 재확인';
         button.onclick = async () => {
             button.disabled = true;
-            try { const result = await request('/email-ai/connections/' + sync.dataset.id + '/pilot', {method:'POST'}); toast(result.message); location.reload(); }
+            try { const result = await request('/email-ai/connections/' + sync.dataset.id + '/pilot', {method:'POST'}); toast(result.message); location.href = '/email-ai?q=703K'; }
             catch(error) { toast(error.message); } finally { button.disabled = false; }
         };
         sync.before(button);
