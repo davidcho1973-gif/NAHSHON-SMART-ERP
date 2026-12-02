@@ -51,6 +51,19 @@ class DocumentTextExtractor
         return $text;
     }
 
+    public function readableEmail(string $bytes): array
+    {
+        [$headers, $body] = $this->emailEntity($bytes);
+        $decoded = [];
+        foreach (['subject', 'from', 'to', 'cc', 'date'] as $name) {
+            $decoded[$name] = $this->emailHeader($headers[$name] ?? '');
+        }
+        $attachments = [];
+        $partCount = 0;
+        $content = $this->emailBody($headers, $body, $attachments, $partCount);
+        return ['headers' => $decoded, 'body' => $content['text'], 'has_attachments' => $attachments !== []];
+    }
+
     private function fromEmail(string $bytes): string
     {
         // Raw MIME contains encoded attachments, not just body text. Decode only body parts.
