@@ -34,6 +34,7 @@ class EmailAiInboxController extends Controller
         $own = EmailThread::query()->where('owner_user_id', $user->id);
 
         return view('email-ai.index', [
+            'mailAiPolicy' => \Illuminate\Support\Facades\DB::table('mail_ai_model_policy')->where('purpose', 'mail')->first(),
             'configured' => $graph->configured(), 'connections' => $connections, 'threads' => $threads,
             'stats' => [
                 'new' => (clone $own)->where('last_message_at', '>=', now()->startOfDay())->count(),

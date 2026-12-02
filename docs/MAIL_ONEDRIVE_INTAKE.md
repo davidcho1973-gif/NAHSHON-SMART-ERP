@@ -11,6 +11,9 @@ The existing `/email-ai` inbox owns the workflow. No second mailbox database or 
 
 ## Operation
 
+- Mail and attachments use OpenAI only, with native PDF file parts, images and locally extracted email/workbook text. The owner requested the current flagship GPT-6.2 Astra and automatic upgrades. `mail-ai:refresh-model` checks available stable `gpt-X[.Y]-astra` aliases daily at 05:20 America/New_York; first analysis also refreshes a stale policy. A synthetic quantity/date structured-output probe gates promotion. Failure retains the last verified model; no initial success means analysis stops rather than silently using an old model. New naming families need a policy update; this is not a guarantee that all future model names can be ranked. Existing non-mail engine choices are unchanged. No private input is used for candidate probing. The active model/check status appears in the inbox.
+- API reference: https://developers.openai.com/api/docs/models/gpt-6.2-astra and https://developers.openai.com/api/docs/guides/file-inputs . Actual account model access must still be tested.
+
 - Uses the existing confidential Microsoft application and `MICROSOFT_MAIL_*` settings. Add delegated `Files.ReadWrite` to that application's consent setup if required by the tenant, then use the inbox's OneDrive connect action. Never copy browser tokens into configuration.
 - The persistent document worker was intentionally stopped by the owner; this change does not restart it. Per-document analysis runs only on an explicit request. Normal background sync/queued analysis is not represented as continuously healthy.
 - No live mail or credentials belong in source control or automated tests. Microsoft/OneDrive regression tests use HTTP fakes and a disposable PostgreSQL database.

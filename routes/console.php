@@ -1,5 +1,12 @@
 <?php
 
+\Illuminate\Support\Facades\Artisan::command('mail-ai:refresh-model', function () {
+    $state = app(\App\Services\Mail\MailAiModelPolicy::class)->refresh();
+    $this->line(json_encode($state, JSON_UNESCAPED_UNICODE));
+    return $state?->model ? 0 : 1;
+})->purpose('Verify the latest available flagship GPT for mail analysis without company data');
+\Illuminate\Support\Facades\Schedule::command('mail-ai:refresh-model')->dailyAt('05:20')->timezone('America/New_York')->withoutOverlapping(10);
+
 use App\Models\SystemHeartbeat;
 use App\Support\Org;
 use App\Support\SiteSchedule;
