@@ -65,9 +65,8 @@ final class JsonSchemaNormalizer
         if (($schema['type'] ?? null) === 'object' && isset($schema['properties']) && is_array($schema['properties'])) {
             $schema['additionalProperties'] = false;
             // 엄격 모드는 모든 속성이 required 여야 한다 — 빠진 칸은 null 로 온다.
-            if (! isset($schema['required'])) {
-                $schema['required'] = array_keys($schema['properties']);
-            }
+            // Domain schemas may have only a subset required; OpenAI strict rejects that subset.
+            $schema['required'] = array_keys($schema['properties']);
             foreach ($schema['properties'] as $key => $prop) {
                 if (is_array($prop)) {
                     $schema['properties'][$key] = self::applyStrict($prop);

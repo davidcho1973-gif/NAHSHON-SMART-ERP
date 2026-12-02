@@ -64,4 +64,14 @@ class MailAiModelPolicyTest extends TestCase
         app(\App\Services\Documents\DocumentIntelligenceAnalyzer::class)->prepare($doc, "Subject: 703K\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSynthetic checklist.");
         Http::assertNothingSent();
     }
+
+    public function test_nested_partial_required_list_is_completed_for_strict_output(): void
+    {
+        $schema = \App\Services\Ocr\JsonSchemaNormalizer::strict(['type' => 'OBJECT', 'properties' => [
+            'actions' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'properties' => [
+                'title' => ['type' => 'STRING'], 'related_module' => ['type' => 'STRING']], 'required' => ['title']]],
+        ]]);
+        $this->assertSame(['title', 'related_module'], $schema['properties']['actions']['items']['required']);
+        $this->assertFalse($schema['properties']['actions']['items']['additionalProperties']);
+    }
 }
