@@ -73,7 +73,7 @@ class IntelligentDocument extends Model
         'status', 'confidentiality', 'access_level', 'virtual_path', 'folder_structure', 'tags', 'keywords', 'summary',
         'key_facts', 'extracted_text', 'search_text', 'document_date', 'effective_on', 'expires_on',
         'response_due_on', 'received_at', 'ai_status', 'ai_engine', 'ai_model', 'ai_confidence',
-        'ai_payload', 'ai_error', 'analyzed_at', 'reviewed_at',
+        'ai_payload', 'ai_error', 'analyzed_at', 'reviewed_at', 'mail_archive', 'mail_work_item_id', 'mail_shared_at',
     ];
 
     protected static function booted(): void
@@ -149,6 +149,8 @@ class IntelligentDocument extends Model
             'keywords' => 'array',
             'key_facts' => 'array',
             'ai_payload' => 'array',
+            'mail_archive' => 'array',
+            'mail_shared_at' => 'datetime',
             'file_size' => 'integer',
             'ai_confidence' => 'decimal:2',
             'document_date' => 'date',

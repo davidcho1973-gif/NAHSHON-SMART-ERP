@@ -71,7 +71,7 @@ class MailboxSyncService
     }
 
     /** @param array<string,mixed> $remote */
-    private function ingestRemote(MailboxConnection $connection, array $remote): void
+    public function ingestRemote(MailboxConnection $connection, array $remote): void
     {
         $id = rawurlencode((string) $remote['id']);
         $raw = $this->graph->request($connection)->withHeaders(['Accept' => 'message/rfc822'])
@@ -82,22 +82,45 @@ class MailboxSyncService
 
         $attachments = [];
         if ($remote['hasAttachments'] ?? false) {
-            $list = $this->graph->request($connection)->get("https://graph.microsoft.com/v1.0/me/messages/{$id}/attachments", [
-                '$select' => 'id,name,contentType,size,isInline,contentBytes',
-            ]);
-            if ($list->successful()) {
+            // contentBytes is a derived fileAttachment property, not a base attachment $select.
+            $url = "https://graph.microsoft.com/v1.0/me/messages/{$id}/attachments";
+            do {
+                if (! str_starts_with($url, 'https://graph.microsoft.com/v1.0/')) {
+                    throw new RuntimeException('Microsoft 첨부 페이지 주소를 확인하지 못했습니다.');
+                }
+                $list = $this->graph->request($connection)->get($url)->throw();
                 foreach ((array) $list->json('value', []) as $item) {
+                    if ($item['isInline'] ?? false) continue;
                     $bytes = isset($item['contentBytes']) ? base64_decode((string) $item['contentBytes'], true) : false;
                     if ($bytes === false && isset($item['id'])) {
                         $attachmentId = rawurlencode((string) $item['id']);
                         $download = $this->graph->request($connection)->get("https://graph.microsoft.com/v1.0/me/messages/{$id}/attachments/{$attachmentId}/\$value");
-                        $bytes = $download->successful() ? $download->body() : null;
+                        $bytes = $download->throw()->body();
                     }
+                    if (! is_string($bytes)) throw new RuntimeException('첨부 원본을 가져오지 못했습니다.');
                     $attachments[] = Arr::only($item, ['id', 'name', 'contentType', 'size', 'isInline']) + ['bytes' => $bytes];
                 }
-            }
+                $url = $list->json('@odata.nextLink');
+            } while ($url);
         }
         $this->ingestor->ingest($connection, $remote, $raw->body(), $attachments);
+    }
+
+    /** Deliberately bounded pilot; does not advance the regular mailbox delta cursor. */
+    public function pilot(MailboxConnection $connection): int
+    {
+        if ($connection->status === 'disconnected') throw new RuntimeException('Outlook을 다시 연결해 주세요.');
+        $response = $this->graph->request($connection)->get('https://graph.microsoft.com/v1.0/me/messages', [
+            '$search' => '"subject:703K"', '$top' => 3,
+            '$select' => 'id,conversationId,internetMessageId,subject,from,toRecipients,ccRecipients,sentDateTime,receivedDateTime,bodyPreview,hasAttachments',
+        ])->throw();
+        $count = 0;
+        foreach ($response->json('value', []) as $remote) {
+            if (stripos((string) ($remote['subject'] ?? ''), '703K') === false) continue;
+            $this->ingestRemote($connection, $remote);
+            $count++;
+        }
+        return $count;
     }
 
     private function initialUrl(string $folder): string

@@ -17,17 +17,18 @@ class DocumentIntelligenceAnalyzer
     /** @return array{data: array<string, mixed>, extracted_text: string|null, engine: string, model: string, image_derivative: array|null} */
     public function analyze(IntelligentDocument $document, string $bytes): array
     {
+        $engine = $this->engineFor($document);
         $prepared = $this->prepare($document, $bytes);
         $parts = $prepared['parts'];
         $prompt = $prepared['prompt'];
         $extractedText = $prepared['extracted_text'];
         try {
-            $result = $this->engine->analyze($parts, $prompt, $this->schema());
+            $result = $engine->analyze($parts, $prompt, $this->schema());
         } catch (\Throwable $e) {
             if ($parts === [] || blank($extractedText) || ! DocumentAnalysisFailure::retryWithText($e)) {
                 throw $e;
             }
-            $result = $this->engine->analyze([], $prompt, $this->schema());
+            $result = $engine->analyze([], $prompt, $this->schema());
             $parts = [];
         }
         if (! is_array($result['data'] ?? null) || $result['data'] === []) {
@@ -67,7 +68,7 @@ class DocumentIntelligenceAnalyzer
         return [
             'data' => $result['data'],
             'extracted_text' => $extractedText,
-            'engine' => $this->engine->name(),
+            'engine' => $engine->name(),
             'model' => (string) ($result['model'] ?? ''),
             // Internal service handoff only, never persisted in the AI payload.
             'image_derivative' => $prepared['image_derivative_file'],
@@ -77,6 +78,7 @@ class DocumentIntelligenceAnalyzer
     /** Same preparation for real analysis and bulk preflight; makes no AI request. */
     public function prepare(IntelligentDocument $document, string $bytes): array
     {
+        $engine = $this->engineFor($document, false);
         $extractedText = $this->textExtractor->extract($bytes, $document->extension, $document->mime_type);
         $parts = [];
         $image = EvidenceImage::prepare($bytes, (string) $document->mime_type);
@@ -84,7 +86,7 @@ class DocumentIntelligenceAnalyzer
         // 한도는 엔진이 말한다 — 파일을 먼저 올려 두고 주소만 넘기는 엔진은 사실상 묶이지 않는다.
         // 예전에는 설정 한 곳(native_max_bytes)에 15MB 로 박혀 있어, 큰 도면을 보낼 수 있는
         // 엔진까지 «글자만» 경로로 밀려났다. 스캔 도면은 뽑을 글자가 없어 그대로 실패했다.
-        if ($this->supportsNativeVision($document) && strlen($image['data']) <= $this->engine->maxAttachmentBytes()) {
+        if ($this->supportsNativeVision($document) && strlen($image['data']) <= $engine->maxAttachmentBytes()) {
             $parts[] = [
                 'data' => base64_encode($image['data']),
                 'mime_type' => $image['mime'] ?: 'application/octet-stream',
@@ -92,7 +94,7 @@ class DocumentIntelligenceAnalyzer
         }
 
         if ($parts === [] && blank($extractedText)) {
-            $mb = (int) round($this->engine->maxAttachmentBytes() / 1048576);
+            $mb = (int) round($engine->maxAttachmentBytes() / 1048576);
 
             throw new \RuntimeException("이 파일은 서버에서 본문을 추출할 수 없으며 현재 엔진의 직접 판독 경로도 사용할 수 없습니다. 형식·원본 상태를 확인해 주세요. 직접 첨부 한도는 {$mb}MB입니다.");
         }
@@ -124,6 +126,14 @@ class DocumentIntelligenceAnalyzer
             'email_attachment_review_required' => (strtolower((string) $document->extension) === 'eml' || strtolower((string) $document->mime_type) === 'message/rfc822')
                 && str_contains($extractedText ?? '', DocumentTextExtractor::EMAIL_ATTACHMENT_REVIEW_MARKER),
         ];
+    }
+
+    private function engineFor(IntelligentDocument $document, bool $resolveModel = true): OcrEngine
+    {
+        // Owner-selected provider for the mail intake workflow; never silently retry private mail with another provider.
+        return in_array($document->source, ['email', 'email_attachment'], true)
+            ? new \App\Services\Ocr\OpenAiOcrEngine(app(\Illuminate\Http\Client\Factory::class),
+                $resolveModel ? app(\App\Services\Mail\MailAiModelPolicy::class)->model() : null) : $this->engine;
     }
 
     private function supportsNativeVision(IntelligentDocument $document): bool

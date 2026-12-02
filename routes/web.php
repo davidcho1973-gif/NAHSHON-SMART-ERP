@@ -431,6 +431,11 @@ Route::middleware('auth')->group(function (): void {
 
     // Personal Outlook analysis: each signed-in user owns the connection and private source.
     Route::get('/email-ai', [EmailAiInboxController::class, 'index'])->name('email-ai.index');
+    Route::post('/email-ai/connections/{connection}/pilot', [\App\Http\Controllers\MailIntakeController::class, 'pilot'])->name('email-ai.pilot');
+    Route::get('/email-ai/work-items', [\App\Http\Controllers\MailIntakeController::class, 'workItems']);
+    Route::patch('/email-ai/documents/{document}/review', [\App\Http\Controllers\MailIntakeController::class, 'review']);
+    Route::post('/email-ai/documents/{document}/archive', [\App\Http\Controllers\MailIntakeController::class, 'archive']);
+    Route::post('/email-ai/documents/{document}/analyze', [\App\Http\Controllers\MailIntakeController::class, 'analyze']);
     Route::get('/email-ai/microsoft/connect', [EmailAiInboxController::class, 'connect'])->name('email-ai.microsoft.connect');
     Route::get('/email-ai/microsoft/callback', [EmailAiInboxController::class, 'callback'])->name('email-ai.microsoft.callback');
     Route::post('/email-ai/connections/{connection}/sync', [EmailAiInboxController::class, 'sync'])->name('email-ai.sync');
