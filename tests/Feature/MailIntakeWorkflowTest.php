@@ -49,6 +49,18 @@ class MailIntakeWorkflowTest extends TestCase
         return $message->document;
     }
 
+    public function test_oauth_uses_canonical_erp_origin_in_authorization_and_token_exchange(): void
+    {
+        config(['app.url' => 'https://erp.example.test', 'services.microsoft_mail.redirect' => 'https://retired.example.test/callback',
+            'services.microsoft_mail.client_id' => 'synthetic-id', 'services.microsoft_mail.client_secret' => 'synthetic-secret']);
+        $client = app(\App\Services\Mail\MicrosoftMailboxClient::class);
+        parse_str(parse_url($client->authorizationUrl('synthetic-state', true), PHP_URL_QUERY), $query);
+        $this->assertSame('https://erp.example.test/email-ai/microsoft/callback', $query['redirect_uri']);
+        Http::fake(['*/oauth2/v2.0/token' => Http::response(['access_token' => 'synthetic'])]);
+        $client->exchangeCode('synthetic-code', true);
+        Http::assertSent(fn ($request) => $request['redirect_uri'] === $query['redirect_uri']);
+    }
+
     public function test_token_expiry_preserves_instant_with_a_different_database_timezone(): void
     {
         \Illuminate\Support\Facades\DB::statement("SET LOCAL TIME ZONE 'UTC'");
