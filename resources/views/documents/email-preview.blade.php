@@ -6,7 +6,7 @@
 *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172b46;font:16px/1.65 system-ui,sans-serif}main{max-width:980px;margin:32px auto;padding:0 20px}header,.card{background:white;border:1px solid #dbe3ee;border-radius:14px;padding:24px;margin-bottom:18px}h1{font-size:24px;line-height:1.4;margin:8px 0 22px;overflow-wrap:anywhere}h2{font-size:18px;margin:0 0 14px}.eyebrow{color:#60728b;font-size:13px}dl{display:grid;grid-template-columns:100px 1fr;gap:8px;margin:0}dt{color:#60728b}dd{margin:0;overflow-wrap:anywhere}.body{white-space:pre-wrap;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}a{color:#1264be}.button{display:inline-block;padding:8px 14px;border:1px solid #c9d9ec;border-radius:8px;text-decoration:none;background:#f6faff}.attachment{padding:14px 0;border-top:1px solid #e4eaf2}.filename{overflow-wrap:anywhere}.note{font-size:14px;color:#60728b}.error{color:#a33120}@media(max-width:600px){main{margin:16px auto;padding:0 12px}header,.card{padding:18px}h1{font-size:21px}dl{grid-template-columns:75px 1fr}}
 </style></head>
 <body><main>
-<header><div class="eyebrow">NAHSHON MEP · 메일 보기</div>
+<header><div class="eyebrow">메일 보기</div>
 <h1>{{ ($mail['headers']['subject'] ?? '') ?: $document->original_file_name }}</h1>
 <dl><dt>보낸 사람</dt><dd>{{ $mail['headers']['from'] ?? '확인 불가' }}</dd>
 <dt>받는 사람</dt><dd>{{ $mail['headers']['to'] ?? '확인 불가' }}</dd>
