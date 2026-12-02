@@ -13,7 +13,7 @@ class EmailThread extends Model
         'mailbox_connection_id', 'owner_user_id', 'company_id', 'site_id', 'project_id',
         'provider_thread_id', 'subject', 'participants', 'first_message_at', 'last_message_at',
         'summary_ko', 'classification', 'needs_response', 'response_due_on', 'ai_confidence',
-        'visibility', 'shared_by', 'shared_at', 'status',
+        'visibility', 'shared_by', 'shared_at', 'status', 'reviewed_at',
     ];
 
     protected function casts(): array

@@ -42,6 +42,11 @@ class DocumentCrossCheck
      */
     public function shouldCheck(array $data, ?IntelligentDocument $document = null): bool
     {
+        // Mail intake uses the owner's explicitly selected OpenAI provider only.
+        if ($document && in_array($document->source, ['email', 'email_attachment'], true)) {
+            return false;
+        }
+
         if (! (bool) config('document-intelligence.cross_check.enabled', true)) {
             return false;
         }

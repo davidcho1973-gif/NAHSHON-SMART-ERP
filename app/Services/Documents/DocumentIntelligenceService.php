@@ -179,6 +179,10 @@ class DocumentIntelligenceService
             }
 
             $this->organizeFile($document, $folderParts);
+            // Collection/AI classification is not consent to publish company work records.
+            if ($document->access_level === 'private') {
+                return $document->fresh(['company', 'site', 'project', 'actionItems']);
+            }
             $this->replaceActionItems($document, is_array($data['action_items'] ?? null) ? $data['action_items'] : []);
 
             // 문서가 가리키는 모듈로 흘려보낸다 — 분류·편철에서 끝나면 같은 내용을

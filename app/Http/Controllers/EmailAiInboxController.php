@@ -27,10 +27,14 @@ class EmailAiInboxController extends Controller
     {
         $user = $request->user();
         $connections = MailboxConnection::query()->where('user_id', $user->id)->latest()->get();
-        $threads = EmailThread::query()->visibleTo($user)->with(['messages.document', 'project'])->latest('last_message_at')->limit(50)->get();
+        $term = mb_substr(trim((string) $request->query('q', '')), 0, 120);
+        $threads = EmailThread::query()->where('owner_user_id', $user->id)
+            ->when($term !== '', fn ($q) => $q->whereRaw('position(lower(?) in lower(subject)) > 0', [$term]))
+            ->with(['messages.document', 'project'])->latest('last_message_at')->limit(50)->get();
         $own = EmailThread::query()->where('owner_user_id', $user->id);
 
         return view('email-ai.index', [
+            'mailAiPolicy' => \Illuminate\Support\Facades\DB::table('mail_ai_model_policy')->where('purpose', 'mail')->first(),
             'configured' => $graph->configured(), 'connections' => $connections, 'threads' => $threads,
             'stats' => [
                 'new' => (clone $own)->where('last_message_at', '>=', now()->startOfDay())->count(),
@@ -53,8 +57,9 @@ class EmailAiInboxController extends Controller
         abort_unless($request->user()->account_status === 'active', 403);
         $state = Str::random(64);
         $request->session()->put('microsoft_mail_oauth_state', hash('sha256', $state));
+        $request->session()->put('microsoft_mail_archive', $request->boolean('archive'));
 
-        return redirect()->away($graph->authorizationUrl($state));
+        return redirect()->away($graph->authorizationUrl($state, $request->boolean('archive')));
     }
 
     public function callback(Request $request, MicrosoftMailboxClient $graph): RedirectResponse
@@ -66,12 +71,17 @@ class EmailAiInboxController extends Controller
             return redirect('/?view=email-ai')->with('email_error', (string) $request->query('error_description', 'Microsoft 연결이 취소되었습니다.'));
         }
         $request->validate(['code' => ['required', 'string']]);
-        $token = $graph->exchangeCode((string) $request->query('code'));
+        $archive = (bool) $request->session()->pull('microsoft_mail_archive', false);
+        $token = $graph->exchangeCode((string) $request->query('code'), $archive);
         $profile = $graph->profile((string) $token['access_token']);
         $email = mb_strtolower(trim((string) ($profile['mail'] ?? $profile['userPrincipalName'] ?? '')));
         abort_if($email === '', 422, 'Microsoft 계정에서 이메일 주소를 확인하지 못했습니다.');
         $user = $request->user();
         $providerUserId = (string) ($profile['id'] ?? '');
+        if ($archive) {
+            $current = MailboxConnection::where('user_id', $user->id)->where('provider', 'microsoft')->first();
+            abort_unless($current && $current->provider_user_id === $providerUserId, 422, '이미 연결한 Outlook과 동일한 Microsoft 계정으로 OneDrive를 연결해 주세요.');
+        }
         $alreadyConnected = MailboxConnection::query()
             ->where('provider', 'microsoft')
             ->where('provider_user_id', $providerUserId)
@@ -89,11 +99,12 @@ class EmailAiInboxController extends Controller
                 'token_expires_at' => now()->addSeconds(max(60, (int) ($token['expires_in'] ?? 3600))),
                 'selected_folders' => ['inbox', 'sentitems'], 'status' => 'active',
                 'last_error' => null, 'last_error_at' => null,
+                'granted_scopes' => $token['scope'] ?? config('services.microsoft_mail.scopes'),
             ],
         );
-        SyncMailboxJob::dispatch($connection->id);
+        if (! $archive) SyncMailboxJob::dispatch($connection->id);
 
-        return redirect('/?view=email-ai')->with('email_notice', 'Outlook 연결이 완료되었습니다. 서버에서 이메일 분석을 시작했습니다.');
+        return redirect('/email-ai')->with('email_notice', $archive ? 'OneDrive 연결을 완료했습니다. 원하는 자료만 선택해 저장하세요.' : 'Outlook 연결이 완료되었습니다.');
     }
 
     public function sync(Request $request, MailboxConnection $connection): JsonResponse
@@ -117,9 +128,13 @@ class EmailAiInboxController extends Controller
     {
         abort_unless(EmailThread::query()->visibleTo($request->user())->whereKey($thread->id)->exists(), 403);
         $thread->load(['messages.document', 'documents']);
+        $visibleIds = $thread->documents()->visibleTo($request->user())->pluck('id');
+        $thread->setRelation('documents', $thread->documents->whereIn('id', $visibleIds));
+        $thread->setRelation('messages', $thread->messages->whereIn('intelligent_document_id', $visibleIds));
 
         return response()->json(['success' => true, 'thread' => [
-            'id' => $thread->id, 'subject' => $thread->subject, 'summary' => $thread->summary_ko,
+            'id' => $thread->id, 'subject' => $thread->owner_user_id === $request->user()->id ? $thread->subject : '공유 승인 자료', 'summary' => $thread->owner_user_id === $request->user()->id
+                ? $thread->summary_ko : $thread->documents->pluck('summary')->filter()->implode("\n\n"),
             'classification' => $thread->classification, 'visibility' => $thread->visibility,
             'projectId' => $thread->project_id, 'needsResponse' => $thread->needs_response,
             'responseDue' => $thread->response_due_on?->toDateString(), 'confidence' => $thread->ai_confidence,
@@ -133,6 +148,9 @@ class EmailAiInboxController extends Controller
             'documents' => $thread->documents->map(fn ($d) => [
                 'id' => $d->id, 'title' => $d->displayTitle(), 'status' => $d->ai_status,
                 'type' => $d->document_type, 'summary' => $d->summary,
+                'category' => $d->category, 'projectId' => $d->project_id, 'workItemId' => $d->mail_work_item_id,
+                'accessLevel' => $d->access_level, 'error' => $d->ai_status === 'failed' ? '분석 실패 · 다시 분석해 주세요.' : null,
+                'archive' => $thread->owner_user_id === $request->user()->id ? $d->mail_archive : null,
                 'previewUrl' => route('document-intelligence.preview', $d, false),
             ])->values(),
         ]]);
@@ -144,14 +162,18 @@ class EmailAiInboxController extends Controller
         $data = $request->validate([
             'visibility' => ['required', Rule::in(['private', 'project'])],
             'project_id' => ['nullable', 'integer', 'exists:projects,id'],
+            'document_ids' => ['sometimes', 'array', 'min:1'],
+            'document_ids.*' => ['integer'],
         ]);
         if ($data['visibility'] === 'project' && empty($data['project_id'])) {
             return response()->json(['success' => false, 'error' => '공유할 프로젝트를 선택해 주세요.'], 422);
         }
+        \Illuminate\Support\Facades\DB::transaction(function () use ($data, $thread, $scopes, $request, $bridge): void {
+        $thread = EmailThread::whereKey($thread->id)->lockForUpdate()->firstOrFail();
         if ($data['visibility'] === 'private') {
-            $thread->update(['visibility' => 'private', 'project_id' => null, 'site_id' => null, 'shared_by' => null, 'shared_at' => null]);
-            $thread->documents()->get()->each(function ($doc): void {
-                $doc->update(['access_level' => 'private', 'project_id' => null, 'site_id' => null]);
+            $thread->update(['visibility' => 'private', 'shared_by' => null, 'shared_at' => null]);
+            $thread->documents()->lockForUpdate()->get()->each(function ($doc): void {
+                $doc->update(['access_level' => 'private', 'mail_shared_at' => null]);
                 if ($mirror = IntegratedDocument::query()->where('source_document_id', $doc->id)->first()) {
                     try { Storage::disk($mirror->disk)->delete($mirror->path); } catch (\Throwable) {}
                     $mirror->delete();
@@ -159,13 +181,22 @@ class EmailAiInboxController extends Controller
             });
         } else {
             $scope = $scopes->normalize(['project_id' => (int) $data['project_id']], $request->user());
+            $documents = $thread->documents()->when(isset($data['document_ids']), fn ($q) => $q->whereIn('id', $data['document_ids']))->lockForUpdate()->get();
+            abort_if($documents->contains('ai_status', 'analyzing'), 409, '분석이 끝난 뒤 공유해 주세요.');
+            abort_if($documents->contains(fn ($doc) => $doc->ai_status === 'queued' && ! empty($doc->ai_payload['mail_analysis_requested'])), 409, '요청한 분석이 끝난 뒤 결과를 확인하고 공유해 주세요.');
+            if (isset($data['document_ids'])) abort_unless($documents->count() === count(array_unique($data['document_ids'])), 422);
+            abort_unless($documents->every(fn ($doc) => ! $doc->mail_work_item_id || \App\Models\WbsItem::whereKey($doc->mail_work_item_id)->where('project_id', $scope['project_id'])->exists()), 422, '연결 업무와 공유 프로젝트가 다릅니다.');
             $thread->update([...$scope, 'visibility' => 'project', 'shared_by' => $request->user()->id, 'shared_at' => now()]);
-            $thread->documents()->get()->each(function ($doc) use ($scope, $bridge): void {
-                $doc->update([...$scope, 'access_level' => 'project']);
-                $bridge->file($doc->fresh());
+            $documents->each(function ($doc) use ($scope, $bridge): void {
+                $doc->update([...$scope, 'access_level' => 'project', 'mail_shared_at' => now()]);
+                $mirror = $bridge->file($doc->fresh());
+                if ($mirror && $doc->mail_work_item_id) {
+                    $mirror->update(['wbs_code' => \App\Models\WbsItem::find($doc->mail_work_item_id)?->wbs_code, 'link_locked' => true]);
+                }
             });
         }
 
+        });
         return response()->json(['success' => true, 'message' => $data['visibility'] === 'private' ? '본인 전용으로 변경했습니다.' : '프로젝트 문서함에 공유했습니다.']);
     }
 
