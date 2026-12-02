@@ -135,6 +135,8 @@ class ChatAttachmentRoutingTest extends TestCase
         $this->assertNotNull($attachment, '개인 대화에서도 첨부 자체는 남아야 합니다.');
         $this->assertNull($attachment->intelligent_document_id, '1:1 대화의 파일이 회사 문서함으로 넘어갔습니다.');
         $this->assertSame(0, IntelligentDocument::query()->count());
+        Storage::disk($attachment->disk)->assertExists($attachment->path);
+        $this->assertNotSame('public', $attachment->disk);
     }
 
     public function test_an_unsupported_file_still_stays_in_the_conversation(): void
@@ -144,12 +146,13 @@ class ChatAttachmentRoutingTest extends TestCase
 
         $attachment = app(ChatAttachmentService::class)->attach(
             $message,
-            UploadedFile::fake()->create('malware.exe', 10),
+            UploadedFile::fake()->createWithContent('malware.exe', str_repeat('x', 10240)),
             $this->user,
         );
 
         $this->assertNotNull($attachment, '문서함이 거부해도 대화의 첨부는 남아야 합니다.');
         $this->assertNull($attachment->intelligent_document_id);
+        Storage::disk($attachment->disk)->assertExists($attachment->path);
     }
 
     // ── 화면(사람이 실제로 쓰는 길) ────────────────────────────────────

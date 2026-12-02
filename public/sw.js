@@ -19,7 +19,7 @@
  * 이 워커는 ERP 전체(/)에 걸린다. 그래서 이렇게까지 소극적으로 짰다.
  */
 
-const VERSION = 'v1';
+const VERSION = 'v2-chat';
 const SHELL = `dasol-shell-${VERSION}`;
 
 /** 손대는 것은 이 목록뿐. 여기 없으면 브라우저에게 그대로 넘긴다. */
@@ -29,6 +29,10 @@ const ASSETS = [
     '/images/worker-icon-512.png',
     '/images/worker-icon-maskable-512.png',
     '/images/apple-touch-icon.png',
+    '/images/chat-icon-192.png',
+    '/images/chat-icon-512.png',
+    '/images/chat-icon-maskable-512.png',
+    '/images/chat-apple-touch.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -44,7 +48,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys()
-            .then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k))))
+            .then((keys) => Promise.all(keys.filter((k) => k.startsWith('dasol-shell-') && k !== SHELL).map((k) => caches.delete(k))))
             .then(() => self.clients.claim())
     );
 });
@@ -93,12 +97,13 @@ self.addEventListener('push', (event) => {
     } catch (e) {
         data = { body: event.data ? event.data.text() : '' };
     }
+    if (!data || typeof data !== 'object') data = { body: String(data || '') };
 
     const title = data.title || 'SMART ERP';
     const options = {
         body: data.body || '',
-        icon: '/images/worker-icon-192.png',
-        badge: '/images/worker-icon-192.png',
+        icon: String(data.url || '').startsWith('/attendance-app/messages') ? '/images/chat-icon-192.png' : '/images/worker-icon-192.png',
+        badge: '/images/chat-badge.png',
         // 같은 방의 알림은 쌓이지 않고 최신 것으로 덮인다 — 잠금화면이 도배되지 않게.
         tag: data.tag || 'erp-message',
         renotify: true,
@@ -112,15 +117,31 @@ self.addEventListener('push', (event) => {
 /** 알림을 누르면 그 방을 연다. 이미 열려 있는 창이 있으면 그 창을 쓴다. */
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
-    const target = (event.notification.data && event.notification.data.url) || '/attendance-app/messages';
+    const fallback = new URL('/attendance-app/messages', self.location.origin);
+    let target = fallback;
+    try {
+        const candidate = new URL((event.notification.data && event.notification.data.url) || fallback.href, self.location.origin);
+        if (candidate.origin === self.location.origin) target = candidate;
+    } catch (_) { /* Invalid or external destinations return to the authenticated chat entry. */ }
 
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
             for (const client of windows) {
-                if (client.url.includes(target) && 'focus' in client) return client.focus();
+                if (client.url === target.href && 'focus' in client) return client.focus();
             }
-
-            return self.clients.openWindow ? self.clients.openWindow(target) : undefined;
+            // Reuse a chat window without replacing an unrelated ERP form or an attendance punch.
+            const chat = windows.find((client) => {
+                const url = new URL(client.url);
+                return url.origin === self.location.origin
+                    && /^\/attendance-app\/messages(?:\/|$)/.test(url.pathname)
+                    && 'navigate' in client && 'focus' in client;
+            });
+            if (chat && /^\/attendance-app\/messages(?:\/|$)/.test(target.pathname)) {
+                return chat.navigate(target.href)
+                    .then((client) => client ? client.focus() : self.clients.openWindow(target.href))
+                    .catch(() => self.clients.openWindow ? self.clients.openWindow(target.href) : undefined);
+            }
+            return self.clients.openWindow ? self.clients.openWindow(target.href) : undefined;
         })
     );
 });

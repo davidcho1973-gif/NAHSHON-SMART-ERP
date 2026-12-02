@@ -56,6 +56,22 @@ class WebManifestController extends Controller
         );
     }
 
+    /** Chat has a permanent launch URL and identity separate from the attendance app. */
+    public function chat(): JsonResponse
+    {
+        return $this->manifest(
+            id: 'chat-app',
+            name: Org::name().' 채팅',
+            shortName: Org::shortName().' 채팅',
+            start: route('communication.index'),
+            // Login and account recovery remain inside the app; server authorization applies.
+            scope: url('/'),
+            theme: '#4a5cf0',
+            background: '#f6f7fb',
+            icon: 'chat',
+        );
+    }
+
     /** 영수증 앱 — 직원 폰의 경비 접수 전용. */
     public function expense(): JsonResponse
     {

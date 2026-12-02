@@ -13,13 +13,17 @@ use App\Models\Company;
 use App\Models\Employee;
 use App\Models\Site;
 use App\Models\Team;
+use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
 use App\Services\Push\ChatPushNotifier;
-use App\Models\User;
+use App\Support\AccessPolicy;
+use App\Support\PersonalAppAccess;
+use App\Support\SiteClock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class CommunicationService
 {
@@ -119,7 +123,7 @@ class CommunicationService
             ],
             [
                 'scope' => 'company',
-                'name' => ($company->code ?: 'COMPANY') . ' 회사방',
+                'name' => ($company->code ?: 'COMPANY').' 회사방',
                 'description' => '같은 회사 소속 직원 전체가 소통하는 채팅방입니다.',
                 'status' => 'active',
                 'is_read_only' => false,
@@ -148,7 +152,7 @@ class CommunicationService
             [
                 'company_id' => $team->company_id,
                 'scope' => 'team',
-                'name' => ($team->name ?: 'CREW') . ' 팀방',
+                'name' => ($team->name ?: 'CREW').' 팀방',
                 'description' => '같은 팀(크루) 직원끼리 소통하는 채팅방입니다.',
                 'status' => 'active',
                 'is_read_only' => false,
@@ -270,7 +274,9 @@ class CommunicationService
 
     public function canAccessRoom(?User $user, CommunicationRoom $room): bool
     {
-        if (! $user || $room->status !== 'active') {
+        if (! $user || $user->account_status !== 'active' || $room->status !== 'active'
+            || ($user->employee_id && (! $user->employee || $user->employee->employment_status !== 'active'))
+            || ! AccessPolicy::canSeeCompany($user, $room->company_id)) {
             return false;
         }
 
@@ -312,7 +318,7 @@ class CommunicationService
             return (int) $parent->communication_room_id === (int) $room->id;
         }
 
-        if (! $room->is_read_only) {
+        if (! $room->is_read_only && $room->type !== CommunicationRoom::TYPE_SITE_ANNOUNCEMENT) {
             return true;
         }
 
@@ -359,6 +365,7 @@ class CommunicationService
 
         $message = CommunicationMessage::query()->create([
             'communication_room_id' => $room->id,
+            'client_message_id' => $attributes['client_message_id'] ?? null,
             'sender_user_id' => $user->id,
             'sender_employee_id' => $user->employee_id,
             'kind' => $attributes['kind'] ?? CommunicationMessage::KIND_MESSAGE,
@@ -388,11 +395,15 @@ class CommunicationService
 
         // 폰이 주머니에 있어도 닿게 한다. 알림이 실패해도 글은 이미 올라갔다 —
         // 알림 때문에 전송이 죽으면 안 되므로 여기서 삼킨다.
-        try {
-            app(ChatPushNotifier::class)->notify($message, $targeted);
-        } catch (\Throwable $e) {
-            report($e);
-        }
+        DB::afterCommit(function () use ($message, $targeted): void {
+            \Illuminate\Support\defer(function () use ($message, $targeted): void {
+                try {
+                    app(ChatPushNotifier::class)->notify($message, $targeted);
+                } catch (\Throwable $e) {
+                    report($e);
+                }
+            });
+        });
 
         return $message;
     }
@@ -482,7 +493,7 @@ class CommunicationService
      * 답글이 달린 글의 "구독자" — 원글을 쓴 사람과 그 아래 먼저 답한 사람들.
      * 지금 이 방에 못 들어오는 사람(현장을 옮겼거나 퇴사)에게는 보내지 않는다.
      *
-     * @return \Illuminate\Support\Collection<int, User>
+     * @return Collection<int, User>
      */
     private function threadFollowers(CommunicationMessage $reply, CommunicationRoom $room, User $author): Collection
     {
@@ -870,7 +881,8 @@ class CommunicationService
         $query = CommunicationRoomMember::query()->where('communication_room_id', $room->id);
         $this->applyMemberIdentity($query, $user);
 
-        $query->update(['last_seen_at' => now()]);
+        $query->where(fn (Builder $q) => $q->whereNull('last_seen_at')->orWhere('last_seen_at', '<', now()->subMinute()))
+            ->update(['last_seen_at' => now()]);
     }
 
     /**
@@ -887,6 +899,7 @@ class CommunicationService
                 $seen = $m->last_seen_at;
 
                 return [
+                    'id' => (int) $m->id,
                     'name' => $m->employee?->name ?? $m->user?->name ?? '이름 없음',
                     'role' => (string) ($m->role ?: 'member'),
                     'online' => $seen !== null && $seen->gt(now()->subMinutes($onlineWithinMinutes)),
@@ -923,7 +936,7 @@ class CommunicationService
     {
         $ids = [$a->id, $b->id];
         sort($ids);
-        $key = $ids[0] . '-' . $ids[1];
+        $key = $ids[0].'-'.$ids[1];
 
         $room = CommunicationRoom::query()->firstOrCreate(
             ['dm_key' => $key],
@@ -968,7 +981,7 @@ class CommunicationService
         $query = $this->reachablePeopleQuery($user);
 
         if (filled($search)) {
-            $query->where('name', 'like', '%' . trim($search) . '%');
+            $query->where('name', 'like', '%'.trim($search).'%');
         }
 
         return $query->orderBy('name')->limit(30)->get();
@@ -982,10 +995,14 @@ class CommunicationService
     {
         $query = Employee::query()
             ->where('employment_status', 'active')
+            // Match PersonalAppAccess::eligible: a contact must actually be able to
+            // open the personal app. Employee activation is checked on the outer query.
+            ->whereHas('user', fn (Builder $users) => $users->where('account_status', 'active')
+                ->whereIn('access_role', PersonalAppAccess::ROLES))
             ->when($user->employee_id, fn (Builder $q) => $q->where('id', '!=', $user->employee_id));
 
         // 협력사 관리자는 자기 회사 사람에게만 말을 걸 수 있다 — 명단 자체가 정보다.
-        \App\Support\AccessPolicy::applyCompanyLock($query, $user);
+        AccessPolicy::applyCompanyLock($query, $user);
 
         if (! $this->hasAllSiteAccess($user)) {
             $siteId = $user->employee?->site_id ?? $user->allowed_site_id;
@@ -998,6 +1015,23 @@ class CommunicationService
         }
 
         return $query;
+    }
+
+    /** Apply the same site boundary to room creation and its site picker. */
+    public function sitesForUser(User $user): Builder
+    {
+        $query = Site::query();
+        AccessPolicy::applyCompanyLock($query, $user);
+        if ($this->hasAllSiteAccess($user)) {
+            return $query;
+        }
+
+        return match ($user->access_scope) {
+            'company' => $query->where('company_id', $user->allowed_company_id ?: 0),
+            'site' => $query->whereKey($user->allowed_site_id ?: 0),
+            'team' => $query->whereKey($user->employee?->team?->site_id ?: Team::query()->find($user->allowed_team_id)?->site_id ?: 0),
+            default => $query->whereKey($user->employee?->site_id ?: 0),
+        };
     }
 
     // ---- 주제방 · 그룹방 — 스스로 들어오고 나가고 초대한다 ------------------------
@@ -1041,6 +1075,10 @@ class CommunicationService
             return false;
         }
 
+        if ($this->membershipForUser($room, $user)->exists()) {
+            return true;
+        }
+
         $this->addMember($room, $user);
 
         return true;
@@ -1063,7 +1101,8 @@ class CommunicationService
     /** 초대할 수 있는가 — 주제방·그룹방에 들어와 있는 사람이면. */
     public function canInvite(?User $user, CommunicationRoom $room): bool
     {
-        return $user !== null && $room->isSelfServe() && $this->membershipForUser($room, $user)->exists();
+        return $user !== null && $room->isSelfServe() && $this->canAccessRoom($user, $room)
+            && $this->membershipForUser($room, $user)->exists();
     }
 
     /**
@@ -1075,6 +1114,11 @@ class CommunicationService
         if (! $this->canInvite($inviter, $room)
             || ! $this->reachablePeopleQuery($inviter)->whereKey($target->id)->exists()) {
             return false;
+        }
+
+        // Repeated invitation requests must not demote an owner or send duplicate notices.
+        if ($room->activeMembers()->where('employee_id', $target->id)->exists()) {
+            return true;
         }
 
         $this->ensureRoomMember($room, $target);
@@ -1111,7 +1155,12 @@ class CommunicationService
     /** 방 설명(무슨 이야기를 하는 방인지)은 방을 만든 사람과 방을 이끄는 사람이 고친다. */
     public function canEditAbout(?User $user, CommunicationRoom $room): bool
     {
-        if (! $user || $room->type === CommunicationRoom::TYPE_DIRECT) {
+        return $this->canManageRoom($user, $room);
+    }
+
+    public function canManageRoom(?User $user, CommunicationRoom $room): bool
+    {
+        if (! $user || $room->type === CommunicationRoom::TYPE_DIRECT || ! $this->canAccessRoom($user, $room)) {
             return false;
         }
 
@@ -1119,13 +1168,36 @@ class CommunicationService
             || $this->membershipForUser($room, $user)->where('role', 'owner')->exists();
     }
 
-    public function updateAbout(User $user, CommunicationRoom $room, ?string $description): bool
+    public function updateAbout(User $user, CommunicationRoom $room, ?string $description, ?string $name = null): bool
     {
         if (! $this->canEditAbout($user, $room)) {
             return false;
         }
 
-        $room->update(['description' => $this->nullableText($description)]);
+        $changes = ['description' => $this->nullableText($description)];
+        if ($name !== null && trim($name) !== '') {
+            $changes['name'] = trim($name);
+        }
+        $room->update($changes);
+
+        return true;
+    }
+
+    public function canRemoveMember(User $user, CommunicationRoom $room, CommunicationRoomMember $member): bool
+    {
+        return $room->isSelfServe() && $this->canManageRoom($user, $room)
+            && (int) $member->communication_room_id === (int) $room->id
+            && $member->status === 'active' && $member->role !== 'owner'
+            && (int) $member->user_id !== (int) $user->id
+            && (! $user->employee_id || (int) $member->employee_id !== (int) $user->employee_id);
+    }
+
+    public function removeMember(User $user, CommunicationRoom $room, CommunicationRoomMember $member): bool
+    {
+        if (! $this->canRemoveMember($user, $room, $member)) {
+            return false;
+        }
+        $member->update(['status' => 'left']);
 
         return true;
     }
@@ -1453,15 +1525,15 @@ class CommunicationService
     {
         $siteName = $log->site?->name ?: $log->employee?->site?->name ?: '-';
         $teamName = $log->team?->name ?: $log->employee?->team?->name ?: '-';
-        $eventAt = \App\Support\SiteClock::show($log->site_id, $log->event_at, 'Y-m-d H:i') ?: '-';
+        $eventAt = SiteClock::show($log->site_id, $log->event_at, 'Y-m-d H:i') ?: '-';
 
         return implode("\n", [
-            "[출석 알림]",
+            '[출석 알림]',
             "{$employeeName}님 {$eventLabel} {$statusLabel}",
             "현장: {$siteName}",
             "팀: {$teamName}",
             "시간: {$eventAt}",
-            "기록방식: " . ($log->source ?: '-'),
+            '기록방식: '.($log->source ?: '-'),
         ]);
     }
 }

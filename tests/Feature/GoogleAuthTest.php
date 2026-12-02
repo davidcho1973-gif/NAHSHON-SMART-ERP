@@ -167,6 +167,31 @@ class GoogleAuthTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_chat_google_login_keeps_room_destination_across_canonical_host_transition(): void
+    {
+        $this->configureGoogle();
+        config(['app.url' => 'https://erp.example.com',
+            'services.google.redirect' => 'https://erp.example.com/auth/google/callback']);
+        $user = User::factory()->create(['email' => 'chat-admin@example.com', 'access_role' => 'admin',
+            'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $destination = '/attendance-app/messages/321?focus=654';
+        $this->get('https://alias.example.com/login?app=1')->assertOk();
+        $response = $this->withSession(['url.intended' => 'https://alias.example.com'.$destination])
+            ->get('https://alias.example.com/auth/google')
+            ->assertRedirect('https://erp.example.com/auth/google?'.http_build_query(['app' => '1', 'return_to' => $destination]));
+        $this->app['session.store']->flush();
+        $this->get($response->headers->get('Location'))
+            ->assertSessionHas(EmailPasswordAuthService::APP_LOGIN_SESSION, true)
+            ->assertSessionHas('url.intended', $destination);
+        $state = session('google_oauth_state');
+        $this->fakeGoogleProfile($user);
+        $this->get('https://erp.example.com/auth/google/callback?'.http_build_query(['state' => $state, 'code' => 'auth-code']))
+            ->assertRedirect('https://erp.example.com'.$destination)
+            ->assertSessionMissing('url.intended')
+            ->assertSessionHas(EmailPasswordAuthService::STRONG_AUTH_SESSION, $user->id);
+        $this->assertAuthenticatedAs($user->fresh());
+    }
+
     #[DataProvider('unsafeDestinations')]
     public function test_google_entry_does_not_forward_or_accept_an_unsafe_destination(mixed $destination): void
     {

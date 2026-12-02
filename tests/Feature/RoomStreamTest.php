@@ -103,7 +103,7 @@ class RoomStreamTest extends TestCase
         // 방금 대화가 오갔으면 빨리, 조용하면 천천히 — 화면이 정하지 않는다.
         $message = $this->say('방금 왔다');
         $hot = $this->stream(0)->assertOk()->json('nextPollMs');
-        $this->assertSame(3000, $hot);
+        $this->assertSame(8000, $hot);
 
         // 오래 조용한 방은 간격이 길어져야 한다.
         $this->room->update(['last_message_at' => now()->subHours(6)]);

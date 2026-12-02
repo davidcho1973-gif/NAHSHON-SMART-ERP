@@ -333,6 +333,7 @@ class ChatAssistant
         if ($users->count() > 1000) {
             return null;
         }
+        $service = app(CommunicationService::class);
         $members = $room->activeMembers()->orderBy('id')->get(['id', 'user_id', 'employee_id', 'role']);
         foreach ($members as $member) {
             $identities = $users->filter(fn (User $user): bool => ($member->user_id && (int) $user->id === (int) $member->user_id)
@@ -342,12 +343,14 @@ class ChatAssistant
             }
             $identity = $identities->first();
             if (($member->user_id && (int) $identity->id !== (int) $member->user_id)
-                || ($member->employee_id && (int) $identity->employee_id !== (int) $member->employee_id)) {
+                || ($member->employee_id && (int) $identity->employee_id !== (int) $member->employee_id)
+                || ! $service->canAccessRoom($identity, $room)
+                || ! AiInformationAccess::canUseSite($identity, $site)
+                || $this->budget->companyId($identity, $room->company_id) !== (int) $room->company_id) {
                 return null;
             }
         }
 
-        $service = app(CommunicationService::class);
         $readers = $users->filter(fn (User $user): bool => $service->canAccessRoom($user, $room));
         if (! $readers->contains('id', $asker->id)) {
             return null;

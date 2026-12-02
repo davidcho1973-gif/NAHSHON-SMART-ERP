@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Services\Communication\CommunicationService;
 use App\Services\Push\WebPushSender;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Mockery;
 use Tests\TestCase;
 
@@ -194,10 +195,12 @@ class ChatMentionsAndNotifyTest extends TestCase
         $this->setLevel($lee, CommunicationRoom::NOTIFY_MENTIONS);
 
         $this->chat->postMessage($boss, $this->room, '3층 동편 배관 완료');
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertNotContains($lee->id, $spy->rung(), '"부를 때만" 으로 둔 사람이 평범한 글에 울렸습니다.');
 
         $spy->calls = [];
         $this->chat->postMessage($boss, $this->room, '@이영희 사진 좀 올려 주세요');
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertContains($lee->id, $spy->rung(), '이름을 불렀는데 울리지 않았습니다.');
         $this->assertStringStartsWith('@ ', $spy->calls[0]['payload']['title'], '나를 부른 알림은 제목에서 구분돼야 합니다.');
     }
@@ -210,12 +213,14 @@ class ChatMentionsAndNotifyTest extends TestCase
         $this->setLevel($lee, CommunicationRoom::NOTIFY_NONE);
 
         $this->chat->postMessage($boss, $this->room, '@이영희 확인');
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertNotContains($lee->id, $spy->rung(), '알림을 끈 사람이 울렸습니다.');
         // 울리지는 않아도 활동함에는 남는다 — 끈 것은 소리이지 기록이 아니다.
         $this->assertSame(1, $this->mentionsOf($lee));
 
         $spy->calls = [];
         $this->chat->postMessage($boss, $this->room, '전원 대피 — 2층 가스 누출', ['priority' => 'urgent']);
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertContains($lee->id, $spy->rung(), '긴급이 알림을 끈 사람에게 닿지 않았습니다.');
     }
 
@@ -233,9 +238,11 @@ class ChatMentionsAndNotifyTest extends TestCase
         $this->assertSame(CommunicationRoom::NOTIFY_MENTIONS, $this->chat->notifyLevelFor($lee, $companyRoom));
 
         $this->chat->postMessage($boss, $companyRoom, '이번 주 금요일 회식');
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertNotContains($lee->id, $spy->rung());
 
         $this->chat->postMessage($boss, $companyRoom, '@이영희 서류 제출해 주세요');
+        app(DeferredCallbackCollection::class)->invoke();
         $this->assertContains($lee->id, $spy->rung());
     }
 
@@ -281,6 +288,7 @@ class ChatMentionsAndNotifyTest extends TestCase
         $lee = $this->person('이영희');
 
         $message = $this->chat->postMessage($boss, $this->room, '@김철수 확인');
+        app(DeferredCallbackCollection::class)->invoke();
         $spy->calls = [];
 
         $this->chat->editMessage($boss, $message, '@김철수 @이영희 확인');

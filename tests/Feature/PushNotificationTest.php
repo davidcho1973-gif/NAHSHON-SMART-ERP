@@ -13,6 +13,7 @@ use App\Services\Communication\CommunicationService;
 use App\Services\Push\ChatPushNotifier;
 use App\Services\Push\WebPushSender;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Mockery;
 use Tests\TestCase;
 
@@ -49,7 +50,7 @@ class PushNotificationTest extends TestCase
         ]);
     }
 
-    private function member(string $email, string $role = 'worker'): array
+    private function member(string $email, string $role = 'foreman'): array
     {
         $employee = Employee::create([
             'company_id' => $this->company->id, 'site_id' => $this->site->id,
@@ -98,7 +99,7 @@ class PushNotificationTest extends TestCase
         [, $user] = $this->member('worker1@example.com', 'foreman');
 
         $this->actingAsPersonalAppUser($user)->postJson(route('push.subscribe'), [
-            'endpoint' => 'https://push.example.com/abc123',
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/abc123',
             'keys' => ['p256dh' => 'public-part', 'auth' => 'auth-part'],
         ])->assertOk()->assertJsonPath('success', true);
 
@@ -109,7 +110,7 @@ class PushNotificationTest extends TestCase
     {
         [, $user] = $this->member('worker2@example.com', 'foreman');
         $payload = [
-            'endpoint' => 'https://push.example.com/same-device',
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/same-device',
             'keys' => ['p256dh' => 'public-part', 'auth' => 'auth-part'],
         ];
 
@@ -117,6 +118,55 @@ class PushNotificationTest extends TestCase
         $this->actingAsPersonalAppUser($user)->postJson(route('push.subscribe'), $payload)->assertOk();
 
         $this->assertSame(1, PushSubscription::query()->count(), '같은 기기가 두 번 등록되면 알림이 두 번 옵니다.');
+    }
+
+    public function test_supported_browser_push_providers_can_register_without_allowing_arbitrary_callbacks(): void
+    {
+        [, $user] = $this->member('supported-providers@example.com');
+        foreach ([
+            'https://fcm.googleapis.com/fcm/send/device',
+            'https://updates.push.services.mozilla.com/wpush/v2/device',
+            'https://web.push.apple.com/device',
+            'https://wns2-ch1p.notify.windows.com/w/?token=device',
+        ] as $endpoint) {
+            $this->actingAsPersonalAppUser($user)->postJson(route('push.subscribe'), [
+                'endpoint' => $endpoint,
+                'keys' => ['p256dh' => 'public-part', 'auth' => 'auth-part'],
+            ])->assertOk()->assertJsonPath('success', true);
+        }
+
+        $this->assertSame(4, PushSubscription::query()->count());
+    }
+
+    public function test_push_registration_rejects_internal_urls_and_provider_host_bypasses(): void
+    {
+        [, $user] = $this->member('invalid-providers@example.com');
+        foreach ([
+            'https://127.0.0.1/internal',
+            'https://[::1]/internal',
+            'https://169.254.169.254/latest/meta-data',
+            'https://localhost/internal',
+            'https://internal.company.test/secret',
+            'http://fcm.googleapis.com/fcm/send/device',
+            'https://fcm.googleapis.com:443/fcm/send/device',
+            'https://user:password@fcm.googleapis.com/fcm/send/device',
+            'https://fcm.googleapis.com@127.0.0.1/internal',
+            'https://fcm.googleapis.com.evil.test/fcm/send/device',
+            'https://evilpush.apple.com/device',
+            'https://evilnotify.windows.com/device',
+            'https://web.push.apple.com.evil.test/device',
+            'https://updates.push.services.mozilla.com.evil.test/device',
+            'https://fcm.googleapis.com./fcm/send/device',
+            'https://fcm.googleapis.com/fcm/send/device#fragment',
+            'https://fcm.googleapis.com\\@127.0.0.1/internal',
+        ] as $endpoint) {
+            $this->actingAsPersonalAppUser($user)->postJson(route('push.subscribe'), [
+                'endpoint' => $endpoint,
+                'keys' => ['p256dh' => 'public-part', 'auth' => 'auth-part'],
+            ])->assertUnprocessable()->assertJsonValidationErrors('endpoint');
+        }
+
+        $this->assertSame(0, PushSubscription::query()->count());
     }
 
     public function test_the_public_key_is_offered_but_the_private_one_never_is(): void
@@ -131,10 +181,28 @@ class PushNotificationTest extends TestCase
             '비밀키가 화면으로 새어 나갑니다.');
     }
 
+    public function test_an_existing_browser_subscription_moves_to_the_signed_in_user_without_duplicates(): void
+    {
+        [, $first] = $this->member('first-device-user@example.com', 'foreman');
+        [, $second] = $this->member('second-device-user@example.com', 'foreman');
+        $payload = [
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/shared-phone',
+            'keys' => ['p256dh' => 'public-part', 'auth' => 'auth-part'],
+        ];
+        $this->actingAsPersonalAppUser($first)->postJson(route('push.subscribe'), $payload)->assertOk();
+        $this->actingAsPersonalAppUser($second)->postJson(route('push.subscribe'), $payload)->assertOk();
+
+        $this->assertSame(1, PushSubscription::query()->count());
+        $this->assertSame($second->id, PushSubscription::query()->sole()->user_id);
+        // An old session must not deregister a subscription now owned by another account.
+        $this->actingAsPersonalAppUser($first)->postJson(route('push.unsubscribe'), $payload)->assertOk();
+        $this->assertSame($second->id, PushSubscription::query()->sole()->user_id);
+    }
+
     public function test_a_stranger_cannot_register_a_device(): void
     {
         $this->postJson(route('push.subscribe'), [
-            'endpoint' => 'https://push.example.com/x',
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/x',
             'keys' => ['p256dh' => 'a', 'auth' => 'b'],
         ])->assertUnauthorized();
     }
@@ -154,11 +222,36 @@ class PushNotificationTest extends TestCase
 
         $service->postMessage($senderUser, $room, '3층 동편 배관 완료했습니다');
 
+        $this->assertCount(0, $spy->calls, '알림 전송이 메시지 응답을 기다리게 합니다.');
+        app(DeferredCallbackCollection::class)->invoke();
+
         $this->assertCount(1, $spy->calls, '메시지를 올렸는데 아무에게도 알림이 가지 않았습니다.');
         $this->assertSame([$otherUser->id], $spy->calls[0]['users']);
         $this->assertStringContainsString('3층 동편', $spy->calls[0]['payload']['body']);
         $this->assertStringContainsString('현장 채팅방', $spy->calls[0]['payload']['title']);
         $this->assertSame("/attendance-app/messages/{$room->id}", $spy->calls[0]['payload']['url']);
+    }
+
+    public function test_stale_membership_does_not_deliver_message_previews_after_app_access_is_revoked(): void
+    {
+        $spy = $this->captureSends();
+        $room = $this->room();
+        [$activeEmployee, $activeUser] = $this->member('still-active@example.com');
+        [$formerEmployee] = $this->member('no-longer-employed@example.com');
+        [$workerEmployee] = $this->member('no-app-role@example.com', 'worker');
+        foreach ([$activeEmployee, $formerEmployee, $workerEmployee] as $employee) {
+            app(CommunicationService::class)->ensureRoomMember($room, $employee);
+        }
+        $formerEmployee->update(['employment_status' => 'terminated']);
+        $message = CommunicationMessage::query()->create([
+            'communication_room_id' => $room->id, 'kind' => CommunicationMessage::KIND_MESSAGE,
+            'body' => '내부 업무 자료', 'status' => 'active',
+        ]);
+
+        app(ChatPushNotifier::class)->notify($message);
+
+        $this->assertCount(1, $spy->calls);
+        $this->assertSame([$activeUser->id], $spy->calls[0]['users']);
     }
 
     public function test_an_urgent_message_is_marked_so_the_phone_treats_it_differently(): void
@@ -173,6 +266,7 @@ class PushNotificationTest extends TestCase
         $service->ensureRoomMember($room, $otherEmployee);
 
         $service->postMessage($senderUser, $room, '전원 대피', ['priority' => 'urgent']);
+        app(DeferredCallbackCollection::class)->invoke();
 
         $this->assertSame('urgent', $spy->calls[0]['payload']['priority']);
         $this->assertStringContainsString('🚨', $spy->calls[0]['payload']['title']);
@@ -230,6 +324,7 @@ class PushNotificationTest extends TestCase
         $service->ensureRoomMember($room, $otherEmployee);
 
         $service->postMessage($senderUser, $room, '');
+        app(DeferredCallbackCollection::class)->invoke();
 
         $this->assertStringContainsString('새 메시지', $spy->calls[0]['payload']['body']);
     }

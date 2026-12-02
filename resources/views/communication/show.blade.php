@@ -16,7 +16,7 @@
       · 알림을 눌러 들어오면 그 글로 바로 간다. 위로 올리면 더 오래된 대화를 불러온다.
 --}}
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="{{ app()->getLocale() }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -188,8 +188,12 @@
         .sound-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 2px 2px; font-size: 13px; color: #374151; border-top: 1px solid #f1f3f5; margin-top: 4px; }
         .sound-row button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 14px; cursor: pointer; }
     </style>
+    @include('partials.chat-app-meta')
+    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
 </head>
-<body class="field-app field-chat">
+<body class="field-app field-chat chat-messenger">
+    @include('communication.partials.rail')
+    @include('communication.partials.sidebar')
     <div class="app field-shell">
         @php
             $typeLabel = [
@@ -214,26 +218,20 @@
                     </div>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center">
+                    <button type="button" id="push-bell" class="peo" hidden aria-label="기기 알림 설정">🔕</button>
                     <a class="peo" href="{{ route('communication.search', ['room' => $room]) }}" aria-label="{{ __('이 방에서 찾기') }}" style="text-decoration:none">🔍</a>
                     {{-- 이 방 알림 — 🔔 모든 글 / @ 부를 때만 / 🔕 끄기. 누르면 고르는 시트가 뜬다. --}}
                     <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ ['all' => '🔔', 'mentions' => '@', 'none' => '🔕'][$notifyLevel] ?? '🔔' }}</button>
                     <button class="peo" type="button" id="btn-members">{{ __('참여자') }}</button>
-                    @if($canManageRoom)
-                        {{-- 대화가 오간 방은 지워지지 않고 보관으로 내려간다 — 기록이 증거이기 때문이다. --}}
-                        <form method="POST" action="{{ route('communication.room.destroy', ['room' => $room]) }}"
-                              onsubmit="return confirm('이 방을 정리할까요?\n대화가 오간 방은 삭제되지 않고 보관으로 내려갑니다(기록은 남습니다).')">
-                            @csrf
-                            @method('DELETE')
-                            <button class="peo" type="submit" style="color:#b91c1c">{{ __('방 정리') }}</button>
-                        </form>
-                    @endif
+
                 </div>
             </div>
             {{-- 꽂아 둔 글이 있으면 머리띠 아래에 한 줄 — 누르면 전부 본다. --}}
             <button type="button" class="pinbar" id="pinbar" hidden>📌 <span id="pin-text"></span><b id="pin-count"></b></button>
         </header>
 
-        <main class="field-content" id="thread"></main>
+        <div id="stream-status" class="stream-status" role="status" hidden></div>
+        <main class="field-content" id="thread"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
 
         <section class="composer" aria-label="{{ __('메시지 입력') }}">
             @if($canPostTopLevel)
@@ -268,16 +266,19 @@
                         @endif
                         <textarea name="body" id="body" maxlength="4000" rows="1"
                                   placeholder="{{ $room->type === 'site_announcement' ? '공지 내용' : '메시지 입력' }}"></textarea>
+                        <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
                     <input type="file" name="files[]" id="files" multiple
                            accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.heic">
                     <div class="picked" id="picked"></div>
+                    <div class="send-status" id="send-status" role="status" hidden></div>
+                    <div class="hint" data-mic-status role="status" hidden></div>
                     @if(! in_array($room->type, \App\Models\CommunicationRoom::MEMBERS_ONLY, true))
-                        <div class="hint">{{ __('사진·영수증·도면을 올리면 AI 가 읽고 재무·장비·문서함으로 보냅니다.') }}</div>
+                        <div class="hint">{{ __('사진·도면·문서를 이 대화에 첨부할 수 있습니다.') }}</div>
                     @endif
                     @if($aiAvailable)
-                        <div class="hint">{{ __('[AI] 를 누르고 물어보세요 — 공정·물량·제출물·자재·장비·문서를 대신 찾아 답합니다(볼 수 있는 것만).') }}</div>
+                        <div class="hint">{{ __('AI 답변은 참고용입니다. 원문과 확인해 주세요.') }}</div>
                     @endif
                 </form>
             @else
@@ -291,10 +292,11 @@
     <div class="sheet-back" id="sheet-back"></div>
     {{-- 방 정보 — 무슨 방인지(설명) · 누가 있는지 · 초대 · 나가기. --}}
     <div class="sheet" id="sheet">
+        <button type="button" class="sheet-close" data-chat-close aria-label="닫기">×</button>
         <div class="about" id="about">
             <div class="about-text" id="about-text">{{ $room->description ?: __('방 설명이 없습니다.') }}</div>
             @if($canEditAbout)
-                <button type="button" class="linkbtn" id="btn-about">{{ __('설명 고치기') }}</button>
+                <button type="button" class="linkbtn" id="btn-about">{{ __('방 이름 · 설명 수정') }}</button>
             @endif
         </div>
         <h2>{{ __('참여자') }} <span id="sheet-count" style="color:#6b7280;font-weight:400"></span></h2>
@@ -306,6 +308,15 @@
             </div>
         @endif
         <div id="sheet-list"></div>
+                    @if($canManageRoom)
+                        {{-- 대화가 오간 방은 지워지지 않고 보관으로 내려간다 — 기록이 증거이기 때문이다. --}}
+                        <form method="POST" action="{{ route('communication.room.destroy', ['room' => $room]) }}"
+                              onsubmit="return confirm('이 방을 정리할까요?\n대화가 오간 방은 삭제되지 않고 보관으로 내려갑니다(기록은 남습니다).')">
+                            @csrf
+                            @method('DELETE')
+                            <button class="peo" type="submit" style="color:#b91c1c">{{ __('방 정리') }}</button>
+                        </form>
+                    @endif
         @if($canLeave)
             <form method="POST" action="{{ route('communication.leave', ['room' => $room]) }}"
                   onsubmit="return confirm(t('이 방에서 나갈까요? 다시 들어오려면 방 찾기나 초대가 필요합니다.'))" style="margin-top:14px">
@@ -329,10 +340,12 @@
             <div class="cbar">
                 <button class="plus" type="button" id="thread-btn-file" aria-label="파일 첨부">＋</button>
                 <textarea name="body" id="thread-input" maxlength="4000" rows="1" placeholder="{{ __('답글 입력') }}"></textarea>
+                <button type="button" class="chat-mic" data-chat-mic="thread-input" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                 <button class="send" type="submit" id="thread-send">{{ __('전송') }}</button>
             </div>
             <input type="file" name="files[]" id="thread-files" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.heic">
             <div class="picked" id="thread-picked"></div>
+            <div class="hint" data-mic-status role="status" hidden></div>
             <label class="broadcast"><input type="checkbox" name="broadcast" value="1" id="thread-broadcast"> {{ __('방에도 보내기') }}</label>
         </form>
     </div>
@@ -344,7 +357,9 @@
 
     {{-- 이 방 알림 — 방마다 고른다. 시끄러운 방은 줄이고, 지시가 오가는 방은 다 받는다. --}}
     <div class="sheet" id="notify-sheet" role="dialog" aria-label="{{ __('이 방 알림') }}">
+        <button type="button" class="sheet-close" data-chat-close aria-label="닫기">×</button>
         <h2>{{ __('이 방 알림') }}</h2>
+        @include('partials.push-optin')
         <div role="radiogroup">
             <button type="button" class="opt" role="radio" data-level="all" aria-checked="{{ $notifyLevel === 'all' ? 'true' : 'false' }}">
                 <b>🔔 {{ __('모든 글') }}</b><span>{{ __('새 글이 올라올 때마다 울립니다.') }}</span>
@@ -394,6 +409,8 @@
     var lastDay = '';
     var cursor = null;      // 지난번 응답 시각 — 그 뒤로 바뀐 글(고침·지움)도 받는다
     var timer = null;
+    var polling = false;
+    var streamStopped = false;
     var membersCache = [];
     var byId = {};          // 인용에 쓰려고 받은 메시지를 기억해 둔다
     var order = [];         // 화면에 그린 글 번호(오름차순) — 과거를 위에 붙일 때 다시 그리는 기준
@@ -405,6 +422,7 @@
     var pins = [];
     var openThreadId = null;   // 지금 열려 있는 스레드의 원글
     var roomDescription = @json((string) ($room->description ?? ''));
+    var roomName = @json((string) $room->name);
 
     /**
      * 방 흐름에서 접히는 글 — 사람이 쓴 답글 중 "방에도 보내기" 를 안 고른 것.
@@ -440,10 +458,14 @@
         return /[가-힣]/.test(n) ? n.slice(-2) : n.slice(0, 2).toUpperCase();
     }
     function dayLabel(iso) {
-        if (!iso) return '';
-        var d = new Date(iso + 'T00:00:00');
-        var days = [t('일'), t('월'), t('화'), t('수'), t('목'), t('금'), t('토')];
-        return (d.getMonth() + 1) + t('월 ') + d.getDate() + t('일 ') + days[d.getDay()] + t('요일');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return '';
+        // sentOn is a calendar date from the server, not an instant in the device timezone.
+        // Whole-date formatting avoids translating Korean month/day suffixes as weekdays.
+        var d = new Date(iso + 'T00:00:00Z');
+        if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso) return '';
+        var language = (document.documentElement.lang || 'ko').split('-')[0];
+        var locale = ({ ko: 'ko-KR', en: 'en-US', es: 'es-US' })[language] || 'ko-KR';
+        return new Intl.DateTimeFormat(locale, { month: 'long', day: 'numeric', weekday: 'long', timeZone: 'UTC' }).format(d);
     }
 
     function filesHtml(files) {
@@ -611,7 +633,7 @@
                 ? '<div class="st on">● ' + esc(m.lastSeen || t('대기 중')) + '</div>'
                 : '<div class="st ' + (m.online ? 'on' : '') + '">' + (m.online ? t('● 접속 중') : esc(m.lastSeen || t('접속 기록 없음'))) + '</div>';
 
-            return '<div class="mem">' + face + '<div><div class="nm">' + esc(m.name) + '</div></div>' + right + '</div>';
+            return '<div class="mem">' + face + '<div><div class="nm">' + esc(m.name) + '</div></div>' + right + (m.canRemove ? '<button class="linkbtn" type="button" data-remove-member="' + Number(m.id) + '">내보내기</button>' : '') + '</div>';
         }).join('') || t('<div style="color:#6b7280;font-size:13px">아직 참여자가 없습니다. 관리 화면에서 "직원 동기화" 를 눌러 주세요.</div>');
         openSheet('sheet');
     }
@@ -820,7 +842,7 @@
     };
 
     // ── 받아오기 ───────────────────────────────────────────────────
-    function schedule(ms) { clearTimeout(timer); timer = setTimeout(poll, Math.max(2000, ms || 5000)); }
+    function schedule(ms) { clearTimeout(timer); if (!document.hidden && !streamStopped) timer = setTimeout(poll, Math.max(8000, ms || 30000)); }
 
         /* ── 알림 소리 ────────────────────────────────────────────────────────
          * 앱을 보고 있을 때 새 글이 오면 t('깨똑깨똑') 하고 알린다.
@@ -892,7 +914,7 @@
                         on = !on;
                         try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch (e) {}
                         paint();
-                        if (on) { unlock(); ring(1); }           // 켜는 순간 한 번 들려준다
+                        if (on) { unlock(); window.ChatChime.ring(1); } // 켜는 순간 한 번 들려준다
                     });
                 }
                 ['touchstart', 'click', 'keydown'].forEach(function (ev) {
@@ -919,7 +941,9 @@
         });
 
     function poll() {
-        if (document.hidden) { schedule(15000); return; }
+        if (document.hidden || polling || streamStopped) return;
+        polling = true;
+        clearTimeout(timer);
 
         var first = lastId === 0;
         var url = streamUrl + '?after=' + lastId +
@@ -927,9 +951,18 @@
             (cursor ? '&changed=' + encodeURIComponent(cursor) : '');
 
         fetch(url, { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (r) {
+                if (r.status === 401 || r.status === 403 || r.status === 419) {
+                    streamStopped = true;
+                    throw new Error('접속이 만료되었거나 참여 권한이 변경되었습니다. 대화방 목록에서 다시 접속해 주세요.');
+                }
+                if (!r.ok) throw new Error('연결을 확인하고 있습니다. 잠시 후 다시 불러옵니다.');
+                return r.json();
+            })
             .then(function (data) {
-                if (!data) { schedule(30000); return; }
+                var status = document.getElementById('stream-status');
+                if (status) status.hidden = true;
+                document.getElementById('chat-loading')?.remove();
 
                 var atBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 140);
 
@@ -949,7 +982,15 @@
                     return old ? !!old.pinned !== !!m.pinned : !!m.pinned;
                 });
 
+                if ((data.messages || []).length) document.getElementById('chat-empty')?.remove();
                 (data.messages || []).forEach(render);
+                if (!order.length && !document.getElementById('chat-empty')) {
+                    var empty = document.createElement('div');
+                    empty.id = 'chat-empty';
+                    empty.className = 'room-alert';
+                    empty.textContent = '첫 메시지를 보내 대화를 시작하세요.';
+                    thread.appendChild(empty);
+                }
                 paintMembers(data.members, data.onlineCount);
                 if (pinChanged) loadPins();
                 if (first) { hasOlder = !!data.hasOlder; paintOlder(); }
@@ -973,10 +1014,15 @@
                 if (data.cursor) cursor = data.cursor;
                 schedule(data.nextPollMs);
             })
-            .catch(function () { schedule(30000); });
+            .catch(function (error) {
+                var status = document.getElementById('stream-status');
+                if (status) { status.textContent = error.message || '연결을 확인하고 있습니다.'; status.hidden = false; }
+                schedule(30000);
+            }).finally(function () { polling = false; });
     }
 
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) { clearTimeout(timer); poll(); } });
+    document.addEventListener('visibilitychange', function () { clearTimeout(timer); if (!document.hidden) poll(); });
+    window.addEventListener('online', function () { clearTimeout(timer); poll(); });
     window.addEventListener('pagehide', function () { clearTimeout(timer); });
 
     // ── 입력창 ─────────────────────────────────────────────────────
@@ -1055,7 +1101,7 @@
         // PC 에서는 엔터로 보내고, 줄바꿈은 Shift+엔터. 폰에서는 엔터가 줄바꿈이다.
         input.addEventListener('keydown', function (e) {
             var phone = window.matchMedia('(max-width: 820px)').matches;
-            if (!phone && e.key === 'Enter' && !e.shiftKey && pop.hidden) { e.preventDefault(); form.requestSubmit(); }
+            if (!phone && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && pop.hidden) { e.preventDefault(); form.requestSubmit(); }
             if (!pop.hidden && e.key === 'Escape') { pop.hidden = true; }
         });
 
@@ -1067,6 +1113,55 @@
         var body = document.getElementById('body');
         wireComposer(form, body, document.getElementById('btn-file'), document.getElementById('files'),
             document.getElementById('picked'), document.getElementById('mention-pop'));
+
+        var sendButton = document.getElementById('btn-send');
+        var draftKey = 'chat:draft:{{ $user->id }}:{{ $room->id }}';
+        var pendingId = null;
+        var pendingSignature = null;
+        var sending = false;
+        try { if (!body.value) body.value = sessionStorage.getItem(draftKey) || ''; } catch (_) {}
+        body.addEventListener('input', function () {
+            try { sessionStorage.setItem(draftKey, body.value); } catch (_) {}
+        });
+        form.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (sending) return;
+            var files = document.getElementById('files');
+            if (!body.value.trim() && !files.files.length) return;
+            var status = document.getElementById('send-status');
+            if (!navigator.onLine) {
+                status.textContent = '인터넷 연결이 없습니다. 작성 내용은 남아 있습니다. 연결 후 다시 전송해 주세요.';
+                status.hidden = false; return;
+            }
+            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
+            if (signature !== pendingSignature) { pendingId = crypto.randomUUID(); pendingSignature = signature; }
+            var payload = new FormData(form);
+            payload.set('client_message_id', pendingId);
+            sending = true; sendButton.disabled = true; body.disabled = true; files.disabled = true;
+            sendButton.textContent = '보내는 중'; status.hidden = true;
+            fetch(form.action, {
+                method: 'POST', credentials: 'same-origin',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token }, body: payload
+            }).then(async function (response) {
+                var data = await response.json().catch(function () { return {}; });
+                if (!response.ok || data.success !== true || !Number.isInteger(data.id) || data.id < 1) throw new Error(data.message || (response.status === 419 ? '접속이 만료되었습니다. 작성 내용을 복사한 뒤 다시 로그인해 주세요.' : '전송을 확인하지 못했습니다. 다시 전송해 주세요.'));
+                return data;
+            }).then(function () {
+                body.value = ''; body.style.height = 'auto'; files.value = '';
+                document.getElementById('picked').style.display = 'none';
+                try { sessionStorage.removeItem(draftKey); } catch (_) {}
+                pendingId = null; pendingSignature = null;
+                var urgent = document.getElementById('urgent');
+                if (urgent) { urgent.value = '0'; document.getElementById('btn-urgent').setAttribute('aria-pressed', 'false'); document.getElementById('urgent-hint').hidden = true; }
+                poll();
+            }).catch(function (error) {
+                status.textContent = error.message + ' 입력 내용과 첨부파일은 유지됩니다.';
+                status.hidden = false;
+            }).finally(function () {
+                sending = false; sendButton.disabled = false; body.disabled = false; files.disabled = false;
+                sendButton.textContent = t('전송'); body.focus();
+            });
+        });
 
         // [AI] — "@AI" 를 대신 써 준다. 이미 부른 뒤라면 두 번 붙이지 않는다.
         var ai = document.getElementById('btn-ai');
@@ -1099,18 +1194,30 @@
     var threadFiles = document.getElementById('thread-files');
     wireComposer(threadForm, threadInput, document.getElementById('thread-btn-file'), threadFiles,
         document.getElementById('thread-picked'), document.getElementById('thread-mention-pop'));
+    var threadPendingId = null;
+    var threadSignature = null;
     threadForm.addEventListener('submit', function (e) {
         e.preventDefault();
         if (!threadInput.value.trim() && !threadFiles.files.length) return;
         var send = document.getElementById('thread-send');
-        send.disabled = true;
+        if (send.disabled) return;
+        var signature = JSON.stringify([openThreadId, threadInput.value, Array.from(threadFiles.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), document.getElementById('thread-broadcast').checked]);
+        if (signature !== threadSignature) { threadPendingId = crypto.randomUUID(); threadSignature = signature; }
+        var threadPayload = new FormData(threadForm);
+        threadPayload.set('client_message_id', threadPendingId);
+        send.disabled = true; threadInput.disabled = true; threadFiles.disabled = true;
         fetch(threadForm.action, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
-            body: new FormData(threadForm)
-        }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+            body: threadPayload
+        }).then(async function (r) {
+                var data = await r.json().catch(function () { return {}; });
+                if (!r.ok || data.success !== true || !Number.isInteger(data.id) || data.id < 1) throw new Error('답글 전송을 확인하지 못했습니다. 입력 내용을 확인하고 다시 전송해 주세요.');
+                return data;
+            })
             .then(function () {
+                threadPendingId = null; threadSignature = null;
                 threadInput.value = '';
                 threadInput.style.height = 'auto';
                 threadFiles.value = '';
@@ -1120,7 +1227,7 @@
                 poll();
             })
             .catch(function () { alert(t('답글을 보내지 못했습니다.')); })
-            .finally(function () { send.disabled = false; });
+            .finally(function () { send.disabled = false; threadInput.disabled = false; threadFiles.disabled = false; });
     });
     document.getElementById('thread-close').addEventListener('click', closeSheets);
 
@@ -1129,18 +1236,39 @@
     if (aboutBtn) {
         aboutBtn.addEventListener('click', function () {
             var el = document.getElementById('about-text');
+            var nextName = window.prompt('대화방 이름', roomName);
+            if (nextName === null || !nextName.trim()) return;
             var next = window.prompt(t('이 방은 무슨 이야기를 하는 방인가요?'), roomDescription || '');
             if (next === null) return;
             fetch(roomBase + '/about', {
                 method: 'PATCH',
                 credentials: 'same-origin',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
-                body: JSON.stringify({ description: next })
+                body: JSON.stringify({ name: nextName.trim(), description: next })
             }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
-                .then(function (d) { roomDescription = d.description || ''; el.textContent = roomDescription || t('방 설명이 없습니다.'); })
+                .then(function (d) {
+                    roomDescription = d.description || ''; roomName = d.name || nextName;
+                    el.textContent = roomDescription || t('방 설명이 없습니다.');
+                    document.querySelector('.field-header h1').textContent = roomName;
+                    var nav = document.querySelector('.sidebar-room.selected strong');
+                    if (nav) nav.textContent = roomName;
+                })
                 .catch(function () { alert(t('설명을 고치지 못했습니다.')); });
         });
     }
+
+    document.getElementById('sheet-list').addEventListener('click', function (event) {
+        var button = event.target.closest('[data-remove-member]');
+        if (!button || !confirm('이 참여자를 대화방에서 내보낼까요?')) return;
+        button.disabled = true;
+        fetch(membersUrl + '/' + button.dataset.removeMember, {
+            method: 'DELETE', credentials: 'same-origin', headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token }
+        }).then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+        .then(function () { return fetch(membersUrl, { headers: { 'Accept': 'application/json' } }); })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { paintMembers(d.members, (d.members || []).filter(function(m) { return m.online; }).length); openMembers(); })
+        .catch(function () { button.disabled = false; alert('참여자를 내보내지 못했습니다. 권한을 확인해 주세요.'); });
+    });
 
     var inviteQ = document.getElementById('invite-q');
     if (inviteQ) {
@@ -1184,5 +1312,7 @@
         }
     })();
     </script>
+    @include('partials.chat-install')
+    <script src="{{ asset('js/chat-messenger.js') }}?v={{ filemtime(public_path('js/chat-messenger.js')) }}" defer></script>
 </body>
 </html>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Auth\EmailPasswordAuthService;
 use App\Support\PersonalAppAccess;
 use Closure;
 use Illuminate\Http\Request;
@@ -47,6 +48,10 @@ class RequirePersonalAppAccess
                 'error' => $message,
                 'redirect' => $url,
             ], 403)->header('Cache-Control', 'private, no-store');
+        }
+
+        if ($canSignIn && ($chat = EmailPasswordAuthService::chatDestination($request, $request->fullUrl()))) {
+            $request->session()->put('url.intended', $chat);
         }
 
         return redirect()->to($url)->with('status', $message);

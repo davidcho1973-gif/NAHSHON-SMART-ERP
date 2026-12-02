@@ -283,4 +283,54 @@ class CommunicationAdminServiceTest extends TestCase
         $this->assertTrue($this->svc()->deleteMessage($message->id)['success']);
         $this->assertDatabaseMissing('communication_messages', ['id' => $message->id]);
     }
+
+    public function test_scoped_admin_cannot_list_or_mutate_other_company_rooms_or_messages(): void
+    {
+        $own = $this->room();
+        $otherCompany = Company::create(['code' => 'OTHER', 'name' => 'Other Company', 'status' => 'active']);
+        $otherSite = Site::create(['company_id' => $otherCompany->id, 'code' => 'OTHER-SITE', 'name' => 'Other Site', 'status' => 'active']);
+        $other = $this->room(['company_id' => $otherCompany->id, 'site_id' => $otherSite->id, 'name' => 'Private business']);
+        $message = CommunicationMessage::create(['communication_room_id' => $other->id, 'kind' => CommunicationMessage::KIND_MESSAGE, 'body' => 'Confidential', 'status' => 'active']);
+        $actor = $this->user('site_manager');
+        $actor->update(['access_scope' => 'company', 'allowed_company_id' => $this->company->id]);
+        $this->actingAs($actor);
+
+        $this->assertSame([$own->id], array_column($this->svc()->list()['rooms'], 'id'));
+        $this->assertSame([], $this->svc()->list()['messages']);
+        $this->assertSame([(string) $this->site->id], array_column($this->svc()->options()['sites'], 'value'));
+        $this->assertFalse($this->svc()->saveRoom(['id' => $other->id, 'name' => 'Changed', 'type' => $other->type])['success']);
+        $this->assertFalse($this->svc()->syncRoomMembers($other->id)['success']);
+        $this->assertFalse($this->svc()->deleteRoom($other->id)['success']);
+        $this->assertFalse($this->svc()->saveMessage(['id' => $message->id, 'body' => 'Changed'])['success']);
+        $this->assertFalse($this->svc()->saveMessage(['communication_room_id' => $other->id, 'body' => 'Injected'])['success']);
+        $this->assertFalse($this->svc()->deleteMessage($message->id)['success']);
+        $this->assertFalse($this->svc()->saveRoom(['name' => 'Foreign site', 'type' => CommunicationRoom::TYPE_SITE_CHAT, 'site_id' => $otherSite->id])['success']);
+        $this->assertSame('Confidential', $message->fresh()->body);
+        $this->assertSame('Private business', $other->fresh()->name);
+    }
+
+    public function test_admin_cannot_manage_private_rooms_without_membership_even_when_archived(): void
+    {
+        $private = $this->room(['type' => CommunicationRoom::TYPE_GROUP]);
+        $archived = $this->room(['type' => CommunicationRoom::TYPE_GROUP, 'status' => 'archived']);
+        $this->actingAs($this->user('admin'));
+
+        $ids = array_column($this->svc()->list(['includeArchived' => true])['rooms'], 'id');
+        $this->assertNotContains($private->id, $ids);
+        $this->assertNotContains($archived->id, $ids);
+        $this->assertFalse($this->svc()->deleteRoom($private->id)['success']);
+        $this->assertFalse($this->svc()->saveRoom(['id' => $archived->id, 'name' => 'Disclose', 'type' => CommunicationRoom::TYPE_TOPIC, 'status' => 'active'])['success']);
+    }
+
+    public function test_scoped_admin_can_restore_own_archived_public_room(): void
+    {
+        $room = $this->room(['status' => 'archived']);
+        $actor = $this->user('admin');
+        $actor->update(['access_scope' => 'company', 'allowed_company_id' => $this->company->id]);
+        $this->actingAs($actor);
+
+        $this->assertSame(1, $this->svc()->list()['archivedCount']);
+        $this->assertTrue($this->svc()->saveRoom(['id' => $room->id, 'name' => $room->name, 'type' => $room->type, 'site_id' => $this->site->id, 'status' => 'active'])['success']);
+        $this->assertSame('active', $room->fresh()->status);
+    }
 }

@@ -59,10 +59,47 @@ class EmailPasswordAuthService
             || $request->session()->get(self::ERP_LOGIN_SESSION) === true) {
             return null;
         }
-        // Installation intent is navigation only: never accept a supplied URL or identity.
-        $request->session()->forget('url.intended');
+        // Only existing chat screens may restore installation/deep-link intent.
+        // The destination's normal access middleware still checks the signed-in user.
+        $chat = self::chatDestination($request, $request->session()->pull('url.intended'));
 
-        return '/attendance-app';
+        return PersonalAppAccess::eligible($request->user()) && $chat ? $chat : '/attendance-app';
+    }
+
+    public static function chatDestination(Request $request, mixed $url): ?string
+    {
+        if (! is_string($url) || preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            return null;
+        }
+        $parts = parse_url($url);
+        if ($parts === false || isset($parts['user']) || isset($parts['pass'])) {
+            return null;
+        }
+        if (isset($parts['host']) || isset($parts['scheme'])) {
+            $origin = static function (string $value): ?string {
+                $p = parse_url($value);
+                $scheme = strtolower($p['scheme'] ?? '');
+                if (! in_array($scheme, ['https', 'http'], true) || empty($p['host']) || isset($p['user']) || isset($p['pass'])) {
+                    return null;
+                }
+
+                return $scheme.'://'.strtolower($p['host']).':'.($p['port'] ?? ($scheme === 'https' ? 443 : 80));
+            };
+            $candidate = $origin($url);
+            if ($candidate === null || ! in_array($candidate, [$origin($request->getSchemeAndHttpHost()), $origin((string) config('app.url'))], true)) {
+                return null;
+            }
+        }
+        $path = $parts['path'] ?? '';
+        if (! preg_match('~^/attendance-app/messages(?:/[1-9][0-9]*|/(?:activity|browse|search))?$~D', $path)) {
+            return null;
+        }
+        // Keep only a validated message focus, never return_to or arbitrary query data.
+        $query = [];
+        parse_str($parts['query'] ?? '', $query);
+        $focus = $query['focus'] ?? null;
+
+        return $path.(is_string($focus) && preg_match('/^[1-9][0-9]*$/D', $focus) ? '?focus='.$focus : '');
     }
 
     /** Staff app login requires a chosen password; legacy phone digits never grant staff access. */
