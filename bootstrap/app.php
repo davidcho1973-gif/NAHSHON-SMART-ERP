@@ -9,6 +9,7 @@ use App\Http\Middleware\PersonalAppSession;
 use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequirePersonalAppAccess;
 use App\Http\Middleware\SetLocale;
+use App\Services\Auth\EmailPasswordAuthService;
 use App\Support\UploadLimits;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
@@ -33,9 +34,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // 들어온 작업자가 거기서 끝났다. 작업자 문(/app)은 등록할 때 기억해 둔
         // 휴대폰으로 알아보고, 못 알아보면 무엇을 하면 되는지 말해 준다.
         $middleware->redirectTo(
-            guests: fn (Request $request) => $request->is('attendance-app', 'attendance-app/*', 'app/*')
-                ? route('worker-app.entry')
-                : '/login',
+            guests: function (Request $request): string {
+                // A chat icon opens staff sign-in directly; ordinary worker entry keeps its QR guidance.
+                if ($request->isMethod('GET') && ! $request->expectsJson()
+                    && EmailPasswordAuthService::chatDestination($request, $request->fullUrl()) !== null) {
+                    return route('login', ['app' => 1]);
+                }
+
+                return $request->is('attendance-app', 'attendance-app/*', 'app/*')
+                    ? route('worker-app.entry')
+                    : '/login';
+            },
             users: '/',
         );
 

@@ -99,7 +99,7 @@ class EmailPasswordAuthTest extends TestCase
     {
         $user = $this->employeeUser('foreman');
         $user->forceFill(['password' => Hash::make('MySite2026'), 'password_set_at' => now()])->save();
-        $this->get('/attendance-app/messages')->assertRedirect(route('worker-app.entry'));
+        $this->get('/attendance-app/messages')->assertRedirect(route('login', ['app' => 1]));
         $this->get('/login?app=1')->assertOk();
         $this->signIn('MySite2026')->assertRedirect('/attendance-app/messages')
             ->assertSessionMissing('url.intended');
@@ -127,6 +127,29 @@ class EmailPasswordAuthTest extends TestCase
             'https://erp.example.com/attendance-app/messages/123?focus=456&return_to=https://external.example'));
         $this->assertSame('/attendance-app/messages', EmailPasswordAuthService::chatDestination($request,
             '/attendance-app/messages?focus[]=1'));
+    }
+
+    public function test_guest_chat_screens_open_staff_login_without_changing_worker_or_api_entry(): void
+    {
+        foreach (['/attendance-app/messages', '/attendance-app/messages/123?focus=456',
+            '/attendance-app/messages/activity', '/attendance-app/messages/browse',
+            '/attendance-app/messages/search?q=material'] as $path) {
+            $this->get($path)->assertRedirect(route('login', ['app' => 1]));
+            $this->assertGuest();
+        }
+
+        foreach (['/attendance-app', '/attendance-app?tab=home',
+            '/attendance-app/messages/123/files/456'] as $path) {
+            $this->get($path)->assertRedirect(route('worker-app.entry'));
+        }
+
+        foreach (['/attendance-app/messages', '/attendance-app/messages/123/stream',
+            '/attendance-app/messages/123/files/456'] as $path) {
+            $this->getJson($path)->assertUnauthorized();
+        }
+        $this->postJson('/attendance-app/messages/123', ['body' => 'Guest cannot send'])
+            ->assertUnauthorized();
+        $this->assertGuest();
     }
 
     public function test_worker_cannot_gain_personal_app_access_from_a_chat_return_path(): void

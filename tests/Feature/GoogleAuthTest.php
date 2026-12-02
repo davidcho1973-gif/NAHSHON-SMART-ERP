@@ -175,9 +175,10 @@ class GoogleAuthTest extends TestCase
         $user = User::factory()->create(['email' => 'chat-admin@example.com', 'access_role' => 'admin',
             'access_scope' => 'all_sites', 'account_status' => 'active']);
         $destination = '/attendance-app/messages/321?focus=654';
+        $this->get('https://alias.example.com'.$destination)
+            ->assertRedirect('https://alias.example.com/login?app=1');
         $this->get('https://alias.example.com/login?app=1')->assertOk();
-        $response = $this->withSession(['url.intended' => 'https://alias.example.com'.$destination])
-            ->get('https://alias.example.com/auth/google')
+        $response = $this->get('https://alias.example.com/auth/google')
             ->assertRedirect('https://erp.example.com/auth/google?'.http_build_query(['app' => '1', 'return_to' => $destination]));
         $this->app['session.store']->flush();
         $this->get($response->headers->get('Location'))
