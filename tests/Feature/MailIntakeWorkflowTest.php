@@ -49,6 +49,18 @@ class MailIntakeWorkflowTest extends TestCase
         return $message->document;
     }
 
+    public function test_token_expiry_preserves_instant_with_a_different_database_timezone(): void
+    {
+        \Illuminate\Support\Facades\DB::statement("SET LOCAL TIME ZONE 'UTC'");
+        $expires = \Carbon\Carbon::now('America/Phoenix')->addHour()->startOfSecond();
+        $this->connection->update(['token_expires_at' => $expires]);
+        $fresh = $this->connection->fresh();
+        $this->assertSame($expires->timestamp, $fresh->token_expires_at->timestamp);
+        Http::preventStrayRequests();
+        app(\App\Services\Mail\MicrosoftMailboxClient::class)->refreshWhenNeeded($fresh);
+        Http::assertNothingSent();
+    }
+
     public function test_retry_recovers_attachments_after_body_was_already_saved(): void
     {
         $this->ingest();

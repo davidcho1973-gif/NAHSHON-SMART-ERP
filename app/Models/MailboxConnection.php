@@ -8,6 +8,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MailboxConnection extends Model
 {
+    // PostgreSQL timestamptz must receive the offset, not reinterpret the app's wall clock in its session timezone.
+    protected $dateFormat = 'Y-m-d H:i:sP';
+
     protected $fillable = [
         'user_id', 'company_id', 'provider', 'provider_user_id', 'email', 'access_token',
         'refresh_token', 'token_expires_at', 'selected_folders', 'sync_cursor', 'status',
