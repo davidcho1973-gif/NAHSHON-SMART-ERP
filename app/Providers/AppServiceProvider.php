@@ -215,7 +215,7 @@ class AppServiceProvider extends ServiceProvider
             }
 
             // 부름은 방 종류를 가리지 않는다 — 공지방이든 1:1 이든 물으면 답한다.
-            if (app(ChatAssistant::class)->mentioned($m->body)) {
+            if (app(ChatAssistant::class)->mentioned($m->body) || $m->room?->type === CommunicationRoom::TYPE_ASSISTANT) {
                 AnswerChatQuestionJob::dispatch($m->id)->afterResponse();
             }
 

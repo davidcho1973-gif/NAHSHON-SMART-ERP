@@ -60,6 +60,8 @@
         .bubble { background: #fff; border-radius: 14px; padding: 8px 12px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 1px rgba(0,0,0,.06); }
         .row.mine .bubble { background: #DDEAF4; }
         .bubble.gone { background: rgba(255,255,255,.55); color: #64748b; font-style: italic; }
+        .ai-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #e2e8f0; white-space: normal; }
+        .ai-source { display: inline-block; max-width: 100%; padding: 5px 9px; border: 1px solid #dbe4f3; border-radius: 8px; background: #f3f6ff; color: #334b90; font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
         .stamp { font-size: 10px; color: #4b5563; white-space: nowrap; padding-bottom: 2px; }
         .stamp .unread { color: #eab308; font-weight: 800; }
         .edited { font-size: 10px; color: #6b7280; }
@@ -205,6 +207,7 @@
                 'topic' => '주제방',
                 'group' => '비공개 그룹방',
                 'direct' => '1:1 대화',
+                'assistant' => '나만의 업무 AI',
             ][$room->type] ?? '채팅방';
         @endphp
         <header class="field-header">
@@ -214,7 +217,8 @@
                     <h1>{{ $roomLabel ?? $room->name }}</h1>
                     <div class="sub">
                         <span id="online-dot" class="dot" hidden></span>
-                        <span id="sub-text">{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>
+                        @if($room->type === 'assistant')<span>{{ __('내 권한의 문서 · 대화 · 업무를 연결합니다') }}</span>@endif
+                        <span id="sub-text" @if($room->type === 'assistant') hidden @endif>{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>
                     </div>
                 </div>
                 <div style="display:flex;gap:6px;align-items:center">
@@ -222,7 +226,7 @@
                     <a class="peo" href="{{ route('communication.search', ['room' => $room]) }}" aria-label="{{ __('이 방에서 찾기') }}" style="text-decoration:none">🔍</a>
                     {{-- 이 방 알림 — 🔔 모든 글 / @ 부를 때만 / 🔕 끄기. 누르면 고르는 시트가 뜬다. --}}
                     <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ ['all' => '🔔', 'mentions' => '@', 'none' => '🔕'][$notifyLevel] ?? '🔔' }}</button>
-                    <button class="peo" type="button" id="btn-members">{{ __('참여자') }}</button>
+                    <button class="peo" type="button" id="btn-members" @if($room->type === 'assistant') hidden @endif>{{ __('참여자') }}</button>
 
                 </div>
             </div>
@@ -231,7 +235,7 @@
         </header>
 
         <div id="stream-status" class="stream-status" role="status" hidden></div>
-        <main class="field-content" id="thread"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
+        <main class="field-content" id="thread" data-empty-message="{{ $room->type === 'assistant' ? __('“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.') : '첫 메시지를 보내 대화를 시작하세요.' }}"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
 
         <section class="composer" aria-label="{{ __('메시지 입력') }}">
             @if($canPostTopLevel)
@@ -252,7 +256,7 @@
                     @if($canPostUrgent)
                         {{-- 긴급은 알림을 꺼 둔 사람에게도 울린다. 그래서 켤 때마다 그 사실을 보여준다. --}}
                         <input type="hidden" name="urgent" id="urgent" value="0">
-                        <div class="urgent-row">
+                        <div class="urgent-row" @if($room->type === 'assistant') hidden @endif>
                             <button type="button" class="urgent-chip" id="btn-urgent" aria-pressed="false">🚨 {{ __('긴급') }}</button>
                             <span class="hint" id="urgent-hint" style="padding:0" hidden>{{ __('알림을 꺼 둔 사람에게도 울립니다.') }}</span>
                         </div>
@@ -262,10 +266,10 @@
                         <button class="plus" type="button" id="btn-file" aria-label="파일 첨부">＋</button>
                         @if($aiAvailable)
                             {{-- 규칙("@AI 라고 쓰세요")을 외우게 하지 않는다 — 버튼이 대신 써 준다. --}}
-                            <button class="aibtn" type="button" id="btn-ai" aria-label="AI 에게 묻기" title="AI 에게 묻기">AI</button>
+                            <button class="aibtn" type="button" id="btn-ai" aria-label="AI 에게 묻기" title="AI 에게 묻기" @if($room->type === 'assistant') hidden @endif>AI</button>
                         @endif
                         <textarea name="body" id="body" maxlength="4000" rows="1"
-                                  placeholder="{{ $room->type === 'site_announcement' ? '공지 내용' : '메시지 입력' }}"></textarea>
+                                  placeholder="{{ $room->type === 'assistant' ? __('자료를 찾거나 업무에 대해 물어보세요') : ($room->type === 'site_announcement' ? '공지 내용' : '메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
@@ -445,11 +449,17 @@
         if (m.removed) return html;
         var names = (m.mentions || []).slice();
         if (m.mentionEveryone) names = names.concat(EVERYONE);
-        if (!names.length) return html;
         // 긴 이름부터 — "@김철수" 안의 "@김철" 이 따로 칠해지지 않게.
         var alts = names.map(function (n) { return escRe(esc('@' + n)); })
             .sort(function (a, b) { return b.length - a.length; });
-        return html.replace(new RegExp('(' + alts.join('|') + ')', 'gi'), '<span class="mention">$1</span>');
+        if (alts.length) html = html.replace(new RegExp('(' + alts.join('|') + ')', 'gi'), '<span class="mention">$1</span>');
+        var sources = (m.sources || []).slice(0, 30).map(function (s) {
+            var label = esc('[' + s.id + '] ' + s.title);
+            // Only server-generated same-origin citation routes become links.
+            var valid = typeof s.url === 'string' && /^\/(?:document-hub\/documents\/\d+\/preview|attendance-app\/messages\/\d+(?:\/files\/\d+|\?focus=\d+)?)$/.test(s.url);
+            return valid ? '<a class="ai-source" href="' + esc(s.url).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">' + label + ' ↗</a>' : '<span class="ai-source">' + label + '</span>';
+        }).join('');
+        return html + (sources ? '<div class="ai-sources">' + sources + '</div>' : '');
     }
     function urgentTag(m) { return m.priority === 'urgent' && !m.removed ? '<span class="urgent-tag">' + t('🚨 긴급') + '</span>' : ''; }
     function initials(name) {
@@ -988,7 +998,7 @@
                     var empty = document.createElement('div');
                     empty.id = 'chat-empty';
                     empty.className = 'room-alert';
-                    empty.textContent = '첫 메시지를 보내 대화를 시작하세요.';
+                    empty.textContent = thread.dataset?.emptyMessage || '첫 메시지를 보내 대화를 시작하세요.';
                     thread.appendChild(empty);
                 }
                 paintMembers(data.members, data.onlineCount);

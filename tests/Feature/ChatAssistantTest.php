@@ -45,7 +45,8 @@ class ChatAssistantTest extends TestCase
     {
         parent::setUp();
 
-        config(['services.anthropic.api_key' => 'test-key']);
+        config(['services.openai.api_key' => 'synthetic-chat-key']);
+        Http::preventStrayRequests();
 
         $this->ourCompany = Company::create(['code' => 'ASK-CO', 'name' => 'Own Co', 'status' => 'active']);
         $this->partner = Company::create(['code' => 'ASK-PT', 'name' => 'Partner Co', 'status' => 'active']);
@@ -78,13 +79,15 @@ class ChatAssistantTest extends TestCase
         ]);
     }
 
-    /** Claude 가 이렇게 답했다고 치고 — 실제 호출은 하지 않는다. */
-    private function fakeClaude(string $answer = '공정표 기준 62% 입니다.'): void
+    /** Responses API fixture only; no real provider request. */
+    private function fakeOpenAi(string $answer = '공정표 기준 62% 입니다.'): void
     {
         Http::fake([
-            '*api.anthropic.com*' => Http::response([
-                'content' => [['type' => 'text', 'text' => $answer]],
-                'stop_reason' => 'end_turn',
+            '*api.openai.com/v1/responses' => Http::response([
+                'id' => 'resp_chat_fixture',
+                'status' => 'completed',
+                'output' => [['type' => 'message', 'role' => 'assistant',
+                    'content' => [['type' => 'output_text', 'text' => $answer]]]],
             ]),
         ]);
     }
@@ -128,7 +131,7 @@ class ChatAssistantTest extends TestCase
 
     public function test_it_stays_silent_when_nobody_called_it(): void
     {
-        $this->fakeClaude();
+        $this->fakeOpenAi();
 
         $this->say($this->manager, '오늘 배관 작업 끝냈습니다');
 
@@ -141,9 +144,15 @@ class ChatAssistantTest extends TestCase
     public function test_it_answers_in_the_room_as_a_reply_to_the_question(): void
     {
         // A partner without site clearance must not receive site facts. The happy
-        // path uses a verified audience; cross-company rooms redirect to private Ask.
+        // path uses a verified audience; mixed-company audiences must not receive these facts.
         $this->room->members()->where('employee_id', $this->vendorAdmin->employee_id)->update(['status' => 'left']);
-        $this->fakeClaude('공정표 기준 62% 입니다.');
+        WbsItem::create(['company_id' => $this->ourCompany->id, 'site_id' => $this->site->id,
+            'project_code' => 'ASK-P1', 'wbs_code' => 'ASK-1', 'name' => '3층 배관', 'progress' => 62]);
+        Http::fake(['*api.openai.com/v1/responses' => Http::sequence()
+            ->push(['status' => 'completed', 'output' => [['type' => 'function_call', 'call_id' => 'call_progress',
+                'name' => 'erp_lookup', 'arguments' => json_encode(['question' => '3층 배관 공정 진행률 알려줘'], JSON_UNESCAPED_UNICODE)]]])
+            ->push(['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'output_text', 'text' => '공정표 기준 62% 입니다.']]]]])]);
 
         $question = $this->say($this->manager, '@AI 3층 배관 공정 진행률 알려줘');
         app(ChatAssistant::class)->answer($question->fresh());
@@ -153,12 +162,14 @@ class ChatAssistantTest extends TestCase
         $this->assertSame('공정표 기준 62% 입니다.', $replies->first()->body);
         $this->assertSame($question->id, $replies->first()->parent_id);
         $this->assertSame(ChatAssistant::DISPLAY_NAME, $replies->first()->title);
-        Http::assertSentCount(1);
+        Http::assertSentCount(2);
+        Http::assertSent(fn ($request): bool => str_contains($request->body(), 'function_call_output')
+            && str_contains($request->body(), '62'));
     }
 
     public function test_it_never_answers_the_same_question_twice(): void
     {
-        $this->fakeClaude();
+        $this->fakeOpenAi();
 
         $question = $this->say($this->manager, '@AI 공정 진행률?');
         app(ChatAssistant::class)->answer($question->fresh());
@@ -169,7 +180,7 @@ class ChatAssistantTest extends TestCase
 
     public function test_it_does_not_answer_its_own_reply(): void
     {
-        $this->fakeClaude('@AI 라고 쓰면 부를 수 있습니다.');
+        $this->fakeOpenAi('@AI 라고 쓰면 부를 수 있습니다.');
 
         $question = $this->say($this->manager, '@AI 어떻게 부르지?');
         $reply = app(ChatAssistant::class)->answer($question->fresh());
@@ -181,7 +192,7 @@ class ChatAssistantTest extends TestCase
 
     public function test_it_asks_back_when_the_handle_arrives_with_no_question(): void
     {
-        $this->fakeClaude();
+        $this->fakeOpenAi();
 
         $question = $this->say($this->manager, '@AI');
         app(ChatAssistant::class)->answer($question->fresh());
@@ -192,7 +203,7 @@ class ChatAssistantTest extends TestCase
 
     public function test_it_says_nothing_when_the_deployment_has_no_key(): void
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.openai.api_key' => '']);
 
         $question = $this->say($this->manager, '@AI 공정 진행률?');
 
@@ -215,7 +226,7 @@ class ChatAssistantTest extends TestCase
 
     public function test_the_assistant_is_hidden_when_the_deployment_has_no_key(): void
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.openai.api_key' => '']);
 
         $names = array_column(app(CommunicationService::class)->presence($this->room), 'name');
 

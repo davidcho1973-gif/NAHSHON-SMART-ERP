@@ -30,7 +30,7 @@ class AuthorizeJobAccess
                 '공정팀장은 담당 공정 작업 화면에서 기록과 증빙을 제출하세요.');
         }
         $personal = ['AttendanceAppController', 'WorkerAppEntryController', 'GoogleAuthController', 'EmailPasswordAuthController',
-            'JobWorkspaceController', 'PersonalPayslipController', 'ExpenseAppController', 'MobileAskController', 'CommunicationController',
+            'JobWorkspaceController', 'PersonalPayslipController', 'ExpenseAppController', 'MobileAskController', 'CommunicationController', 'ChatPersonalAssistantController',
             'ManagerInvitationController', 'WebManifestController', 'AttendanceGeoController', 'PushSubscriptionController', 'MobileDocumentController'];
         $ownUpload = $controller === 'IntegratedDocumentController' && $request->route()->getActionMethod() === 'upload';
         $equipmentCheck = $controller === 'EquipmentChecklistController' && in_array($request->route()->getActionMethod(), ['show', 'submit'], true);

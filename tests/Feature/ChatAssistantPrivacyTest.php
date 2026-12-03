@@ -85,9 +85,34 @@ class ChatAssistantPrivacyTest extends TestCase
         return $doc;
     }
 
+    private function textResponse(string $text): array
+    {
+        return ['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+            'content' => [['type' => 'output_text', 'text' => $text]]]]];
+    }
+
     private function fake(): void
     {
-        Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text', 'text' => '공정표 기준 62% 입니다.']]])]);
+        Http::fake(['*api.openai.com/v1/responses' => Http::response($this->textResponse('일반적인 업무 안내입니다.'))]);
+    }
+
+    private function fakeTool(string $name, array $arguments, string $answer = '자료의 열람 범위를 확인해 주세요.'): void
+    {
+        Http::fake(['*api.openai.com/v1/responses' => Http::sequence()
+            ->push(['status' => 'completed', 'output' => [['type' => 'function_call', 'call_id' => 'call_privacy',
+                'name' => $name, 'arguments' => json_encode($arguments, JSON_UNESCAPED_UNICODE)]]])
+            ->push($this->textResponse($answer))]);
+    }
+
+    private function requestBodies(): string
+    {
+        return Http::recorded()->map(fn (array $record): string => $record[0]->body())->implode("\n");
+    }
+
+    private function sensitiveProgress(): void
+    {
+        WbsItem::create(['company_id' => $this->company->id, 'site_id' => $this->site->id, 'project_code' => 'PRIVATE-P',
+            'wbs_code' => 'PRIVATE-1', 'name' => '배관 SITE-ONLY-PROGRESS', 'progress' => 73]);
     }
 
     public function test_verified_shared_operational_answer_excludes_private_documents_knowledge_and_old_history(): void
@@ -98,20 +123,16 @@ class ChatAssistantPrivacyTest extends TestCase
         $legacy = $this->question('LEGACY-PRIVATE-HISTORY');
         $legacy->update(['kind' => CommunicationMessage::KIND_SYSTEM, 'sender_user_id' => null,
             'payload' => ['bot' => ChatAssistant::BOT_MARKER, 'question_id' => $legacy->id]]);
-        $this->fake();
+        $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘'], '공정표 기준 62% 입니다.');
         $reply = app(ChatAssistant::class)->answer($this->question());
         $this->assertSame('공정표 기준 62% 입니다.', $reply->body);
-        Http::assertSentCount(1);
-        Http::assertSent(function ($request): bool {
-            $prompt = $request['messages'][0]['content'];
-            $this->assertStringNotContainsString('PRIVATE-DOC', $prompt);
-            $this->assertStringNotContainsString('PRIVATE-EXCERPT', $prompt);
-            $this->assertStringNotContainsString('PRIVATE-KNOWLEDGE', $prompt);
-            $this->assertStringNotContainsString('LEGACY-PRIVATE-HISTORY', $prompt);
-            $this->assertStringContainsString('62', $prompt);
-
-            return true;
-        });
+        Http::assertSentCount(2);
+        $prompt = $this->requestBodies();
+        $this->assertStringNotContainsString('PRIVATE-DOC', $prompt);
+        $this->assertStringNotContainsString('PRIVATE-EXCERPT', $prompt);
+        $this->assertStringNotContainsString('PRIVATE-KNOWLEDGE', $prompt);
+        $this->assertStringNotContainsString('LEGACY-PRIVATE-HISTORY', $prompt);
+        $this->assertStringContainsString('62', $prompt);
     }
 
     public function test_shared_inspection_facts_exclude_private_document_actions(): void
@@ -120,16 +141,12 @@ class ChatAssistantPrivacyTest extends TestCase
         DocumentActionItem::create(['company_id' => $this->company->id, 'site_id' => $this->site->id,
             'intelligent_document_id' => $doc->id, 'action_type' => 'inspection',
             'title' => 'PRIVATE-INSPECTION-ACTION', 'recommended_action' => 'PRIVATE-ACTION-INSTRUCTION']);
-        $this->fake();
+        $this->fakeTool('erp_lookup', ['question' => '검사 일정 알려줘']);
         $reply = app(ChatAssistant::class)->answer($this->question('@AI 검사 일정 알려줘'));
         $this->assertNotNull($reply);
-        Http::assertSentCount(1);
-        Http::assertSent(function ($request): bool {
-            $this->assertStringNotContainsString('PRIVATE-INSPECTION-ACTION', $request['messages'][0]['content']);
-            $this->assertStringNotContainsString('PRIVATE-ACTION-INSTRUCTION', $request['messages'][0]['content']);
-
-            return true;
-        });
+        Http::assertSentCount(2);
+        $this->assertStringNotContainsString('PRIVATE-INSPECTION-ACTION', $this->requestBodies());
+        $this->assertStringNotContainsString('PRIVATE-ACTION-INSTRUCTION', $this->requestBodies());
     }
 
     public function test_private_inspection_answer_tracks_action_source_for_history_reauthorization(): void
@@ -146,7 +163,7 @@ class ChatAssistantPrivacyTest extends TestCase
             $decoy->search_text = 'Unrelated source';
             $decoy->save();
         }
-        Http::fake(['*api.openai.com*' => Http::response(['choices' => [['message' => ['content' => '{"answer":"검사 기한을 확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
+        Http::fake(['*api.openai.com/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => '{"answer":"검사 기한을 확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
         $this->assertTrue(app(DocumentAsk::class)->ask($this->asker, '검사 일정 알려줘')['success']);
         $this->assertContains($doc->id, DocumentQuestion::query()->sole()->source_document_ids);
         $this->assertCount(1, app(DocumentAsk::class)->recent($this->asker));
@@ -154,36 +171,52 @@ class ChatAssistantPrivacyTest extends TestCase
         $this->assertSame([], app(DocumentAsk::class)->recent($this->asker));
     }
 
-    public function test_document_and_attendance_questions_redirect_without_any_provider_call(): void
+    public function test_document_and_attendance_tools_never_send_private_sources_to_the_provider(): void
     {
-        $this->privateSource();
-        $this->fake();
+        $doc = $this->privateSource();
+        $sequence = Http::sequence();
+        foreach ([['document_search', ['query' => '배관']], ['erp_lookup', ['question' => '오늘 출근 인원 몇 명이야?']],
+            ['document_read', ['id' => $doc->id]]] as [$name, $arguments]) {
+            $sequence->push(['status' => 'completed', 'output' => [['type' => 'function_call', 'call_id' => 'call_'.$name,
+                'name' => $name, 'arguments' => json_encode($arguments, JSON_UNESCAPED_UNICODE)]]])
+                ->push($this->textResponse('자료의 열람 범위를 확인해 주세요.'));
+        }
+        Http::fake(['*api.openai.com/v1/responses' => $sequence]);
         foreach (['@AI 배관 도면 알려줘', '@AI 오늘 출근 인원 몇 명이야?', '@AI 개인 자료 알려줘'] as $body) {
             $reply = app(ChatAssistant::class)->answer($this->question($body));
-            $this->assertStringContainsString('/attendance-app/ask', $reply->body);
+            $this->assertNotNull($reply);
+            $this->assertStringContainsString('열람 범위', $reply->body);
         }
-        Http::assertNothingSent();
-        $this->assertDatabaseCount('ai_assistant_requests', 0);
+        Http::assertSentCount(6);
+        $this->assertDatabaseCount('ai_assistant_requests', 6);
+        foreach (['PRIVATE-DOC', 'PRIVATE-EXCERPT', 'PRIVATE-KNOWLEDGE'] as $private) {
+            $this->assertStringNotContainsString($private, $this->requestBodies());
+            $this->assertDatabaseMissing('communication_messages', ['body' => $private]);
+        }
     }
 
     public function test_cross_company_member_is_not_given_askers_site_facts(): void
     {
         $other = Company::create(['code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
         $this->user($other, 'vendor_admin');
-        $this->fake();
+        $this->sensitiveProgress();
+        $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘']);
         $reply = app(ChatAssistant::class)->answer($this->question());
-        $this->assertStringContainsString('/attendance-app/ask', $reply->body);
-        Http::assertNothingSent();
+        $this->assertStringContainsString('열람 범위', $reply->body);
+        Http::assertSentCount(2);
+        $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
     }
 
-    public function test_unlinked_member_causes_private_redirect(): void
+    public function test_unlinked_member_blocks_erp_facts_but_allows_a_useful_reply(): void
     {
         $employee = Employee::create(['company_id' => $this->company->id, 'site_id' => $this->site->id,
             'name' => 'Unlinked fixture', 'employment_status' => 'active']);
         CommunicationRoomMember::create(['communication_room_id' => $this->room->id, 'employee_id' => $employee->id, 'status' => 'active']);
-        $this->fake();
-        $this->assertStringContainsString('/attendance-app/ask', app(ChatAssistant::class)->answer($this->question())->body);
-        Http::assertNothingSent();
+        $this->sensitiveProgress();
+        $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘']);
+        $this->assertStringContainsString('열람 범위', app(ChatAssistant::class)->answer($this->question())->body);
+        Http::assertSentCount(2);
+        $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
     }
 
     public function test_scope_authorized_reader_outside_member_list_is_still_checked(): void
@@ -191,52 +224,56 @@ class ChatAssistantPrivacyTest extends TestCase
         $other = Company::create(['code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
         $reader = $this->user($other, 'worker', false);
         $reader->update(['access_scope' => 'all_sites']);
-        $this->fake();
-        $this->assertStringContainsString('/attendance-app/ask', app(ChatAssistant::class)->answer($this->question())->body);
-        Http::assertNothingSent();
+        $this->sensitiveProgress();
+        $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘']);
+        $this->assertStringContainsString('열람 범위', app(ChatAssistant::class)->answer($this->question())->body);
+        Http::assertSentCount(2);
+        $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
     }
 
     public function test_membership_changed_during_provider_call_withholds_the_generated_answer(): void
     {
-        Http::fake(function () {
+        Http::fake(['*api.openai.com/v1/responses' => function () {
             $other = Company::create(['code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
             $this->user($other, 'vendor_admin');
 
-            return Http::response(['content' => [['type' => 'text', 'text' => 'WITHHOLD-GENERATED-ANSWER']]]);
-        });
+            return Http::response($this->textResponse('WITHHOLD-GENERATED-ANSWER'));
+        }]);
         $reply = app(ChatAssistant::class)->answer($this->question());
-        $this->assertStringContainsString('/attendance-app/ask', $reply->body);
+        $this->assertNotSame('WITHHOLD-GENERATED-ANSWER', $reply?->body);
         $this->assertDatabaseMissing('communication_messages', ['body' => 'WITHHOLD-GENERATED-ANSWER']);
         Http::assertSentCount(1);
     }
 
     public function test_room_scope_change_during_provider_call_withholds_the_generated_answer(): void
     {
-        Http::fake(function () {
+        Http::fake(['*api.openai.com/v1/responses' => function () {
             $this->room->update(['site_id' => null]);
 
-            return Http::response(['content' => [['type' => 'text', 'text' => 'WITHHOLD-CHANGED-ROOM']]]);
-        });
+            return Http::response($this->textResponse('WITHHOLD-CHANGED-ROOM'));
+        }]);
         $reply = app(ChatAssistant::class)->answer($this->question());
-        $this->assertStringContainsString('/attendance-app/ask', $reply->body);
+        $this->assertNotSame('WITHHOLD-CHANGED-ROOM', $reply?->body);
         $this->assertDatabaseMissing('communication_messages', ['body' => 'WITHHOLD-CHANGED-ROOM']);
     }
 
     public function test_room_without_explicit_site_does_not_use_askers_private_site(): void
     {
         $this->room->update(['site_id' => null]);
-        $this->fake();
-        $this->assertStringContainsString('/attendance-app/ask', app(ChatAssistant::class)->answer($this->question())->body);
-        Http::assertNothingSent();
+        $this->sensitiveProgress();
+        $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘']);
+        $this->assertStringContainsString('열람 범위', app(ChatAssistant::class)->answer($this->question())->body);
+        Http::assertSentCount(2);
+        $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
     }
 
     public function test_sender_suspended_during_provider_call_does_not_publish_generated_answer(): void
     {
-        Http::fake(function () {
+        Http::fake(['*api.openai.com/v1/responses' => function () {
             User::whereKey($this->asker->id)->update(['account_status' => 'suspended']);
 
-            return Http::response(['content' => [['type' => 'text', 'text' => 'WITHHOLD-SUSPENDED-ANSWER']]]);
-        });
+            return Http::response($this->textResponse('WITHHOLD-SUSPENDED-ANSWER'));
+        }]);
         app(ChatAssistant::class)->answer($this->question());
         $this->assertDatabaseMissing('communication_messages', ['body' => 'WITHHOLD-SUSPENDED-ANSWER']);
     }
@@ -256,7 +293,7 @@ class ChatAssistantPrivacyTest extends TestCase
     {
         $this->privateSource();
         config(['services.gemini.api_key' => 'synthetic-gemini-key']);
-        Http::fake(['*api.openai.com*' => Http::response(['choices' => [['message' => ['content' => '{"answer":"확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
+        Http::fake(['*api.openai.com/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => '{"answer":"확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
         $this->assertTrue(app(DocumentAsk::class)->ask($this->asker, '배관 공정 알려줘')['success']);
         Http::assertSentCount(1);
         $this->assertSame(1, DB::table('ai_assistant_requests')->count());
