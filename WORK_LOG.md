@@ -1175,5 +1175,3 @@ User reported generic file/role questions returning the same private-ask notice.
 - Protect persisted answers with reader identity/context envelopes across stream, history search, pins, latest-message previews and push. Recheck source content, membership and business snapshots before publication. Read-only tools cannot approve, order, pay, delete or modify business records. No other user's private assistant or private mailbox becomes accessible.
 - Root-cause correction to the preceding diagnosis: the keyword whitelist predates the recent messenger release (c0420ea); f97e45f strengthened shared-audience protections. Those protections are retained with source-aware retrieval rather than blanket denials.
 - Targeted validation covers actual useful answers, long Korean source excerpts, bounded provider continuations, follow-ups, private document and room boundaries, permission changes, no mutations, internal citation rendering, login return and persistent personal entry. Full regression, staging, production and runtime OpenAI verification are required before marking this release complete.
-
-
