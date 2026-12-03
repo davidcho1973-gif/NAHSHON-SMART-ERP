@@ -1503,25 +1503,30 @@ class CommunicationService
         // employee can read the app while a standing room is outside their job
         // boundary; attempting that write here used to abort the entire home.
         $this->roomQueryForUser($user)->get()->each(function (CommunicationRoom $room) use ($user, &$counts): void {
-            $membership = $this->membershipForUser($room, $user)->first();
-            $lastReadId = (int) ($membership?->last_read_message_id ?? 0);
-
-            $counts[$room->id] = CommunicationMessage::query()
-                ->where('communication_room_id', $room->id)
-                ->active()
-                ->where('id', '>', $lastReadId)
-                ->when($user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
-                    $query->whereNull('sender_employee_id')
-                        ->orWhere('sender_employee_id', '!=', $user->employee_id);
-                }))
-                ->when(! $user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
-                    $query->whereNull('sender_user_id')
-                        ->orWhere('sender_user_id', '!=', $user->id);
-                }))
-                ->count();
+            $counts[$room->id] = $this->unreadCountInRoom($user, $room);
         });
 
         return $counts;
+    }
+
+    /** Caller must authorize the room, as with markRoomRead. */
+    public function unreadCountInRoom(User $user, CommunicationRoom $room): int
+    {
+        $membership = $this->membershipForUser($room, $user)->first();
+
+        return CommunicationMessage::query()
+            ->where('communication_room_id', $room->id)
+            ->active()
+            ->where('id', '>', (int) ($membership?->last_read_message_id ?? 0))
+            ->when($user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
+                $query->whereNull('sender_employee_id')
+                    ->orWhere('sender_employee_id', '!=', $user->employee_id);
+            }))
+            ->when(! $user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
+                $query->whereNull('sender_user_id')
+                    ->orWhere('sender_user_id', '!=', $user->id);
+            }))
+            ->count();
     }
 
     public function unreadCountForUser(User $user): int

@@ -88,10 +88,12 @@ class ChatStreamReliabilityTest extends TestCase
         $page = $this->poll($page);
         $this->assertLessThan($last->id, $page['lastId']);
         $this->assertSame($page['lastId'], (int) $this->room->members()->first()->last_read_message_id);
+        $this->assertSame(30, $page['unreadCount']);
         $this->assertNull($notification->fresh()->read_at);
         $this->assertDatabaseMissing('communication_message_reads', ['communication_message_id' => $last->id, 'user_id' => $this->viewer->id]);
         $page = $this->poll($page);
         $this->assertSame($last->id, $page['lastId']);
+        $this->assertSame(0, $page['unreadCount']);
         $this->assertNotNull($notification->fresh()->read_at);
     }
 

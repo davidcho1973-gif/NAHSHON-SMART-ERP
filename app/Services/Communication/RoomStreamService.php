@@ -115,6 +115,7 @@ class RoomStreamService
         return [
             'messages' => $this->rows($messages, $room, $user),
             'lastId' => $lastId,
+            'unreadCount' => $this->communication->unreadCountInRoom($user, $room),
             'hasOlder' => $hasOlder,
             'cursor' => $nextCursor,
             'nextPollMs' => $this->nextPollMs($room, $messages->isNotEmpty()) * 1000,
