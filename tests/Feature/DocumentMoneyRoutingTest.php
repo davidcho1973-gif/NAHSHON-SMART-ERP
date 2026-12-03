@@ -7,7 +7,10 @@ use App\Models\MobileExpense;
 use App\Models\Project;
 use App\Models\Site;
 use App\Services\Finance\DocumentExpenseConnector;
+use App\Support\ReceiptFilePayload;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -67,7 +70,7 @@ class DocumentMoneyRoutingTest extends TestCase
         $this->assertSame(18420.55, (float) $expense->amount);
         $this->assertSame('pending', $expense->status, '자동 등록은 사람 승인 전(pending)이어야 합니다.');
         $this->assertSame('5101 Gross Wages - Field', $expense->category);
-        $this->assertSame('2026-08-15', $expense->expense_date instanceof \Carbon\CarbonInterface
+        $this->assertSame('2026-08-15', $expense->expense_date instanceof CarbonInterface
             ? $expense->expense_date->toDateString() : (string) $expense->expense_date);
         $this->assertStringContainsString('문서함', (string) $expense->description);
     }
@@ -166,9 +169,9 @@ class DocumentMoneyRoutingTest extends TestCase
         // 파일이 문서함에만 있으면 경비 목록에 사진 버튼이 안 떠서,
         // 승인하는 사람이 근거를 못 보고 승인하게 된다.
         $disk = (string) config('document-intelligence.disk', 'local');
-        \Illuminate\Support\Facades\Storage::fake($disk);
+        Storage::fake($disk);
         $path = 'document-intelligence/inbox/'.Str::uuid().'/sunbelt.pdf';
-        \Illuminate\Support\Facades\Storage::disk($disk)->put($path, '%PDF-1.4 sunbelt rental invoice');
+        Storage::disk($disk)->put($path, '%PDF-1.4 sunbelt rental invoice');
 
         $doc = $this->analyzedDocument(
             ['flow' => 'out', 'amount' => 3186, 'payee' => 'Sunbelt Rentals', 'category_hint' => 'equipment'],
@@ -180,7 +183,7 @@ class DocumentMoneyRoutingTest extends TestCase
 
         $expense = MobileExpense::query()->where('source_ref', "document:{$doc->id}")->firstOrFail();
         $this->assertSame('%PDF-1.4 sunbelt rental invoice',
-            \App\Support\ReceiptFilePayload::decode($expense->receipt_file),
+            ReceiptFilePayload::decode($expense->receipt_file),
             '영수증 원본이 경비 줄에 안 붙었습니다 — 사진 버튼이 안 뜹니다.');
         $this->assertSame('application/pdf', $expense->receipt_mime_type);
         $this->assertSame('Sunbelt_186971353.pdf', $expense->receipt_original_name);
@@ -210,6 +213,28 @@ class DocumentMoneyRoutingTest extends TestCase
 
         $this->assertStringContainsString('DocumentExpenseConnector', $service,
             '분석 완료 지점이 재무 커넥터를 부르지 않습니다 — 돈 문서가 다시 문서함에서 끝납니다.');
+    }
+
+    public function test_exact_chart_account_tax_and_line_items_survive_as_reviewable_draft_without_double_counting_tax(): void
+    {
+        $doc = $this->analyzedDocument(['flow' => 'out', 'amount' => 108.25, 'tax' => 8.25, 'subtotal' => 100,
+            'currency' => 'USD', 'paid_on' => '2026-02-30', 'category_hint' => 'equipment',
+            'accounting_account' => '5403 Small Tools & Consumables', 'payment_type' => 'unknown',
+            'items' => [['description' => 'Socket set', 'quantity' => 1, 'amount' => 100]]]);
+        app(DocumentExpenseConnector::class)->sync($doc);
+        $expense = MobileExpense::where('source_ref', 'document:'.$doc->id)->sole();
+        $this->assertSame(108.25, (float) $expense->amount);
+        $this->assertSame('5403 Small Tools & Consumables', $expense->accounting_account);
+        $this->assertSame(8.25, $expense->ocr_data['receipt_analysis']['tax']);
+        $this->assertSame('Socket set', $expense->ocr_data['receipt_analysis']['items'][0]['description']);
+        $this->assertContains('지출 날짜 확인 필요', $expense->ocr_data['receipt_analysis']['review_reasons']);
+        $this->assertContains('회사 결제인지 개인 결제인지 확인 필요', $expense->ocr_data['receipt_analysis']['review_reasons']);
+        $this->assertSame('pending', $expense->status);
+        $payload = $doc->ai_payload;
+        $payload['money']['accounting_account'] = '999 Invented Account';
+        $doc->update(['ai_payload' => $payload]);
+        app(DocumentExpenseConnector::class)->sync($doc);
+        $this->assertSame('9999 Needs Review', $expense->fresh()->accounting_account);
     }
 
     public function test_the_analyzer_asks_for_structured_money(): void

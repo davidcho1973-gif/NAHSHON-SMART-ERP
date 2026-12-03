@@ -12,11 +12,15 @@ use App\Models\CommunicationRoom;
 use App\Models\Company;
 use App\Models\IntelligentDocument;
 use App\Models\MailboxConnection;
+use App\Models\MobileExpense;
 use App\Models\User;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\ChatDriveArchive;
+use App\Services\Communication\ChatReceiptStatus;
+use App\Services\Communication\CommunicationService;
 use App\Services\Documents\DocumentIntake;
 use App\Services\Documents\DocumentIntelligenceAnalyzer;
+use App\Services\Finance\DocumentExpenseConnector;
 use App\Services\Mail\MailAiModelPolicy;
 use App\Support\AccessPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -93,6 +97,55 @@ class ChatDriveArchiveTest extends TestCase
 
             return Http::response([], 404);
         });
+    }
+
+    public function test_receipt_intake_requires_shared_destination_and_marks_the_canonical_upload(): void
+    {
+        $file = $this->file();
+        $room = $file->message->room;
+        app(CommunicationService::class)->addMember($room, $this->owner);
+        $this->actingAsPersonalAppUser($this->owner);
+        $response = $this->postJson(route('communication.store', $room), ['receipt_intake' => true,
+            'files' => [UploadedFile::fake()->createWithContent('receipt.pdf', '%PDF-1.4 synthetic receipt')]])->assertOk();
+        $message = CommunicationMessage::findOrFail($response->json('id'));
+        $this->assertTrue($message->payload['receipt_intake']);
+        $attachment = $message->files()->firstOrFail();
+        $this->assertSame($this->destination->id, $attachment->chat_drive_destination_id);
+        $this->assertSame('영수증접수', app(ChatDriveArchive::class)->segments($attachment)[0]);
+        $this->destination->update(['enabled' => false]);
+        $this->postJson(route('communication.store', $room), ['receipt_intake' => true,
+            'files' => [UploadedFile::fake()->createWithContent('receipt.pdf', '%PDF-1.4 synthetic receipt')]])->assertUnprocessable();
+    }
+
+    public function test_receipt_status_follows_the_actual_pending_expense_and_verified_onedrive_copy(): void
+    {
+        $file = $this->file();
+        $file->message->update(['payload' => ['receipt_intake' => true]]);
+        $document = $this->document($file);
+        $document->update(['access_level' => 'scope', 'ai_payload' => ['money' => ['flow' => 'out', 'amount' => 108.25,
+            'currency' => 'USD', 'tax' => 8.25, 'subtotal' => 100, 'paid_on' => '2026-11-30',
+            'accounting_account' => '5403 Small Tools & Consumables', 'category_hint' => 'equipment',
+            'payee' => 'Synthetic Tools', 'payment_type' => 'corporate']]]);
+        app(DocumentExpenseConnector::class)->sync($document);
+        app(DocumentExpenseConnector::class)->sync($document);
+        $expense = MobileExpense::where('source_ref', 'document:'.$document->id)->sole();
+        $this->assertSame('pending', $expense->status);
+        $this->assertNull($expense->reviewed_at);
+        $this->assertSame('5403 Small Tools & Consumables', $expense->accounting_account);
+        $this->graph();
+        app(ChatDriveArchive::class)->store($file->fresh());
+        $this->assertSame('verified', $file->fresh()->cloud_archive['status']);
+        $this->assertSame('영수증접수', $file->fresh()->cloud_archive['segments'][0]);
+        $status = app(ChatReceiptStatus::class);
+        $messages = CommunicationMessage::whereKey($file->communication_message_id)->with('files')->get();
+        $card = $status->forMessages($messages, $file->message->room, $this->owner)[$file->id];
+        $this->assertStringContainsString('ERP 초안', $card['label']);
+        $this->assertSame('/mobile-expense/'.$expense->id.'/edit', $card['reviewUrl']);
+        $this->assertArrayNotHasKey('amount', $card);
+        $expense->update(['status' => 'approved']);
+        $this->assertStringContainsString('승인 완료', $status->forMessages($messages, $file->message->room, $this->owner)[$file->id]['label']);
+        $document->update(['access_level' => 'private']);
+        $this->assertNull($status->forMessages($messages, $file->message->room, $this->owner)[$file->id]['reviewUrl']);
     }
 
     public function test_send_snapshots_destination_and_defers_intake_without_graph_or_ai_calls(): void

@@ -7,6 +7,7 @@ use App\Services\Mail\MailAiModelPolicy;
 use App\Services\Ocr\OcrEngine;
 use App\Services\Ocr\OpenAiOcrEngine;
 use App\Support\EvidenceImage;
+use App\Support\FinanceChartOfAccounts;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Str;
 
@@ -244,6 +245,12 @@ class DocumentIntelligenceAnalyzer
     - money.payee 는 돈을 받는 쪽 이름. money.purpose 는 무엇에 쓴 돈인지 한 줄.
     - money.category_hint 는 payroll/materials/equipment/lodging/fuel/meals/utilities/other 중
       가장 가까운 하나. 급여 지급 내역이면 반드시 payroll.
+    - money.accounting_account 는 아래 ERP 계정과목 정본 중 정확한 한 항목을 고른다.
+      장비 구매와 임대, 소모공구와 자산을 구분한다. 근거가 부족하면 9999 Needs Review.
+    - money.tax 는 명시된 세금, subtotal 은 세전 금액, items 는 실제 품목(description, quantity, amount).
+      읽히지 않는 값은 생략하고, 합계나 수량을 추측하지 않는다. amount는 세금 포함 총액이며 세금을 다시 더하지 않는다.
+    - money.review_reasons 에 잘 안 읽히는 금액·날짜·결제수단·계정과목의 이유를 짧게 적는다.
+      payment_type은 corporate/personal/unknown 중 문서로 확인되는 값만 고른다.
 
 12. 이 문서가 <b>장비를 빌리거나 산 기록</b>(임대 계약, 장비 인보이스, 구매 주문, 반납서)이면
     equipment 를 채운다: involved 는 rental(임대)/purchase(구매)/none 중 하나.
@@ -283,6 +290,7 @@ severity는 critical/high/warning/normal 중 하나다. confidence는 0~100 숫�
 source_excerpt 는 <b>원문 그대로</b> 두고 번역하지 않는다 — 근거 인용이라 손대면 안 된다.
 문서가 이미 한국어면 굳이 영문을 만들지 말고 한국어만 쓴다.
 PROMPT
+            ."\n\nERP 계정과목 정본:\n".implode("\n", FinanceChartOfAccounts::accounts())
             ."\n\n시스템 컨텍스트:\n".json_encode($context, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR)
             ."\n\n문서 추출 본문:\n".$sourceText;
     }
@@ -361,6 +369,14 @@ PROMPT
                         'payee' => ['type' => 'STRING'],
                         'purpose' => ['type' => 'STRING'],
                         'category_hint' => ['type' => 'STRING'],
+                        'accounting_account' => ['type' => 'STRING'],
+                        'tax' => ['type' => 'NUMBER'],
+                        'subtotal' => ['type' => 'NUMBER'],
+                        'payment_type' => ['type' => 'STRING'],
+                        'review_reasons' => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+                        'items' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'properties' => [
+                            'description' => ['type' => 'STRING'], 'quantity' => ['type' => 'NUMBER'], 'amount' => ['type' => 'NUMBER'],
+                        ]]],
                     ],
                 ],
                 'action_items' => [

@@ -26,6 +26,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CommunicationController extends Controller
@@ -85,6 +86,20 @@ class CommunicationController extends Controller
         $room = $this->communicationService->directRoomFor($user->employee, $target);
 
         return redirect()->route('communication.show', ['room' => $room]);
+    }
+
+    /** Poll authorized foreground events without marking them read. */
+    public function foregroundNotifications(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'message' => ['nullable', 'integer', 'min:0'],
+            'invite' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        return response()->json($this->communicationService->foregroundNotifications(
+            $request->user(), isset($data['message']) ? (int) $data['message'] : null,
+            isset($data['invite']) ? (int) $data['invite'] : null,
+        ))->header('Cache-Control', 'no-store, private');
     }
 
     /** Mark the whole notification feed read. */
@@ -330,6 +345,7 @@ class CommunicationController extends Controller
             'parent_id' => ['nullable', 'integer'],
             'urgent' => ['nullable', 'boolean'],
             'broadcast' => ['nullable', 'boolean'],
+            'receipt_intake' => ['nullable', 'boolean'],
             'attendance_event' => ['nullable', 'in:none,both,clock_in,clock_out'],
             'attendance_required' => ['nullable', 'boolean'],
             'attendance_expires' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
@@ -346,6 +362,14 @@ class CommunicationController extends Controller
         }
 
         abort_unless($this->communicationService->canPost($user, $room, $parent), 403);
+        if ($data['receipt_intake'] ?? false) {
+            abort_unless(ChatAttachmentService::shouldFileToHub($room), 403);
+            $request->validate(['files' => ['required', 'array', 'min:1'],
+                'files.*' => ['file', 'mimes:jpg,jpeg,png,webp,heic,pdf']]);
+            if (! ChatDriveDestination::where('company_id', $room->company_id)->where('enabled', true)->exists()) {
+                throw ValidationException::withMessages(['files' => __('OneDrive 공용 보관 폴더를 먼저 연결해 주세요.')]);
+            }
+        }
         if (($data['attendance_event'] ?? 'none') !== 'none') {
             abort_unless($parent === null && $room->type === CommunicationRoom::TYPE_SITE_ANNOUNCEMENT
                 && $this->communicationService->isLead($user), 403);
@@ -389,6 +413,9 @@ class CommunicationController extends Controller
                     ]);
 
                     // 첨부는 메시지에 붙는 동시에 문서함으로도 들어가 분석·모듈 배달을 탄다.
+                    if ($data['receipt_intake'] ?? false) {
+                        $message->update(['payload' => array_merge($message->payload ?? [], ['receipt_intake' => true])]);
+                    }
                     $files = $request->file('files', []);
                     if ($files !== []) {
                         $this->attachments->attachAll($message, is_array($files) ? $files : [$files], $user);

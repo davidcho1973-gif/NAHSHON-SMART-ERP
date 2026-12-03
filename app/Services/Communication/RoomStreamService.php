@@ -216,8 +216,9 @@ class RoomStreamService
         $canPostHere = $this->communication->canPost($user, $room);
         $ids = $messages->where('related_type', PurchaseRequest::class)->pluck('related_id')->all();
         $cards = $ids === [] ? [] : app(PurchaseRequestService::class)->roomCards($ids, $room, $user);
+        $receipts = app(ChatReceiptStatus::class)->forMessages($messages, $room, $user);
 
-        return $messages->map(fn (CommunicationMessage $m): array => $this->row($m, $room, $user, $canPostHere)
+        return $messages->map(fn (CommunicationMessage $m): array => $this->row($m, $room, $user, $canPostHere, $receipts)
             + ['purchaseCard' => ! $m->isRemoved() && $m->related_type === PurchaseRequest::class ? ($cards[$m->related_id] ?? null) : null])->values()->all();
     }
 
@@ -332,7 +333,7 @@ class RoomStreamService
      *
      * @return array<string, mixed>
      */
-    private function row(CommunicationMessage $message, CommunicationRoom $room, ?User $viewer = null, ?bool $canPostHere = null): array
+    private function row(CommunicationMessage $message, CommunicationRoom $room, ?User $viewer = null, ?bool $canPostHere = null, array $receipts = []): array
     {
         $removed = $message->isRemoved();
         $mentions = $removed ? [] : (array) ($message->payload['mentions'] ?? []);
@@ -375,6 +376,7 @@ class RoomStreamService
                 'name' => (string) $f->original_name,
                 'size' => $f->humanSize(),
                 'isImage' => $f->isImage(),
+                'receipt' => $receipts[$f->id] ?? null,
                 'archiveStatus' => $f->cloud_archive['status'] ?? ($f->chat_drive_destination_id ? 'queued' : null),
                 'retryUrl' => (($f->cloud_archive['status'] ?? null) === 'failed' || ($f->processing_status === 'failed' && ! $f->intelligent_document_id))
                     && ((int) $message->sender_user_id === (int) $viewer->id || AccessPolicy::canManageSystem($viewer))

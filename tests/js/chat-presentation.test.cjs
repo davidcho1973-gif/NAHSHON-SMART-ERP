@@ -32,6 +32,16 @@ test('AI replies are collapsed by default while their full answer and evidence r
     assert.doesNotMatch(html, /AI 도우미|<script>|<details[^>]*\bopen\b/);
 });
 
+test('photo captions share a column with files and file-only messages have no empty bubble', () => {
+    const render = renderer();
+    const message = {id: 88, mine: true, body: 'Receipt photo', files: [{name:'receipt.jpg',isImage:true,url:'/photo',receipt:{label:'ERP 초안 등록',reviewUrl:'/mobile-expense/1/edit'}}]};
+    const html = render.bubbleHtml(message);
+    assert.match(html, /message-content.*bubble.*Receipt photo.*class="files"/);
+    assert.match(html, /ERP 초안 등록/);
+    assert.doesNotMatch(render.bubbleHtml({...message,body:''}), /class="bubble"/);
+    assert.doesNotMatch(render.bubbleHtml({...message,removed:true}), /receipt.jpg/);
+});
+
 test('message actions remain available and keep the server permission boundaries', () => {
     const render = renderer();
     const restricted = render.toolsHtml({ id: 3 });
