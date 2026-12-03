@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendPurchaseInquiry;
+use App\Models\PurchaseRequest;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -18,12 +21,14 @@ class PurchaseRequestController extends Controller
     {
         abort_unless(PurchaseAccess::canRequest($request->user()), 403, '구매 신청 권한이 없습니다.');
 
-        return view('attendance-app.purchase-requests');
+        $room = $request->integer('room_id') ? $this->service->roomContext($request->integer('room_id'), $request->user()) : null;
+
+        return view('attendance-app.purchase-requests', ['purchaseRoom' => $room, 'embedded' => $room && $request->boolean('embedded')]);
     }
 
     public function index(Request $request): JsonResponse
     {
-        return $this->respond(fn (): array => $this->service->index($request->boolean('desk'), $request->integer('site_id') ?: null, $request->string('status')->toString() ?: null));
+        return $this->respond(fn (): array => $this->service->index($request->boolean('desk'), $request->integer('site_id') ?: null, $request->string('status')->toString() ?: null, $request->integer('room_id') ?: null));
     }
 
     public function show(int $id): JsonResponse
@@ -34,6 +39,16 @@ class PurchaseRequestController extends Controller
     public function store(Request $request): JsonResponse
     {
         return $this->respond(fn (): array => $this->service->create($request->all()));
+    }
+
+    public function printForm(Request $request, int $id)
+    {
+        $row = $this->service->visible($id);
+        // The same requisition is printable by either role, without buyer-only prices or order evidence.
+        $data = $this->service->serialize($row, $request->user(), false);
+
+        return response()->view('purchases.request-print', ['purchase' => $data])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function action(Request $request, int $id): JsonResponse
@@ -64,19 +79,22 @@ class PurchaseRequestController extends Controller
             abort_if($files->sum('size') > 15 * 1024 * 1024, 422, '이메일 첨부는 합계 15MB까지 가능합니다.');
             $key = $request->user()->id.':email:'.$data['request_key'];
             $fingerprint = hash('sha256', json_encode($data));
-            return \Illuminate\Support\Facades\DB::transaction(function () use ($row, $request, $data, $key, $fingerprint): array {
-                $row = \App\Models\PurchaseRequest::whereKey($row->id)->lockForUpdate()->firstOrFail();
+
+            return DB::transaction(function () use ($row, $request, $data, $key, $fingerprint): array {
+                $row = PurchaseRequest::whereKey($row->id)->lockForUpdate()->firstOrFail();
                 $this->service->visible($row->id);
                 abort_if($row->status === 'cancelled', 422, '취소된 요청입니다.');
                 $previous = $row->events()->where('request_key', $key)->first();
                 if ($previous) {
                     abort_unless(hash_equals($previous->fingerprint, $fingerprint), 409, '이미 다른 내용으로 전송한 요청입니다.');
+
                     return ['success' => true, 'delivery' => $previous->data['delivery'], 'replayed' => true];
                 }
                 $event = $row->events()->create(['actor_id' => $request->user()->id, 'action' => 'email',
                     'status' => $row->status, 'message' => '업체 이메일 전송 대기: '.$data['to'],
                     'data' => $data + ['delivery' => 'queued'], 'request_key' => $key, 'fingerprint' => $fingerprint]);
-                \App\Jobs\SendPurchaseInquiry::dispatch($event->id)->onConnection('document-analysis')->onQueue('purchases')->afterCommit();
+                SendPurchaseInquiry::dispatch($event->id)->onConnection('document-analysis')->onQueue('purchases')->afterCommit();
+
                 return ['success' => true, 'delivery' => 'queued'];
             });
         });

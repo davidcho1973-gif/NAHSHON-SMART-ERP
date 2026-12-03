@@ -5,7 +5,9 @@ namespace App\Services\Communication;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
+use App\Models\PurchaseRequest;
 use App\Models\User;
+use App\Services\Procurement\PurchaseRequestService;
 use App\Support\AccessPolicy;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -212,8 +214,11 @@ class RoomStreamService
     private function rows($messages, CommunicationRoom $room, User $user): array
     {
         $canPostHere = $this->communication->canPost($user, $room);
+        $ids = $messages->where('related_type', PurchaseRequest::class)->pluck('related_id')->all();
+        $cards = $ids === [] ? [] : app(PurchaseRequestService::class)->roomCards($ids, $room, $user);
 
-        return $messages->map(fn (CommunicationMessage $m): array => $this->row($m, $room, $user, $canPostHere))->values()->all();
+        return $messages->map(fn (CommunicationMessage $m): array => $this->row($m, $room, $user, $canPostHere)
+            + ['purchaseCard' => ! $m->isRemoved() && $m->related_type === PurchaseRequest::class ? ($cards[$m->related_id] ?? null) : null])->values()->all();
     }
 
     private function baseQuery(CommunicationRoom $room)

@@ -31,14 +31,39 @@
   }
   function linesHtml(lines) {
     return (lines || []).map(l => '<div class="pr-line"><strong>'+esc(l.name)+'</strong><span>'+esc(l.quantity == null ? '수량 확인 필요' : l.quantity)+' '+esc(l.unit || '단위 확인 필요')+'</span>'+
-      (l.specification ? '<small>'+esc(l.specification)+'</small>' : '')+
+      '<small>'+esc([l.manufacturer,l.model_number].filter(Boolean).join(' · ') || '제조사·모델 미입력')+'</small>'+
+      (l.specification ? '<small class="pr-note">'+esc(l.specification)+'</small>' : '')+
+      '<small class="pr-product-state">'+(l.product_confirmed ? '요청자가 제품·규격 확인 · 다른 제품은 재확인 필요' : '제품·규격 미확인')+'</small>'+
       (l.ordered_quantity ? '<small>주문 '+esc(l.ordered_quantity)+' '+esc(l.unit)+'</small>' : '')+
       (l.received_quantity ? '<small>입고 '+esc(l.received_quantity)+' '+esc(l.unit)+'</small>' : '')+
       (safeUrl(l.product_url) ? '<a href="'+esc(safeUrl(l.product_url))+'" target="_blank" rel="noopener">제품 보기 ↗</a>' : '')+'</div>').join('');
   }
+  function candidateLine(c) {
+    return {name:c.product || c.name || '',manufacturer:c.maker || '',model_number:c.model_number || '',
+      specification:[c.specification,c.why ? '검색 참고 · 요청자 확인 필요: '+c.why : ''].filter(Boolean).join('\n'),
+      product_url:safeUrl(c.url),quantity:null,unit:'',product_confirmed:false};
+  }
+  function editLinesHtml(lines, removable) {
+    return lines.map((l,i)=>'<div class="pr-edit-line" data-line="'+i+'"><div class="pr-edit-line-head"><strong>품목 '+(i+1)+'</strong>'+(removable?'<button type="button" data-remove="'+i+'">삭제</button>':'')+'</div>'+
+      '<label>제품명<input data-field="name" required maxlength="255" value="'+esc(l.name || '')+'"></label>'+
+      '<details'+([l.manufacturer,l.model_number,l.product_url].some(Boolean)?' open':'')+'><summary>제조사 · 모델 · 제품 링크</summary><div class="pr-intake"><div class="pr-pair"><label>제조사<input data-field="manufacturer" maxlength="160" value="'+esc(l.manufacturer || '')+'"></label><label>모델 · 품번<input data-field="model_number" maxlength="160" value="'+esc(l.model_number || '')+'"></label></div><label>제품 링크<input data-field="product_url" type="url" maxlength="2048" value="'+esc(l.product_url || '')+'"></label></div></details>'+
+      '<label>규격 · 필요한 조건<textarea data-field="specification" maxlength="4000" placeholder="크기, 연결 방식, 정격 등 제품을 구분하는 조건">'+esc(l.specification || '')+'</textarea></label>'+
+      '<label class="pr-confirm"><input type="checkbox" data-field="product_confirmed"'+(l.product_confirmed?' checked':'')+'>원하는 제품·규격을 확인했습니다</label>'+
+      '<div class="pr-pair"><label>수량<input data-field="quantity" type="number" min="0.001" step="any" placeholder="필요 수량" value="'+esc(l.quantity ?? '')+'"></label><label>단위<input data-field="unit" maxlength="32" placeholder="개, 박스, ft" value="'+esc(l.unit || '')+'"></label></div></div>').join('');
+  }
+  function readEditedLines(host) {
+    return Array.from(host.querySelectorAll('[data-line]')).map(row=>Object.fromEntries(Array.from(row.querySelectorAll('[data-field]')).map(input=>[input.dataset.field,input.type==='checkbox'?input.checked:input.dataset.field==='quantity'?(input.value.trim()===''?null:Number(input.value)):input.value.trim()])));
+  }
+  function invalidateProductConfirmation(event) {
+    if (['name','manufacturer','model_number','specification','product_url'].includes(event.target.dataset.field)) {
+      const checkbox=event.target.closest('[data-line]')?.querySelector('[data-field="product_confirmed"]');
+      if(checkbox)checkbox.checked=false;
+    }
+  }
   function details(r) {
     const events = r.events || [], files = r.attachments || [],orders=r.orders || [];
-    return (r.approval_required ? '<p class="pr-note">구매 승인: '+esc({pending:'승인 대기',approved:'승인 완료',rejected:'반려'}[r.approval_status] || '대기')+(r.approved_budget != null ? ' · 예산 한도 '+esc(r.approval_currency)+' '+esc(Number(r.approved_budget).toLocaleString()) : '')+'</p>' : '')+'<div class="pr-summary"><span>'+esc(r.site_name)+'</span><span>필요일 '+esc(r.need_by || '미정')+'</span><span>도착 '+esc(r.eta || '미정')+'</span></div>'+linesHtml(r.lines)+
+    return (Number.isSafeInteger(r.id)&&r.id>0?'<div class="pr-actions"><strong>'+esc(r.form_number || '#'+r.id)+'</strong><a href="/purchase-requests/'+r.id+'/print" target="_blank" rel="noopener">구매신청서 보기 · 인쇄 ↗</a></div>':'')+
+      (r.approval_required ? '<p class="pr-note">구매 승인: '+esc({pending:'승인 대기',approved:'승인 완료',rejected:'반려'}[r.approval_status] || '대기')+(r.approved_budget != null ? ' · 예산 한도 '+esc(r.approval_currency)+' '+esc(Number(r.approved_budget).toLocaleString()) : '')+'</p>' : '')+'<div class="pr-summary"><span>'+esc(r.site_name)+'</span><span>필요일 '+esc(r.need_by || '미정')+'</span><span>도착 '+esc(r.eta || '미정')+'</span></div>'+linesHtml(r.lines)+
       (r.note ? '<p class="pr-note">'+esc(r.note)+'</p>' : '')+
       (orders.length ? '<details><summary>주문정보 '+orders.length+'건</summary>'+orders.map(o=>'<div class="pr-event"><strong>'+esc(o.vendor)+' · '+esc(o.order_number)+'</strong>'+((o.amount!=null)?'<p>'+esc(o.currency)+' '+esc(Number(o.amount).toLocaleString())+'</p>':'')+(o.lines || []).map(l=>{const source=(r.lines || []).find(x=>x.id===l.request_line_id);return '<p>'+esc(source?.name || '품목')+' · '+esc(l.quantity)+' '+esc(source?.unit || '')+'</p>';}).join('')+'</div>').join('')+'</details>' : '')+
       (r.context ? '<details><summary>기존 자재 · 요청 조회</summary><p class="pr-event">'+esc(r.context.match_basis)+'</p>'+
@@ -68,5 +93,5 @@
     }
     throw new Error('분석이 계속되고 있습니다. 잠시 후 다시 확인해 주세요. 작업번호 '+id);
   }
-  global.PurchaseRequests = {api,esc,safeUrl,attachment,labels,details,linesHtml,upload,analyze,reauthenticate,uuid:()=>crypto.randomUUID()};
+  global.PurchaseRequests = {api,esc,safeUrl,attachment,labels,details,linesHtml,candidateLine,editLinesHtml,readEditedLines,invalidateProductConfirmation,upload,analyze,reauthenticate,uuid:()=>crypto.randomUUID()};
 })(window);

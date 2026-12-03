@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Ocr\OcrEngine;
 use App\Services\Procurement\PurchaseDraftAnalyzer;
 use App\Services\Takeoff\AiJobQueue;
+use App\Services\Takeoff\SubmittalResearchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
@@ -98,5 +99,55 @@ class PurchaseAnalysisTest extends TestCase
         $job->refresh()->forceFill(['status' => 'running', 'started_at' => now()->subMinutes(16)])->save();
         $this->getJson('/purchase-requests/analysis/'.$job->id)->assertJsonPath('status', 'failed');
         $this->assertDatabaseCount('purchase_requests', 0);
+    }
+
+    public function test_product_search_reads_attached_label_before_researching_candidates(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('test-label.jpg', 'synthetic image');
+        $this->mock(OcrEngine::class, function ($mock) {
+            $mock->shouldReceive('maxAttachmentBytes')->andReturn(10000);
+            $mock->shouldReceive('analyze')->once()->withArgs(fn ($parts, $prompt, $schema) => $parts === [['data' => base64_encode('synthetic image'), 'mime_type' => 'image/jpeg']]
+                && str_contains($prompt, 'model_number') && isset($schema['properties']['lines']))
+                ->andReturn(['data' => ['lines' => [['name' => 'Test coupling', 'manufacturer' => 'Test maker', 'model_number' => 'TEST-075', 'product_confirmed' => true]]]]);
+            $mock->shouldReceive('name')->andReturn('fake');
+        });
+        $this->mock(SubmittalResearchService::class, function ($mock) {
+            $mock->shouldReceive('researchProducts')->once()->withArgs(function ($criteria) {
+                $this->assertStringContainsString('Test maker', $criteria);
+                $this->assertStringContainsString('TEST-075', $criteria);
+                $this->assertStringContainsString('"product_confirmed":false', $criteria);
+
+                return true;
+            })->andReturn(['success' => true, 'candidates' => [['product' => 'Test coupling', 'model_number' => 'TEST-075']], 'draft' => true]);
+        });
+        $job = new AiJob(['params' => ['mode' => 'search', 'text' => '', 'source' => ['disk' => 'local', 'path' => 'test-label.jpg', 'name' => 'label.jpg', 'mime' => 'image/jpeg']]]);
+        $result = app(PurchaseDraftAnalyzer::class)->analyze($job);
+        $this->assertSame('TEST-075', $result['candidates'][0]['model_number']);
+        $this->assertDatabaseCount('purchase_requests', 0);
+    }
+
+    public function test_text_only_product_search_does_not_require_an_ocr_provider(): void
+    {
+        $this->mock(OcrEngine::class)->shouldNotReceive('analyze');
+        $this->mock(SubmittalResearchService::class)->shouldReceive('researchProducts')->once()->with('Test product https://example.com/item')
+            ->andReturn(['success' => true, 'candidates' => []]);
+        $result = app(PurchaseDraftAnalyzer::class)->analyze(new AiJob(['params' => ['mode' => 'search', 'text' => 'Test product https://example.com/item']]));
+        $this->assertSame([], $result['candidates']);
+    }
+
+    public function test_photo_only_product_search_is_accepted_by_the_http_intake(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        config(['filesystems.wbs_photos_disk' => 'local']);
+        $site = Site::create(['code' => 'PUR-PHOTO', 'name' => 'Photo search', 'status' => 'active']);
+        $this->actingAsPurchaseUser($this->requester($site))->postJson('/purchase-requests/analyze', [
+            'site_id' => $site->id, 'mode' => 'search', 'text' => '', 'request_key' => (string) Str::uuid(),
+            'file' => UploadedFile::fake()->image('label.jpg'),
+        ])->assertStatus(202);
+        $this->assertSame('search', AiJob::sole()->params['mode']);
+        $this->assertSame('image/jpeg', AiJob::sole()->params['source']['mime']);
+        Queue::assertPushed(RunPurchaseAnalysis::class, 1);
     }
 }

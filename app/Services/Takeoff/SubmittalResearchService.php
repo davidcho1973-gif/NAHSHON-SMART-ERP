@@ -45,7 +45,8 @@ class SubmittalResearchService
             .mb_substr($criteria, 0, 10000)
             ."\n제조사 또는 판매사에서 확인한 제품 최대 5개만 제시하세요. 규격/접속/용도가 모호하면 why에 확인할 규격을 적으세요."
             .' 가격·재고·납기는 보장하지 마세요. 주문/결제는 하지 않습니다. 실제 검색에 나온 공개 http/https URL만 반환하세요.'
-            .' JSON 형식: {"candidates":[{"maker":"제조사","product":"제품명","url":"https://...","file":"page","why":"확인된 규격과 필요한 확인사항"}]}';
+            .' 요청자가 제품을 직접 선택할 수 있게 정확한 모델/품번과 확인된 규격을 분리하세요. 확인되지 않은 모델/규격은 빈 문자열로 두세요. 같은 외형이나 같은 계열은 동일 제품의 근거가 아닙니다. why에는 요청 조건과의 차이와 미확인 사항을 적으세요.'
+            .' JSON 형식: {"candidates":[{"maker":"제조사","product":"제품명","model_number":"모델/품번","specification":"확인된 크기·접속·정격·구성","url":"https://...","file":"page","why":"요청 조건과의 차이·미확인 사항"}]}';
         $candidates = match ($engine) {
             'claude' => $this->viaClaude($prompt),
             'gemini' => $this->viaGemini($prompt),
@@ -360,6 +361,8 @@ class SubmittalResearchService
             $out[] = [
                 'maker' => Str::limit(trim((string) ($c['maker'] ?? '')), 80),
                 'product' => Str::limit(trim((string) ($c['product'] ?? '')), 160),
+                'model_number' => Str::limit(trim((string) ($c['model_number'] ?? '')), 160, ''),
+                'specification' => Str::limit(trim((string) ($c['specification'] ?? '')), 1500, ''),
                 'url' => Str::limit($url, 1000, ''),
                 'file' => strtolower(trim((string) ($c['file'] ?? ''))) === 'pdf' ? 'pdf' : 'page',
                 'why' => Str::limit(trim((string) ($c['why'] ?? '')), 300),

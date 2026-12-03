@@ -26,7 +26,6 @@ class PurchaseAnalysisController extends Controller
             PurchaseAccess::assertBuyer($user);
         }
         abort_if(blank($data['text'] ?? null) && ! $request->hasFile('file'), 422, '설명 또는 파일을 넣어주세요.');
-        abort_if($data['mode'] === 'search' && blank($data['text'] ?? null), 422, '찾을 제품의 용도·규격을 넣어주세요.');
         $file = $request->file('file');
         $fingerprint = hash('sha256', json_encode([$site->id, $data['mode'], $data['text'] ?? '', $file ? hash_file('sha256', $file->getRealPath()) : null]));
         $job = DB::transaction(function () use ($user, $data, $site, $file, $fingerprint) {

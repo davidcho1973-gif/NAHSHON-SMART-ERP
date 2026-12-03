@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\Submittal;
 use App\Models\User;
+use App\Services\Takeoff\SubmittalResearchService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -23,6 +24,17 @@ use Tests\TestCase;
 class SubmittalResearchTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_purchase_research_preserves_model_specification_and_uncertainty(): void
+    {
+        $this->fakeClaude([['maker' => 'Test maker', 'product' => 'Test product', 'model_number' => 'TEST-075',
+            'specification' => '3/4 inch', 'url' => 'https://example.com/product', 'why' => 'Connection needs confirmation']]);
+        $result = app(SubmittalResearchService::class)->researchProducts('Test product');
+        $this->assertSame('TEST-075', $result['candidates'][0]['model_number']);
+        $this->assertSame('3/4 inch', $result['candidates'][0]['specification']);
+        $this->assertSame('Connection needs confirmation', $result['candidates'][0]['why']);
+        $this->assertArrayNotHasKey('product_confirmed', $result['candidates'][0]);
+    }
 
     protected function setUp(): void
     {

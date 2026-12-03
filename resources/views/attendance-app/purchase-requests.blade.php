@@ -6,30 +6,31 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ __('구매신청') }}</title>
     @include('partials.field-app-theme')
-    <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ filemtime(public_path('css/purchase-requests.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ substr(hash_file('sha256', public_path('css/purchase-requests.css')), 0, 16) }}">
 </head>
-<body class="field-app">
+<body class="field-app {{ ($embedded ?? false) ? 'pr-embedded' : '' }}">
 <div class="field-shell">
     <header class="field-header">
-        <a class="field-back" href="{{ route('attendance-app.index') }}">{{ __('← 홈') }}</a>
+        @unless($embedded ?? false)<a class="field-back" href="{{ route('attendance-app.index') }}">{{ __('← 홈') }}</a>@endunless
         @include('partials.lang-switch')
-        <h1>{{ __('구매신청') }}</h1>
+        <h1>{{ $purchaseRoom->name ?? __('구매신청') }}</h1>
         <a href="{{ route('user-manual') }}#purchase-requests">{{ __('사용 방법') }}</a>
     </header>
     <main class="field-content pr-mobile" id="purchase-mobile">
         <section class="field-card" id="pr-new">
             <div class="pr-toolbar"><h2>{{ __('새 요청') }}</h2></div>
+            @if($purchaseRoom ?? null)<p class="pr-help">{{ __('제출하면 이 방에 제품·수량·진행상태 카드가 공유됩니다.') }}</p>@endif
             <form id="pr-request-form" class="pr-intake">
                 <fieldset id="pr-fields" class="pr-intake">
                     <div class="pr-pair">
                         <label>{{ __('현장') }}<select id="pr-request-site" required><option value="">{{ __('선택하세요') }}</option></select></label>
                         <label>{{ __('필요일') }}<input id="pr-need-by" type="date"></label>
                     </div>
-                    <label>{{ __('필요한 물건이나 하려는 작업을 알려주세요') }}<textarea id="pr-input" placeholder="예: 여기 배관을 연결해야 해요. 또는 레미콘 4500psi 27CY 월요일 7시 납품해주세요."></textarea></label>
-                    <p class="pr-help">{{ __('제품 이름과 규격을 몰라도 괜찮아요. 사무실에서 확인해 구매합니다.') }}</p>
+                    <label>{{ __('어떤 제품이 필요한가요?') }}<textarea id="pr-input" placeholder="제품명·모델·크기 등 아는 정보를 적거나 제품 라벨 사진·링크를 넣으세요."></textarea></label>
+                    <p class="pr-help">{{ __('원하는 제품은 요청자가 확인하고, 견적·주문·배송은 구매 담당자가 처리합니다.') }}</p>
                     <div class="pr-actions">
                         <button id="pr-camera-button" type="button">{{ __('사진 찍기') }}</button>
-                        <button id="pr-file-button" type="button">{{ __('사진 · 도면') }}</button>
+                        <button id="pr-file-button" type="button">{{ __('라벨 사진 · 자료') }}</button>
                         <button id="pr-record" type="button">{{ __('말로 입력') }}</button>
                         <button id="pr-link-button" type="button">{{ __('제품 링크') }}</button>
                     </div>
@@ -39,19 +40,19 @@
                     <div id="pr-image-editor" hidden></div>
                     <div id="pr-file-list" class="pr-help"></div>
                     <div class="pr-actions">
-                        <button id="pr-analyze" type="button" class="pr-primary">{{ __('정리하기') }}</button>
-                        <button id="pr-search" type="button">{{ __('제품을 직접 고르기 · 선택') }}</button>
+                        <button id="pr-search" type="button" class="pr-primary">{{ __('AI로 제품 찾기') }}</button>
+                        <button id="pr-analyze" type="button">{{ __('내 자료 정리하기') }}</button>
                         <button id="pr-manual" type="button">{{ __('직접 입력') }}</button>
                     </div>
                     <p id="pr-analysis-message" role="status" class="pr-status-message"></p>
                     <div id="pr-candidates" hidden></div>
                     <div id="pr-draft" hidden>
-                        <h3>{{ __('요청 내용 확인') }}</h3>
-                        <div id="pr-questions" class="pr-help"></div><div id="pr-conversation" hidden><label>답변 · 추가 설명<textarea id="pr-answer" placeholder="모르겠어요라고 답해도 됩니다."></textarea></label><button id="pr-answer-send" type="button">답변 반영하기</button><button id="pr-defer" type="button">사무실에서 확인해주세요</button></div>
-                        <p class="pr-help">수량·단위를 모르면 비워두세요. 확인된 내용만 보내면 됩니다.</p><div id="pr-edit-lines"></div>
+                        <h3>{{ __('원하는 제품 확인') }} · {{ __('구매신청서') }}</h3>
+                        <div id="pr-questions" class="pr-help"></div><div id="pr-conversation" hidden><label>답변 · 추가 설명<textarea id="pr-answer" placeholder="확인한 제품 정보나 추가 단서를 알려주세요."></textarea></label><button id="pr-answer-send" type="button">답변 반영하기</button><button id="pr-defer" type="button">미확인으로 남기기</button></div>
+                        <p class="pr-help">{{ __('제품 원문과 모델·규격을 대조해 주세요. 모르는 정보는 비워두면 미확인으로 전달됩니다.') }}</p><div id="pr-edit-lines"></div>
                         <button id="pr-add-line" type="button">{{ __('+ 품목 추가') }}</button>
                         <details><summary>{{ __('메모') }}</summary><label><textarea id="pr-note" maxlength="5000"></textarea></label></details>
-                        <button id="pr-submit" type="submit" class="pr-primary" style="width:100%;margin-top:18px">{{ __('요청 보내기') }}</button>
+                        <button id="pr-submit" type="submit" class="pr-primary" style="width:100%;margin-top:18px">{{ __('구매신청서 제출') }}</button>
                     </div>
                 </fieldset>
             </form>
@@ -63,11 +64,11 @@
         </section>
         <section id="pr-mobile-detail" class="field-card" hidden aria-live="polite"></section>
     </main>
-    @include('partials.field-app-nav')
+    @unless($embedded ?? false)@include('partials.field-app-nav')@endunless
 </div>
-<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null)};</script>
-<script src="{{ asset('js/purchase-common.js') }}?v={{ filemtime(public_path('js/purchase-common.js')) }}" defer></script>
-<script src="{{ asset('js/purchase-image-marker.js') }}?v={{ filemtime(public_path('js/purchase-image-marker.js')) }}" defer></script>
-<script src="{{ asset('js/purchase-requests-mobile.js') }}?v={{ filemtime(public_path('js/purchase-requests-mobile.js')) }}" defer></script>
+<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null)};</script>
+<script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
+<script src="{{ asset('js/purchase-image-marker.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-image-marker.js')), 0, 16) }}" defer></script>
+<script src="{{ asset('js/purchase-requests-mobile.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16) }}" defer></script>
 </body>
 </html>

@@ -18,8 +18,23 @@ class PurchaseDraftAnalyzer
         $params = $job->params;
         $text = (string) ($params['text'] ?? '');
         if (($params['mode'] ?? '') === 'search') {
-            return app(SubmittalResearchService::class)->researchProducts($text);
+            // Search previously discarded attached labels/photos, losing the requester's best product evidence.
+            $draft = ! empty($params['source']) ? $this->extract(array_merge($params, ['mode' => 'request'])) : null;
+            $criteria = $text;
+            if ($draft) {
+                $criteria .= "\n첨부에서 추출한 미확정 정보 (추출 오류 가능, 제품과 대조 필요):\n"
+                    .json_encode(['lines' => $draft['lines'], 'questions' => $draft['questions']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            }
+
+            return app(SubmittalResearchService::class)->researchProducts($criteria);
         }
+
+        return $this->extract($params);
+    }
+
+    private function extract(array $params): array
+    {
+        $text = (string) ($params['text'] ?? '');
         $parts = [];
         $engine = app(OcrEngine::class);
         if ($source = ($params['source'] ?? null)) {
@@ -55,9 +70,10 @@ class PurchaseDraftAnalyzer
 음성은 마지막 정정 내용을 반영하되 상충한 규격은 질문합니다. 요청의 상대 날짜는 제공된 기준일과 현장 시간대를 사용해 YYYY-MM-DD로 변환하고 note에 해석한 날짜를 명시합니다. 주문 증빙의 날짜는 문서 날짜가 확실할 때만 변환합니다. 오전/오후가 불명확하면 질문합니다.
 URL은 사용자 원문에 나온 http/https 제품 링크만 사용합니다. 이 단계는 인터넷 검색을 하지 않으므로 링크 내용을 읽었다고 하지 않습니다.
 주문 문서는 doc_kind를 quote/purchase_order/order_confirmation/invoice/shipping/delivery/other 중 선택합니다. 견적·배송·청구는 구매나 입고를 확정하지 않습니다.
-name, specification, quantity, unit, product_url을 품목별 lines로 반환합니다. 금액/공급사/주문번호는 mode=order일 때만 입력합니다.
-신청자는 제품명을 모를 수 있습니다. 작업 목적을 간결한 품목 후보 name으로 정리하되 specification에 제품 선정 필요를 표시합니다. 제품 검색이나 선택을 신청의 필수 조건으로 요구하지 않습니다.
-이미 답한 내용을 다시 묻지 않고 구매에 꼭 필요한 질문을 최대 3개 작성합니다. 모르겠다는 답은 담당자 확인 사항으로 note에 남기고 반복 질문하지 않습니다.
+name, manufacturer(제조사), model_number(정확한 모델/품번), specification, quantity, unit, product_url을 품목별 lines로 반환합니다. 금액/공급사/주문번호는 mode=order일 때만 입력합니다.
+신청자는 원하는 제품을 아는 사람이고 구매 담당자는 그 정보를 바탕으로 구매를 실행합니다. 제품 라벨·포장·명판의 제조사, 모델, 크기, 접속방식, 정격을 우선 추출하세요. 보이지 않는 글자는 추측하지 않습니다.
+요청자가 원하는 정확한 제품을 찾도록 돕습니다. 제품명을 특정할 수 없으면 작업 목적을 name으로 정리하고 specification에 제품 선정 필요를 표시합니다. 사진의 외형만으로 동일 모델이나 호환성을 단정하지 않습니다.
+이미 답한 내용을 다시 묻지 않고 제품 식별과 수량에 꼭 필요한 질문을 최대 3개 작성합니다. 제조사/모델을 확인할 수 있는 라벨 사진이나 제품 링크 등 답하기 쉬운 자료를 요청하세요. 계약/견적/결제 방식은 요청자에게 묻지 않습니다. 모르겠다는 답은 미확인 사항으로 note에 남기고 반복 질문하지 않습니다.
 도면의 표시 영역은 요청 위치이며 작업 목적을 단정하지 않습니다. 원본에서 확인한 사실과 추천·추정은 specification에 구분합니다.
 레미콘은 강도·수량·단위와 날짜를 추출하고 시간, 첫 차량/전량 도착, 배합·하차 조건의 미확인 사항을 남깁니다.
 출력은 초안이며 주문, 결제, 승인, 입고처리를 절대 실행하지 않습니다.
@@ -72,6 +88,9 @@ PROMPT;
             $url = trim((string) ($line['product_url'] ?? ''));
             $lines[] = [
                 'name' => mb_substr((string) $line['name'], 0, 200),
+                'manufacturer' => mb_substr((string) ($line['manufacturer'] ?? ''), 0, 160),
+                'model_number' => mb_substr((string) ($line['model_number'] ?? ''), 0, 160),
+                'product_confirmed' => false,
                 'specification' => mb_substr((string) ($line['specification'] ?? ''), 0, 2000),
                 'quantity' => is_numeric($line['quantity'] ?? null) && (float) $line['quantity'] > 0 ? (float) $line['quantity'] : null,
                 'unit' => mb_substr((string) ($line['unit'] ?? ''), 0, 30),
@@ -109,7 +128,7 @@ PROMPT;
 
         return ['type' => 'object', 'properties' => [
             'lines' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
-                'name' => $string, 'specification' => $string, 'quantity' => ['type' => 'number', 'nullable' => true], 'unit' => $string, 'product_url' => $string,
+                'name' => $string, 'manufacturer' => $string, 'model_number' => $string, 'specification' => $string, 'quantity' => ['type' => 'number', 'nullable' => true], 'unit' => $string, 'product_url' => $string,
             ]]],
             'need_by' => $string, 'note' => $string, 'questions' => ['type' => 'array', 'items' => $string],
             'vendor' => $string, 'order_number' => $string, 'currency' => $string, 'doc_kind' => $string,
