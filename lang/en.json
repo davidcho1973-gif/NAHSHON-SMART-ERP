@@ -719,5 +719,10 @@
     "축소": "Zoom out",
     "확대": "Zoom in",
     "화면 맞춤": "Fit to screen",
-    "미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.": "Enable JavaScript to preview, or download the file."
+    "미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.": "Enable JavaScript to preview, or download the file.",
+    "출처": "Sources",
+    "질문 보기": "View question",
+    "메시지 메뉴": "Message actions",
+    "AI 답변 보기": "Show AI reply",
+    "AI 답변 접기": "Hide AI reply"
 }

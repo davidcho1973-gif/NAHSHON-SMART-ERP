@@ -719,5 +719,10 @@
     "축소": "Reducir",
     "확대": "Ampliar",
     "화면 맞춤": "Ajustar a pantalla",
-    "미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.": "Activa JavaScript para la vista previa o descarga el archivo."
+    "미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.": "Activa JavaScript para la vista previa o descarga el archivo.",
+    "출처": "Fuentes",
+    "질문 보기": "Ver pregunta",
+    "메시지 메뉴": "Acciones del mensaje",
+    "AI 답변 보기": "Ver respuesta de IA",
+    "AI 답변 접기": "Ocultar respuesta de IA"
 }
