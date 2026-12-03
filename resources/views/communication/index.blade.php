@@ -93,9 +93,12 @@
                                     <span class="badge {{ $quiet ? 'quiet' : '' }}">{{ $unread > 99 ? '99+' : $unread }}</span>
                                 @endif
                             </span>
-                            @if($manageableRooms[$room->id] ?? false)
-                                @include('communication.partials.delete-room', ['room' => $room, 'roomLabel' => $label])
-                            @endif
+                            <form method="POST" action="{{ route('communication.room.hide', ['room' => $room]) }}" class="chat-room-delete-form" data-room-hide="{{ $room->id }}"
+                                  data-confirm="{{ __('“:name” 대화방을 내 목록에서 삭제할까요?', ['name' => $label]) }}&#10;&#10;{{ __('대화와 파일은 보존됩니다. 새 메시지가 오거나 직접 다시 열면 목록에 나타납니다.') }}"
+                                  onsubmit="return confirm(this.dataset.confirm)">
+                                @csrf @method('DELETE')
+                                <button type="submit" class="chat-room-delete" aria-label="{{ __(':name 내 목록에서 삭제', ['name' => $label]) }}">{{ __('내 목록에서 삭제') }}</button>
+                            </form>
                         </div>
                     </div>
                 @empty
