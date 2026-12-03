@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\Employee;
 use App\Models\Site;
 use App\Models\User;
+use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\CommunicationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -149,5 +150,55 @@ class RoomStreamTest extends TestCase
         $this->actingAsPersonalAppUser($outsider)
             ->getJson(route('communication.stream', ['room' => $this->room, 'after' => 0]))
             ->assertForbidden();
+    }
+
+    public function test_assistant_sources_preserve_plain_titles_and_only_link_authorized_relative_routes(): void
+    {
+        $message = $this->say('근거를 확인했습니다.');
+        $title = '<img src=x onerror="alert(1)"> 도면 & 시방';
+        $message->update(['kind' => CommunicationMessage::KIND_SYSTEM, 'payload' => [
+            'bot' => ChatAssistant::BOT_MARKER, 'assistant_provider' => 'openai', 'sources' => [
+                ['id' => 'doc:1', 'title' => $title, 'url' => '/document-hub/documents/1/preview', 'can_open' => true],
+                ['id' => 'file:2', 'title' => '첨부', 'url' => '/attendance-app/messages/1/files/2', 'can_open' => true],
+                ['id' => 'message:3', 'title' => '대화', 'url' => '/attendance-app/messages/1?focus=3', 'can_open' => true],
+                ['id' => 'erp:4', 'title' => '공정', 'url' => '/attendance-app/messages/1', 'can_open' => true],
+                ['id' => 'doc:5', 'title' => '외부', 'url' => 'https://outside.example/steal', 'can_open' => true],
+                ['id' => 'doc:6', 'title' => '외부 호스트', 'url' => '//outside.example/steal', 'can_open' => true],
+                ['id' => 'doc:7', 'title' => '실행 금지', 'url' => 'javascript:alert(1)', 'can_open' => true],
+                ['id' => 'doc:8', 'title' => '열람 불가', 'url' => '/document-hub/documents/8/preview', 'can_open' => false],
+                ['id' => 'doc:9', 'title' => '허용되지 않은 경로', 'url' => '/logout', 'can_open' => true],
+                ['id' => 'doc:10', 'title' => '쿼리 삽입', 'url' => '/document-hub/documents/10/preview?return_to=https://outside.example', 'can_open' => true],
+                ['id' => '<script>', 'title' => '잘못된 식별자', 'url' => '/attendance-app/messages/1', 'can_open' => true],
+                'not a source',
+            ],
+        ]]);
+        $sources = collect($this->stream(0)->assertOk()->json('messages.0.sources'))->keyBy('id');
+        $this->assertCount(10, $sources);
+        $this->assertSame($title, $sources['doc:1']['title'], 'JSON carries plain text; the renderer must escape it.');
+        $this->assertSame('/document-hub/documents/1/preview', $sources['doc:1']['url']);
+        $this->assertSame('/attendance-app/messages/1/files/2', $sources['file:2']['url']);
+        $this->assertSame('/attendance-app/messages/1?focus=3', $sources['message:3']['url']);
+        $this->assertSame('/attendance-app/messages/1', $sources['erp:4']['url']);
+        foreach ([5, 6, 7, 8, 9, 10] as $id) {
+            $this->assertNull($sources['doc:'.$id]['url']);
+        }
+    }
+
+    public function test_deleted_and_nonassistant_messages_do_not_publish_source_payloads(): void
+    {
+        $source = ['id' => 'doc:1', 'title' => 'Hidden evidence', 'url' => '/document-hub/documents/1/preview', 'can_open' => true];
+        $plain = $this->say('보통 메시지');
+        $plain->update(['payload' => ['sources' => [$source]]]);
+        $old = $this->say('예전 답변');
+        $old->update(['kind' => CommunicationMessage::KIND_SYSTEM,
+            'payload' => ['bot' => ChatAssistant::BOT_MARKER, 'sources' => [$source]]]);
+        $removed = $this->say('삭제할 AI 답변');
+        $removed->update(['kind' => CommunicationMessage::KIND_SYSTEM, 'removed_at' => now(),
+            'payload' => ['bot' => ChatAssistant::BOT_MARKER, 'assistant_provider' => 'openai', 'sources' => [$source]]]);
+        $rows = collect($this->stream(0)->assertOk()->json('messages'))->keyBy('id');
+        foreach ([$plain, $old, $removed] as $message) {
+            $this->assertSame([], $rows[$message->id]['sources']);
+        }
+        $this->assertStringNotContainsString('Hidden evidence', json_encode($rows));
     }
 }

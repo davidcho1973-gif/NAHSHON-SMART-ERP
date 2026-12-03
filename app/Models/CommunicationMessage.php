@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\AiInformationAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -61,6 +62,31 @@ class CommunicationMessage extends Model
 
     protected static function booted(): void
     {
+        // An AI answer copies source content into a persistent room history. A later
+        // invitation or role change must not grant the original source permissions.
+        static::addGlobalScope('assistant_reader_access', function (Builder $query): void {
+            $viewer = auth()->user();
+            if (! $viewer instanceof User) {
+                return; // Background processing authorizes recipients explicitly.
+            }
+            $viewer->loadMissing(['employee' => fn ($employee) => $employee->withoutGlobalScopes()]);
+            $kind = $query->getModel()->qualifyColumn('kind');
+            $payload = $query->getModel()->qualifyColumn('payload');
+            $query->where(function (Builder $allowed) use ($viewer, $kind, $payload): void {
+                $allowed->where($kind, '!=', self::KIND_SYSTEM)
+                    ->orWhereRaw("NOT jsonb_exists(COALESCE(CAST({$payload} AS jsonb), '{}'::jsonb), 'reader_access')");
+                if ($viewer->account_status === 'active'
+                    && (! $viewer->employee_id || $viewer->employee?->employment_status === 'active')) {
+                    $allowed->orWhere(function (Builder $envelope) use ($viewer, $payload): void {
+                        $envelope->whereRaw("jsonb_typeof(CAST({$payload} AS jsonb) -> 'reader_access') = 'object'")
+                            ->whereRaw("(CAST({$payload} AS jsonb) -> 'reader_access' ->> ?) = ?", [
+                                (string) $viewer->id, AiInformationAccess::context($viewer),
+                            ]);
+                    });
+                }
+            });
+        });
+
         static::creating(function (self $message): void {
             $message->sent_at ??= Carbon::now();
 
@@ -114,6 +140,23 @@ class CommunicationMessage extends Model
     public function visibleBody(): string
     {
         return $this->isRemoved() ? '삭제된 메시지입니다.' : (string) $this->body;
+    }
+
+    /** Also enforce the stored audience when a background job has no authenticated query scope. */
+    public function canReadAssistant(User $viewer): bool
+    {
+        $payload = $this->payload;
+        if ($this->kind !== self::KIND_SYSTEM || ! is_array($payload) || ! array_key_exists('reader_access', $payload)) {
+            return true; // Human messages and older system messages retain their existing room policy.
+        }
+        $viewer->loadMissing(['employee' => fn ($employee) => $employee->withoutGlobalScopes()]);
+        $access = $payload['reader_access'];
+        $expected = is_array($access) && ! array_is_list($access) ? ($access[(string) $viewer->id] ?? null) : null;
+
+        return $viewer->account_status === 'active'
+            && (! $viewer->employee_id || $viewer->employee?->employment_status === 'active')
+            && is_string($expected)
+            && hash_equals($expected, AiInformationAccess::context($viewer));
     }
 
     public function scopeActive(Builder $query): Builder
