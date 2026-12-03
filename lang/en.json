@@ -697,5 +697,22 @@
     ":name 대화방 삭제": "Delete room: :name",
     "“:name” 대화방을 삭제할까요?": "Delete the room “:name”?",
     "모든 참여자의 대화방 목록에서 제거됩니다. 기존 대화와 파일은 보존됩니다.": "The room will be removed from every participant’s room list. Existing messages and files will be kept.",
-    "대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.": "Room removed from the list. Existing messages and files have been kept."
+    "대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.": "Room removed from the list. Existing messages and files have been kept.",
+    "파일 미리보기": "File preview",
+    "문서를 불러오는 중입니다.": "Loading document…",
+    "페이지를 여는 중입니다.": "Opening page…",
+    "문서 미리보기": "Document preview",
+    "로그인이 만료되었습니다. 대화방으로 돌아가 다시 로그인해 주세요.": "Your session has expired. Return to the conversation and sign in again.",
+    "이 파일을 볼 권한이 없거나 파일이 삭제되었습니다.": "This file was removed or you do not have access.",
+    "미리보기를 열 수 없습니다. 파일을 다운로드해 확인해 주세요.": "Preview is unavailable. Download the file to view it.",
+    "암호가 설정된 PDF입니다. 다운로드한 후 열어 주세요.": "This PDF is password-protected. Download it to open it.",
+    "파일을 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.": "Could not load the file. Check your connection and try again.",
+    "다운로드": "Download",
+    "문서 보기 도구": "Document viewing tools",
+    "이전 페이지": "Previous page",
+    "다음 페이지": "Next page",
+    "축소": "Zoom out",
+    "확대": "Zoom in",
+    "화면 맞춤": "Fit to screen",
+    "미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.": "Enable JavaScript to preview, or download the file."
 }
