@@ -1,4 +1,5 @@
 ## CODEX — 2026-12-03 Chat receipt inbox and ERP drafts
+- Full Linux regression exposed missing English/Spanish receipt labels. Added both dictionaries for the composer and canonical status strings; retained the locale completeness test unchanged.
 - User confirmed OneDrive shared receipt intake (not Dropbox) and automatic ERP drafts followed by human confirmation. Reuse DocumentIntake/DocumentExpenseConnector and the existing company archive, with a small receipt camera/PDF picker in chat. Explicit receipt submissions require an enabled shared destination and supported proof files; private conversations cannot publish receipts.
 - Preserve receipt intake in the canonical message, file under 영수증접수/company-or-site/category/year/month, and derive compact status from actual document/expense records. Review links stay restricted to financial managers. Unknown/failed analysis is never displayed as registered; approval changes refresh the original message.
 - Ask the existing analyzer for the actual ERP chart account, taxes, line items and uncertainty. Accept only chart-listed accounts, retain unknowns as 9999 Needs Review, keep tax inside the total once, and preserve proof for the reviewer. All automatic expenses remain pending; reanalysis cannot overwrite reviewed records. Reviewer UI shows extracted facts and uncertainty without approving or paying.
@@ -591,6 +592,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 | Cross-module refactor / integration support | Antigravity | Coordinate before touching shared layout/API files |
 
 ## Timeline
+- 2026-12-03 (Codex): Complete English/Spanish receipt intake and status translations after the full-suite locale guard identified missing dictionary entries; rerun locale guard and CI before release.
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
