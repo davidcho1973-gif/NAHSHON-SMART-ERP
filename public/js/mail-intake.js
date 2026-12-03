@@ -83,7 +83,13 @@
             if (!values || !Object.keys(values).length) return;
             const heading = document.createElement('h4'), content = document.createElement('pre');
             heading.textContent = title; content.style.whiteSpace = 'pre-wrap'; content.style.font = 'inherit';
-            content.textContent = (Array.isArray(values) ? values : Object.values(values)).map(value => typeof value === 'string' ? '• ' + value : '• ' + Object.entries(value).filter(([, v]) => v !== null && v !== '').map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' / ')).join('\n'); findings.append(heading, content);
+            content.textContent = (Array.isArray(values) ? values : Object.values(values)).map(value => {
+                if (typeof value === 'string') return '• ' + value;
+                if (!value || typeof value !== 'object') return '';
+                return [['title', '할 일'], ['details', '내용'], ['recommended_action', '제안'], ['source_excerpt', '원문 근거'], ['due_on', '기한']]
+                    .filter(([key]) => typeof value[key] === 'string' && value[key].trim())
+                    .map(([key, label]) => label + ': ' + value[key]).join('\n');
+            }).filter(Boolean).join('\n\n'); findings.append(heading, content);
         });
         const locked = documentRecord.accessLevel !== 'private';
         ['mail-save', 'mail-analyze'].forEach(id => field(id).disabled = locked);
