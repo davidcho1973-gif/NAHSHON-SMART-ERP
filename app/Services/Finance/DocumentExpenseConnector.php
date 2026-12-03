@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Models\CommunicationMessageFile;
 use App\Models\IntelligentDocument;
 use App\Models\MobileExpense;
+use App\Models\Scopes\JobDataScope;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Support\FinanceChartOfAccounts;
@@ -168,7 +169,10 @@ class DocumentExpenseConnector
                 && (int) $actor->employee->company_id === (int) $document->company_id, 403);
             abort_unless($document->access_level !== 'private' && $document->site_id, 422, '공사 현장이 확인된 공용 영수증만 이 경로로 접수합니다.');
             $source = 'document:'.$document->id;
-            if ($existing = MobileExpense::where('source_ref', $source)->first()) {
+            // Uniqueness belongs to the source, even if another employee's expense is
+            // hidden by the caller's job scope. Reveal no amount or details on conflict.
+            if ($existing = MobileExpense::withoutGlobalScope(JobDataScope::class)
+                ->where('company_id', $document->company_id)->where('source_ref', $source)->first()) {
                 abort_unless((int) $existing->employee_id === (int) $actor->employee_id, 409, '이미 등록된 영수증입니다. 기존 정산 기록을 확인하세요.');
 
                 return $existing;
