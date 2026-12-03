@@ -2,11 +2,15 @@
 
 namespace App\Services\Finance;
 
+use App\Models\CommunicationMessageFile;
 use App\Models\IntelligentDocument;
 use App\Models\MobileExpense;
+use App\Models\Scopes\JobDataScope;
+use App\Models\User;
 use App\Models\Vendor;
 use App\Support\FinanceChartOfAccounts;
 use App\Support\ReceiptFilePayload;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -59,6 +63,15 @@ class DocumentExpenseConnector
         $sourceRef = "document:{$document->id}";
         $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
 
+        // A chat photo does not establish who paid. Ask before creating a corporate
+        // expense; the reviewed receipt entry below uses the same canonical ledger.
+        $explicitReceiptIntake = $document->document_type === 'receipt' && CommunicationMessageFile::query()
+            ->where('intelligent_document_id', $document->id)
+            ->whereHas('message', fn ($q) => $q->where('payload->receipt_intake', true))->exists();
+        if ($document->document_type === 'receipt' && $document->isChatIntake() && ! $existing && ! $explicitReceiptIntake) {
+            return;
+        }
+
         // Source identity is not write ownership: a person may register the same receipt
         // with explicitly reviewed values. Reanalysis owns only its own pending rows.
         if ($existing && ($existing->status !== 'pending' || ($existing->ocr_data['source'] ?? null) !== 'document-hub')) {
@@ -70,16 +83,9 @@ class DocumentExpenseConnector
             return;
         }
 
-        $hint = strtolower(trim((string) ($money['category_hint'] ?? '')));
         $payee = trim((string) ($money['payee'] ?? '')) ?: trim((string) $document->sender);
         $purpose = trim((string) ($money['purpose'] ?? ''));
-
-        // 힌트가 표에 없으면 수취인·용도 문맥으로 정본의 추론 규칙에 맡긴다.
-        // 그래도 모르면 9999 검토 대기 — 틀린 계정에 앉는 것보다 낫다.
-        $selectedAccount = trim((string) ($money['accounting_account'] ?? ''));
-        $account = $selectedAccount !== ''
-            ? (in_array($selectedAccount, FinanceChartOfAccounts::accounts(), true) ? $selectedAccount : FinanceChartOfAccounts::FALLBACK_ACCOUNT)
-            : (self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title));
+        $account = $this->accountFor($document, $money, $payee);
         $paidOn = (string) ($money['paid_on'] ?? '');
         $currency = strtoupper(trim((string) ($money['currency'] ?? '')));
         $reviewReasons = array_values(array_filter((array) ($money['review_reasons'] ?? []), 'is_string'));
@@ -122,7 +128,7 @@ class DocumentExpenseConnector
                 'document_id' => $document->id,
                 'document_uuid' => $document->uuid,
                 'document_type' => $document->document_type,
-                'category_hint' => $hint,
+                'category_hint' => strtolower(trim((string) ($money['category_hint'] ?? ''))),
                 // Retain extracted proof for the reviewer; classification is a draft, never approval.
                 'receipt_analysis' => array_intersect_key($money, array_flip(['amount', 'currency', 'paid_on', 'payee', 'purpose', 'accounting_account', 'tax', 'subtotal', 'items', 'payment_type', 'review_reasons'])),
                 'requires_review' => true,
@@ -166,6 +172,69 @@ class DocumentExpenseConnector
      *
      * @return array<string, mixed>
      */
+    public function registerChatReceipt(IntelligentDocument $document, User $actor, array $data): MobileExpense
+    {
+        return DB::transaction(function () use ($document, $actor, $data) {
+            $expectedCompany = (int) $document->company_id;
+            $expectedSite = (int) $document->site_id;
+            $document = IntelligentDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            abort_unless((int) $document->company_id === $expectedCompany && (int) $document->site_id === $expectedSite
+                && ! $document->owner_user_id, 409, '자료의 소속이 변경되었습니다. 다시 확인하세요.');
+            abort_unless($document->document_type === 'receipt' && in_array($document->ai_status, ['ready', 'review_required'], true), 409, '영수증 분석을 먼저 완료해 주세요.');
+            abort_unless($actor->employee?->employment_status === 'active'
+                && (int) $actor->employee->company_id === (int) $document->company_id, 403);
+            abort_unless($document->access_level !== 'private' && $document->site_id, 422, '공사 현장이 확인된 공용 영수증만 이 경로로 접수합니다.');
+            $source = 'document:'.$document->id;
+            // Uniqueness belongs to the source, even if another employee's expense is
+            // hidden by the caller's job scope. Reveal no amount or details on conflict.
+            if ($existing = MobileExpense::withoutGlobalScope(JobDataScope::class)
+                ->where('company_id', $document->company_id)->where('source_ref', $source)->first()) {
+                abort_unless((int) $existing->employee_id === (int) $actor->employee_id, 409, '이미 등록된 영수증입니다. 기존 정산 기록을 확인하세요.');
+
+                return $existing;
+            }
+            $copy = $this->receiptCopy($document);
+            abort_unless(isset($copy['receipt_file']), 422, '영수증 원본을 확인할 수 없습니다. 10MB 이하 원본을 복원한 뒤 다시 접수하세요.');
+            $bytes = ReceiptFilePayload::decode($copy['receipt_file']);
+            abort_unless(is_string($bytes) && hash_equals((string) $document->sha256, hash('sha256', $bytes)), 422, '영수증 원본 검증에 실패했습니다. 원본을 복원해 주세요.');
+            $money = (array) ($document->ai_payload['money'] ?? []);
+            abort_unless(in_array(strtoupper(trim((string) ($money['currency'] ?? ''))), ['', 'USD'], true), 422, '외화 영수증은 환산금액을 정산 담당자에게 확인해 주세요.');
+            $payee = trim((string) ($money['payee'] ?? $document->sender));
+            $account = $this->accountFor($document, $money, $payee);
+            $vendorId = Vendor::matchByName($payee);
+            $sentry = app(DuplicateExpenseSentry::class);
+            $suspect = $sentry->findSuspect((float) $data['amount'], $data['expense_date'], $vendorId, $payee);
+
+            return app(ExpenseRegistrationService::class)->registerPending([
+                'company_id' => $document->company_id, 'site_id' => $document->site_id, 'project_id' => $document->project_id,
+                'employee_id' => $actor->employee_id, 'source_ref' => $source, 'payment_type' => $data['payment_type'],
+                'vendor_id' => $vendorId, 'category' => $account, 'accounting_account' => $account,
+                'amount' => $data['amount'], 'expense_date' => $data['expense_date'],
+                'description' => '[채팅 영수증] '.($document->title ?: $document->original_file_name).' · '.$payee.($suspect !== null ? $sentry->note($suspect) : ''),
+                'ocr_data' => ['source' => 'chat-reviewed', 'document_id' => $document->id,
+                    'receipt_proof_sha256' => $document->sha256, 'confirmed_by' => $actor->id,
+                    'confirmed_at' => now()->toIso8601String(), 'confirmed_currency' => 'USD',
+                    'suggested_money' => $money, 'confirmed_amount' => $data['amount'], 'confirmed_payment_type' => $data['payment_type']],
+                ...$copy,
+            ]);
+        });
+    }
+
+    // Automatic drafts and human-confirmed chat receipts use the same chart rules.
+    private function accountFor(IntelligentDocument $document, array $money, string $payee): string
+    {
+        $selected = trim((string) ($money['accounting_account'] ?? ''));
+        if ($selected !== '') {
+            return in_array($selected, FinanceChartOfAccounts::accounts(), true)
+                ? $selected : FinanceChartOfAccounts::FALLBACK_ACCOUNT;
+        }
+
+        $hint = strtolower(trim((string) ($money['category_hint'] ?? '')));
+        $purpose = trim((string) ($money['purpose'] ?? ''));
+
+        return self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title);
+    }
+
     private function receiptCopy(IntelligentDocument $document): array
     {
         try {
