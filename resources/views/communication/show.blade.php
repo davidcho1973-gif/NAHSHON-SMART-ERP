@@ -267,6 +267,19 @@
                             <a href="{{ route('communication.attendance-report', $room) }}">확인 현황 / Confirmations</a>
                         </details>
                     @endif
+                    @if(\App\Services\Communication\ChatAttachmentService::shouldFileToHub($room) && $driveFolderName)
+                        <details class="chat-receipt-menu" data-receipt-menu>
+                            <summary>{{ __('영수증 등록') }}</summary>
+                            <div class="chat-receipt-options">
+                                <button type="button" data-receipt-camera>{{ __('영수증 촬영') }}</button>
+                                <button type="button" data-receipt-files>{{ __('사진·PDF 선택') }}</button>
+                                <small>{{ __('전송하면 OneDrive에 보관하고 ERP 초안으로 등록합니다. 담당자가 확인 후 확정합니다.') }}</small>
+                            </div>
+                        </details>
+                        <input type="hidden" name="receipt_intake" value="0" data-receipt-mode>
+                        <input type="file" accept="image/*" capture="environment" hidden data-receipt-camera-input>
+                        <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" multiple hidden data-receipt-files-input>
+                    @endif
                     @if($canPostUrgent)
                         {{-- 긴급은 알림을 꺼 둔 사람에게도 울린다. 그래서 켤 때마다 그 사실을 보여준다. --}}
                         <input type="hidden" name="urgent" id="urgent" value="0">
@@ -278,12 +291,14 @@
                     <div class="mention-pop" id="mention-pop" hidden></div>
                     <div class="cbar">
                         <button class="plus" type="button" id="btn-file" aria-label="파일 첨부">＋</button>
+                        <button class="plus chat-camera" type="button" data-chat-camera aria-label="{{ __('사진 촬영') }}" title="{{ __('사진 촬영') }}">📷</button>
                         <textarea name="body" id="body" maxlength="4000" rows="1"
                                   placeholder="{{ $isUnifiedAi ? __('무엇이 궁금하세요?') : ($room->type === 'site_announcement' ? __('공지 내용') : __('메시지 입력')) }}" aria-label="{{ __('메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
                     <input type="file" name="files[]" id="files" multiple>
+                    <input type="file" data-chat-camera-input accept="image/*" capture="environment" hidden>
                     <div class="picked" id="picked" data-archive-folder="{{ $driveFolderName ?? '' }}"></div>
                     <div class="send-status" id="send-status" role="status" hidden></div>
                     <div class="hint" data-mic-status role="status" hidden></div>
@@ -340,11 +355,13 @@
             <div class="mention-pop" id="thread-mention-pop" hidden></div>
             <div class="cbar">
                 <button class="plus" type="button" id="thread-btn-file" aria-label="파일 첨부">＋</button>
+                <button class="plus chat-camera" type="button" data-chat-camera aria-label="{{ __('사진 촬영') }}" title="{{ __('사진 촬영') }}">📷</button>
                 <textarea name="body" id="thread-input" maxlength="4000" rows="1" placeholder="{{ __('답글 입력') }}"></textarea>
                 <button type="button" class="chat-mic" data-chat-mic="thread-input" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                 <button class="send" type="submit" id="thread-send">{{ __('전송') }}</button>
             </div>
             <input type="file" name="files[]" id="thread-files" multiple>
+            <input type="file" data-chat-camera-input accept="image/*" capture="environment" hidden>
             <div class="picked" id="thread-picked" data-archive-folder="{{ $driveFolderName ?? '' }}"></div>
             <div class="send-status" id="thread-send-status" role="status" hidden></div>
             <div class="hint" data-mic-status role="status" hidden></div>
@@ -488,6 +505,11 @@
         return '<div class="files">' + files.map(function (f) {
             var labels = {verified:'OneDrive 저장됨', queued:'OneDrive 보관 대기', saving:'OneDrive 저장 중', failed:'OneDrive 저장 재시도 필요', paused:'OneDrive 보관 중지'};
             var cloud = f.archiveStatus ? '<span class="file-cloud" role="status" title="' + esc(t(labels[f.archiveStatus] || 'OneDrive 보관 대기')) + '">' + (f.archiveStatus === 'verified' ? '☁ ✓' : f.archiveStatus === 'failed' ? '☁ !' : '☁ …') + '</span>' : '';
+            if (f.receipt) {
+                cloud += '<div class="chat-receipt-status" role="status">' + esc(f.receipt.label) +
+                    (typeof f.receipt.reviewUrl === 'string' && /^\/mobile-expense\/\d+\/edit$/.test(f.receipt.reviewUrl)
+                        ? ' <a href="' + esc(f.receipt.reviewUrl) + '" target="_blank" rel="noopener">' + esc(t('검토')) + ' ↗</a>' : '') + '</div>';
+            }
             var retry = typeof f.retryUrl === 'string' && /^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(f.retryUrl)
                 ? '<button type="button" class="file-retry" data-file-retry="' + esc(f.retryUrl) + '">' + esc(t('다시 시도')) + '</button>' : '';
             if (f.isImage && f.url) {
@@ -568,6 +590,10 @@
         var bubble = '<div class="bubble' + (m.removed ? ' gone' : '') + (m.priority === 'urgent' ? ' urgent' : '') + '">' +
             urgentTag(m) + quoteHtml(m) + bodyHtml(m) + '</div>';
         var body = m.removed ? bubble : bubble + filesHtml(m.files);
+        if (!m.removed && m.files && m.files.length) {
+            // Text and attachments form one column; sibling flex items squeezed text to one letter on phones.
+            body = '<div class="message-content">' + (m.body || m.parentId || m.priority === 'urgent' ? bubble : '') + filesHtml(m.files) + '</div>';
+        }
         var rx = reactionsHtml(m, false) + repliesHtml(m);
 
         if (m.mine) {
@@ -909,92 +935,6 @@
          * 브라우저는 사용자가 화면을 한 번 만지기 전에는 소리를 막는다(자동재생 정책).
          * 그래서 첫 터치에서 오디오를 깨워 둔다 — 이게 없으면 t('소리를 켰는데 안 난다').
          */
-        window.ChatChime = (function () {
-            var KEY = 'chat-sound';
-            var on = (function () { try { return localStorage.getItem(KEY) !== 'off'; } catch (e) { return true; } })();
-            var ctx = null;
-
-            function unlock() {
-                try {
-                    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-                    if (ctx.state === 'suspended') ctx.resume();
-                } catch (e) {}
-            }
-
-            /** 나무 두드리는 소리 두 번 — 음성이 없을 때의 대역. */
-            function knock() {
-                try {
-                    if (!ctx) unlock();
-                    if (!ctx) return;
-                    [0, 0.17].forEach(function (delay, i) {
-                        var t = ctx.currentTime + delay;
-                        var osc = ctx.createOscillator();
-                        var gain = ctx.createGain();
-                        osc.type = 'triangle';
-                        osc.frequency.setValueAtTime(i ? 780 : 660, t);
-                        osc.frequency.exponentialRampToValueAtTime(i ? 520 : 440, t + 0.11);
-                        gain.gain.setValueAtTime(0.0001, t);
-                        gain.gain.exponentialRampToValueAtTime(0.28, t + 0.012);
-                        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
-                        osc.connect(gain); gain.connect(ctx.destination);
-                        osc.start(t); osc.stop(t + 0.15);
-                    });
-                } catch (e) {}
-            }
-
-            function speak() {
-                try {
-                    if (!('speechSynthesis' in window)) return false;
-                    var voices = window.speechSynthesis.getVoices() || [];
-                    var ko = voices.filter(function (v) { return (v.lang || '').toLowerCase().indexOf('ko') === 0; })[0];
-                    if (!ko) return false;                       // 한국어 음성이 없으면 소리로 대신한다
-                    var u = new SpeechSynthesisUtterance(t('깨똑깨똑'));
-                    u.voice = ko; u.lang = 'ko-KR'; u.rate = 1.15; u.volume = 0.9;
-                    window.speechSynthesis.cancel();
-                    window.speechSynthesis.speak(u);
-                    return true;
-                } catch (e) { return false; }
-            }
-
-            function paint() {
-                var b = document.getElementById('btn-sound');
-                if (b) { b.textContent = on ? '🔔' : '🔕'; b.title = on ? t('알림 소리 켜짐') : t('알림 소리 꺼짐'); }
-            }
-
-            document.addEventListener('DOMContentLoaded', function () {
-                paint();
-                var b = document.getElementById('btn-sound');
-                if (b) {
-                    b.addEventListener('click', function () {
-                        on = !on;
-                        try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch (e) {}
-                        paint();
-                        if (on) { unlock(); window.ChatChime.ring(1); } // 켜는 순간 한 번 들려준다
-                    });
-                }
-                ['touchstart', 'click', 'keydown'].forEach(function (ev) {
-                    document.addEventListener(ev, unlock, { once: true, passive: true });
-                });
-                // 음성 목록은 늦게 채워지는 브라우저가 있다 — 미리 한 번 깨워 둔다.
-                try { window.speechSynthesis && window.speechSynthesis.getVoices(); } catch (e) {}
-            });
-
-            return {
-                ring: function (count) {
-                    if (!on) return;
-                    if (!speak()) knock();
-                    // 다른 화면을 보고 있으면 제목에도 표시해 둔다.
-                    if (document.hidden) {
-                        document.title = '(' + count + ') ' + document.title.replace(/^\(\d+\)\s*/, '');
-                    }
-                },
-            };
-        })();
-
-        document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) document.title = document.title.replace(/^\(\d+\)\s*/, '');
-        });
-
     function paintUnread(count) {
         if (!Number.isInteger(count) || count < 0) return;
         var selected = document.querySelector('.sidebar-room.selected');
@@ -1031,12 +971,6 @@
 
                 var atBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 140);
 
-                // 새로 도착한 남의 글만 센다 — 첫 진입의 과거 글이나 내 글, 수정으로 인한
-                // 재그리기에 소리가 나면 그날로 음소거된다.
-                // 접힌 답글은 나를 불렀을 때만 소리를 낸다 — 남의 스레드 잡담에 울리면 소리를 끈다.
-                var fresh = (data.messages || []).filter(function (m) {
-                    return !first && !m.mine && m.id > lastId && (!folded(m) || m.mentionsMe);
-                }).length;
                 var touchesThread = openThreadId && (data.messages || []).some(function (m) {
                     return m.id === openThreadId || m.parentId === openThreadId;
                 });
@@ -1061,7 +995,6 @@
                 if (pinChanged) loadPins();
                 if (first) { hasOlder = !!data.hasOlder; paintOlder(); }
 
-                if (fresh > 0) { window.ChatChime && window.ChatChime.ring(fresh); }
                 if (touchesThread) loadThread(openThreadId);
 
                 // 알림·검색에서 온 글이 접힌 답글이면 — 원글로 가서 그 스레드를 열어 보인다.
@@ -1197,7 +1130,7 @@
                 status.textContent = '인터넷 연결이 없습니다. 작성 내용은 남아 있습니다. 연결 후 다시 전송해 주세요.';
                 status.hidden = false; return;
             }
-            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
+            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=receipt_intake]')?.value, form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
             if (signature !== pendingSignature) { pendingId = crypto.randomUUID(); pendingSignature = signature; }
             var payload = new FormData(form);
             payload.set('client_message_id', pendingId);

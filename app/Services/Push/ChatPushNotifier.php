@@ -87,7 +87,7 @@ class ChatPushNotifier
         };
     }
 
-    private function shouldNotify(CommunicationMessage $message): bool
+    public function shouldNotify(CommunicationMessage $message): bool
     {
         if ($message->status !== 'active') {
             return false;

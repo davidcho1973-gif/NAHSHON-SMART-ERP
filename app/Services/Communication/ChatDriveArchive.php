@@ -78,7 +78,9 @@ class ChatDriveArchive
                     // Graph may omit a library shortcut's remote name. Its identity must
                     // still come from the remote drive, never the user's local shortcut.
                     $remote = $item['remoteItem'];
-                    if (empty($remote['id']) || empty($remote['parentReference']['driveId'])) continue;
+                    if (empty($remote['id']) || empty($remote['parentReference']['driveId'])) {
+                        continue;
+                    }
                     $item = $remote + ['name' => $item['name'] ?? '공용 폴더'];
                 }
                 if (array_key_exists('folder', $item)) {
@@ -177,6 +179,10 @@ class ChatDriveArchive
         };
         $scope = $room->site_id ? ['현장자료', $this->segment(($room->site?->code ?: $room->site_id).'-'.($room->site?->name ?: '현장'))] : ['회사공통'];
         $date = ! $review && $document?->document_date ? $document->document_date : $file->created_at;
+
+        if ($file->message->payload['receipt_intake'] ?? false) {
+            return ['영수증접수', ...$scope, $review ? '확인필요' : $category, $date->format('Y'), $date->format('m')];
+        }
 
         return [...$scope, $category, $date->format('Y'), $date->format('m')];
     }

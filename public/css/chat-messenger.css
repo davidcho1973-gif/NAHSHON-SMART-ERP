@@ -49,6 +49,11 @@
 .file-retry{border:0;background:transparent;color:#8b3b16;font-size:11px;padding:6px;cursor:pointer}
 
 /* The private AI workspace is separate from employee chat, while reusing secure transport. */
+.chat-messenger .message-content{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}.chat-messenger .mine .message-content{align-items:flex-end}.message-content .files,.message-content .files>div{min-width:0;max-width:100%}.message-content .files img{max-width:min(230px,100%);height:auto}.chat-messenger .stamp{flex-shrink:0}
+.chat-receipt-menu{float:right;position:relative;font-size:12px;margin-bottom:6px}
+.chat-receipt-menu summary{cursor:pointer;border:1px solid #dce2ff;border-radius:16px;background:white;color:#4a52d7;padding:5px 12px;list-style:none}
+.chat-receipt-options{position:absolute;bottom:calc(100% + 8px);right:0;width:250px;padding:12px;border:1px solid #dce2ff;border-radius:14px;background:white;box-shadow:0 6px 24px #14284a25;z-index:10;display:grid;gap:8px}
+.chat-receipt-options button{padding:10px;border:0;border-radius:9px;color:#3841bb;background:#f0f2ff;cursor:pointer}.chat-receipt-options small{color:#69778d;line-height:1.6}.chat-receipt-status{font-size:12px;color:#53627a;padding:6px 2px;max-width:280px}.chat-messenger .composer .cbar{clear:both}
 .chat-messenger.unified-ai .field-shell{margin-left:78px;width:calc(100% - 78px)}
 .chat-messenger.unified-ai .composer{left:78px;width:calc(100% - 78px)}
 .unified-ai .chat-room-header-actions,.unified-ai .pinbar{display:none!important}

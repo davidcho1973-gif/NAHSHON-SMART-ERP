@@ -803,5 +803,20 @@
     "폴더 열기": "Open folder",
     "Microsoft 공용자료 연결이 취소되었습니다.": "Microsoft shared files connection was cancelled.",
     "공용자료 연결을 완료했습니다. 보관할 폴더를 선택해 주세요.": "Shared files connected. Choose an archive folder.",
-    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "Could not read the folder. Check the shared files connection, folder path and access permissions."
+    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "Could not read the folder. Check the shared files connection, folder path and access permissions.",
+    "영수증 등록": "Submit receipt",
+    "영수증 촬영": "Take receipt photo",
+    "사진·PDF 선택": "Choose photos or PDF",
+    "전송하면 OneDrive에 보관하고 ERP 초안으로 등록합니다. 담당자가 확인 후 확정합니다.": "Sending saves the receipt to OneDrive and creates an ERP draft for staff review and confirmation.",
+    "검토": "Review",
+    "영수증 접수 · AI 분석 → ERP 초안 → 담당자 확인": "Receipt intake · AI analysis → ERP draft → Staff review",
+    "일반 첨부로 변경": "Change to regular attachment",
+    "ERP 초안 등록 · 담당자 확인 대기": "ERP draft created · Awaiting staff review",
+    "ERP 승인 완료": "ERP approved",
+    "ERP 지급 완료": "ERP payment completed",
+    "ERP 반려 · 담당자 확인 필요": "ERP rejected · Staff review required",
+    "ERP 등록됨": "Registered in ERP",
+    "영수증 분석 실패 · 담당자 확인 필요": "Receipt analysis failed · Staff review required",
+    "영수증 확인 필요 · 자동 등록 보류": "Receipt review required · Automatic registration on hold",
+    "영수증 AI 분석 중": "AI is analyzing the receipt"
 }
