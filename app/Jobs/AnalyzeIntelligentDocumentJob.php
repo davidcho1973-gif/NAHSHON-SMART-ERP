@@ -2,9 +2,11 @@
 
 namespace App\Jobs;
 
+use App\Models\CommunicationMessageFile;
 use App\Models\DocumentEvidenceBatch;
 use App\Models\IntelligentDocument;
 use App\Services\Alerts\UnifiedAlertService;
+use App\Services\Communication\ChatDriveArchive;
 use App\Services\Documents\DocumentAnalysisFailure;
 use App\Services\Documents\DocumentEvidenceBatchService;
 use App\Services\Documents\DocumentIntelligenceService;
@@ -81,7 +83,11 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
     public static function dispatchDocument(IntelligentDocument $document): void
     {
         static::dispatch($document->id)->onConnection('document-analysis')
-            ->onQueue(in_array($document->source, ['email', 'email_attachment'], true) ? 'mail-intake' : 'documents')
+            ->onQueue($document->isChatIntake() ? 'chat-analysis' : match ($document->source) {
+                'email', 'email_attachment' => 'mail-intake',
+                'chat' => 'chat-analysis',
+                default => 'documents',
+            })
             ->afterCommit();
     }
 
@@ -230,13 +236,20 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
 
         // A rolled-back model can still contain dirty conflicting attributes. Update only status,
         // and only if this run still owns the row (a reaper/new run may already have replaced it).
-        return IntelligentDocument::query()->whereKey($this->documentId)
+        $failed = IntelligentDocument::query()->whereKey($this->documentId)
             ->where('ai_status', 'analyzing')
             ->where('ai_payload->analysis_run_token', $token)
             ->update([
                 'ai_status' => 'failed',
                 'ai_error' => $this->errorMessage($e),
             ]) === 1;
+        if ($failed) {
+            CommunicationMessageFile::where('intelligent_document_id', $this->documentId)->each(
+                fn ($file) => ChatDriveArchive::queueWhenReady($file)
+            );
+        }
+
+        return $failed;
     }
 
     private function errorMessage(\Throwable $e): string

@@ -75,12 +75,14 @@ Route::post('/manager-invitation/{token}/complete', [ManagerInvitationController
 use App\Http\Controllers\AssistantWorkspaceController;
 use App\Http\Controllers\CadDrawingController;
 use App\Http\Controllers\CadWorkflowController;
+use App\Http\Controllers\ChatDriveController;
 use App\Http\Controllers\ClaimEvidenceFileController;
 use App\Http\Controllers\ClaimRecordReportController;
 use App\Http\Controllers\DrawingStudioController;
 use App\Http\Controllers\FieldClaimController;
 use App\Http\Controllers\JobApprovalController;
 use App\Http\Controllers\JobWorkspaceController;
+use App\Http\Controllers\MailIntakeController;
 use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalPayslipController;
 use App\Http\Middleware\RequireCadAiActor;
@@ -432,11 +434,11 @@ Route::middleware('auth')->group(function (): void {
 
     // Personal Outlook analysis: each signed-in user owns the connection and private source.
     Route::get('/email-ai', [EmailAiInboxController::class, 'index'])->name('email-ai.index');
-    Route::post('/email-ai/connections/{connection}/pilot', [\App\Http\Controllers\MailIntakeController::class, 'pilot'])->name('email-ai.pilot');
-    Route::get('/email-ai/work-items', [\App\Http\Controllers\MailIntakeController::class, 'workItems']);
-    Route::patch('/email-ai/documents/{document}/review', [\App\Http\Controllers\MailIntakeController::class, 'review']);
-    Route::post('/email-ai/documents/{document}/archive', [\App\Http\Controllers\MailIntakeController::class, 'archive']);
-    Route::post('/email-ai/documents/{document}/analyze', [\App\Http\Controllers\MailIntakeController::class, 'analyze']);
+    Route::post('/email-ai/connections/{connection}/pilot', [MailIntakeController::class, 'pilot'])->name('email-ai.pilot');
+    Route::get('/email-ai/work-items', [MailIntakeController::class, 'workItems']);
+    Route::patch('/email-ai/documents/{document}/review', [MailIntakeController::class, 'review']);
+    Route::post('/email-ai/documents/{document}/archive', [MailIntakeController::class, 'archive']);
+    Route::post('/email-ai/documents/{document}/analyze', [MailIntakeController::class, 'analyze']);
     Route::get('/email-ai/microsoft/connect', [EmailAiInboxController::class, 'connect'])->name('email-ai.microsoft.connect');
     Route::get('/email-ai/microsoft/callback', [EmailAiInboxController::class, 'callback'])->name('email-ai.microsoft.callback');
     Route::post('/email-ai/connections/{connection}/sync', [EmailAiInboxController::class, 'sync'])->name('email-ai.sync');
@@ -561,6 +563,10 @@ Route::middleware('auth')->group(function (): void {
     Route::group([], function (): void {
         Route::get('/attendance-app/ai', ChatPersonalAssistantController::class)->name('communication.assistant');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
+        Route::get('/attendance-app/messages/drive', [ChatDriveController::class, 'index'])->name('communication.drive');
+        Route::get('/attendance-app/messages/drive/folders', [ChatDriveController::class, 'folders'])->middleware('throttle:30,1')->name('communication.drive.folders');
+        Route::post('/attendance-app/messages/drive', [ChatDriveController::class, 'store'])->middleware('throttle:10,1')->name('communication.drive.store');
+        Route::post('/attendance-app/messages/{room}/files/{file}/retry', [ChatDriveController::class, 'retry'])->middleware('throttle:10,1')->name('communication.file.retry');
         Route::post('/attendance-app/messages/direct', [CommunicationController::class, 'startDirect'])->name('communication.direct.start');
         Route::post('/attendance-app/messages/notifications/read', [CommunicationController::class, 'readNotifications'])->name('communication.notifications.read');
         // 활동함 — 나를 부른 글 · 내 글에 달린 답글 · 공지. {room} 보다 먼저 둬야 방 번호로 읽히지 않는다.

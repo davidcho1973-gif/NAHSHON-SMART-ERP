@@ -106,7 +106,7 @@ class StuckAnalysisReaper
     {
         return DB::connection(config('queue.connections.document-analysis.connection'))
             ->table(config('queue.connections.document-analysis.table', 'jobs'))
-            ->whereIn('queue', ['documents', 'default', 'mail-intake'])
+            ->whereIn('queue', ['documents', 'default', 'mail-intake', 'chat-analysis'])
             ->whereRaw("payload::jsonb->>'displayName' = ?", [AnalyzeIntelligentDocumentJob::class])
             ->whereRaw("payload::jsonb->'data'->>'command' LIKE ?", ['%"documentId";i:'.$documentId.';%'])
             ->exists();

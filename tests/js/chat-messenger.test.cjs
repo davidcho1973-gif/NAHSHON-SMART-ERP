@@ -81,29 +81,49 @@ test('date dividers use complete locale-aware formatting instead of translating 
 });
 
 const composerSource = show.slice(show.indexOf("    var form = document.getElementById('composer-form');"), show.indexOf('    // ── 스레드 창의 답글 칸'));
+function uploads(context, sent) {
+    context.document.addEventListener = () => {};
+    context.window = {};
+    context.XMLHttpRequest = class {
+        constructor() { this.upload = {}; }
+        open() {} setRequestHeader() {}
+        send(payload) {
+            sent(payload, async response => {
+                this.status = response.status || 200;
+                try { this.responseText = JSON.stringify(await response.json()); } catch (_) { this.responseText = '<html>Login</html>'; }
+                this.onload();
+            });
+        }
+    };
+    vm.runInNewContext(fs.readFileSync('public/js/chat-uploads.js', 'utf8'), context);
+    context.ChatUploads = context.window.ChatUploads;
+    return context;
+}
 function composer() {
     const body = node({ value: '중요한 자재 요청' }), files = node({ files: [{ name: 'drawing.pdf', size: 123, lastModified: 123 }] });
     const form = node({ action: '/attendance-app/messages/7', querySelector: () => null });
     const send = node(), status = node(), picked = node();
     const items = { 'composer-form': form, body, files, 'btn-send': send, 'send-status': status, picked };
     const requests = []; let resolver; let uuid = 0; let polls = 0;
-    vm.runInNewContext(composerSource, {
+    const context = {
         document: { getElementById: id => items[id] || null }, navigator: { onLine: true },
         wireComposer() {}, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
         crypto: { randomUUID: () => 'client-message-' + ++uuid },
-        FormData: function () { this.values = {}; this.set = (key, value) => { this.values[key] = value; }; },
-        fetch: (url, options) => { requests.push(options.body); return new Promise(resolve => { resolver = resolve; }); },
+        FormData: function () { this.values = {}; this.set = (key, value) => { this.values[key] = value; }; this.getAll = () => []; this.delete = () => {}; },
         token: 'csrf', poll() { polls++; }, t: text => text, window: {}, Promise,
-    });
+    };
+    vm.runInNewContext(composerSource, uploads(context, (payload, resolve) => { requests.push(payload); resolver = resolve; }));
     return { body, files, form, send, status, requests, resolve: value => resolver(value), polls: () => polls };
 }
 
 test('failed send keeps draft and attachment; retry uses same id and double-click does not duplicate', async () => {
     const run = composer(); run.form.events.submit(submitEvent()); run.form.events.submit(submitEvent());
+    await settle();
     assert.equal(run.requests.length, 1);
     run.resolve({ ok: false, status: 503, json: async () => ({ message: '서버 응답 지연' }) }); await settle();
     assert.equal(run.body.value, '중요한 자재 요청'); assert.equal(run.files.files.length, 1); assert.equal(run.send.disabled, false);
     run.form.events.submit(submitEvent());
+    await settle();
     assert.equal(run.requests[1].values.client_message_id, run.requests[0].values.client_message_id);
     run.resolve({ ok: true, status: 200, json: async () => ({ success: true, id: 1 }) }); await settle();
     assert.equal(run.body.value, ''); assert.equal(run.polls(), 1);
@@ -111,7 +131,7 @@ test('failed send keeps draft and attachment; retry uses same id and double-clic
 
 test('a login HTML response or unsuccessful JSON must never clear a draft', async () => {
     for (const result of [{ ok: true, status: 200, json: async () => { throw Error('HTML login'); } }, { ok: true, status: 200, json: async () => ({ success: false }) }]) {
-        const run = composer(); run.form.events.submit(submitEvent()); run.resolve(result); await settle();
+        const run = composer(); run.form.events.submit(submitEvent()); await settle(); run.resolve(result); await settle();
         assert.equal(run.body.value, '중요한 자재 요청'); assert.equal(run.status.hidden, false);
     }
 });
@@ -119,16 +139,17 @@ test('a login HTML response or unsuccessful JSON must never clear a draft', asyn
 test('thread reply keeps its draft until the server confirms a saved message id', async () => {
     const source = show.slice(show.indexOf("    var threadForm = document.getElementById('thread-form');"), show.indexOf('    // ── 방 정보'));
     const form = node({ action: '/messages/7' }), input = node({ value: '검토할 답글' }), files = node({ files: [] });
-    const items = { 'thread-form': form, 'thread-input': input, 'thread-files': files, 'thread-send': node(), 'thread-broadcast': node({ checked: false }), 'thread-close': node(), 'thread-picked': node() };
+    const items = { 'thread-form': form, 'thread-input': input, 'thread-files': files, 'thread-send': node(), 'thread-broadcast': node({ checked: false }), 'thread-close': node(), 'thread-picked': node(), 'thread-send-status': node() };
     let resolve; let loads = 0;
-    vm.runInNewContext(source, {
+    const context = {
         document: { getElementById: id => items[id] || null }, wireComposer() {}, openThreadId: 5, token: 'csrf',
-        crypto: { randomUUID: () => 'reply-client-id' }, FormData: function () { this.set = () => {}; },
-        fetch: () => new Promise(done => { resolve = done; }), loadThread() { loads++; }, poll() {}, closeSheets() {}, alert() {}, t: text => text,
-    });
-    form.events.submit(submitEvent()); resolve({ ok: true, json: async () => ({ success: false }) }); await settle();
+        crypto: { randomUUID: () => 'reply-client-id' }, FormData: function () { this.set = () => {}; this.getAll = () => []; this.delete = () => {}; },
+        loadThread() { loads++; }, poll() {}, closeSheets() {}, alert() {}, t: text => text,
+    };
+    vm.runInNewContext(source, uploads(context, (payload, done) => { resolve = done; }));
+    form.events.submit(submitEvent()); await settle(); resolve({ ok: true, json: async () => ({ success: false }) }); await settle();
     assert.equal(input.value, '검토할 답글'); assert.equal(items['thread-send'].disabled, false); assert.equal(loads, 0);
-    form.events.submit(submitEvent()); resolve({ ok: true, json: async () => ({ success: true, id: 3 }) }); await settle();
+    form.events.submit(submitEvent()); await settle(); resolve({ ok: true, json: async () => ({ success: true, id: 3 }) }); await settle();
     assert.equal(input.value, ''); assert.equal(loads, 1);
 });
 

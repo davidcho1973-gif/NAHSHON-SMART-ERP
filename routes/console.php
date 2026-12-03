@@ -1,15 +1,24 @@
 <?php
 
-\Illuminate\Support\Facades\Artisan::command('mail-ai:refresh-model', function () {
-    $state = app(\App\Services\Mail\MailAiModelPolicy::class)->refresh();
+// Chat uploads return after durable storage. Finite workers handle intake/archive and
+// AI independently, so slow analysis cannot block file delivery or other queue families.
+Schedule::command('queue:work document-analysis --queue=chat-files --stop-when-empty --max-time=50 --timeout=600 --tries=3')
+    ->everyMinute()->name('chat-files-worker')->withoutOverlapping(15)->runInBackground();
+Schedule::command('queue:work document-analysis --queue=chat-analysis --stop-when-empty --max-time=50 --timeout=600 --tries=1')
+    ->everyMinute()->name('chat-analysis-worker')->withoutOverlapping(15)->runInBackground();
+
+Artisan::command('mail-ai:refresh-model', function () {
+    $state = app(MailAiModelPolicy::class)->refresh();
     $this->line(json_encode($state, JSON_UNESCAPED_UNICODE));
+
     return $state?->model ? 0 : 1;
 })->purpose('Verify the latest available flagship GPT for mail analysis without company data');
-\Illuminate\Support\Facades\Schedule::command('mail-ai:refresh-model')->dailyAt('05:20')->timezone('America/New_York')->withoutOverlapping(10);
-\Illuminate\Support\Facades\Schedule::command('queue:work document-analysis --queue=mail-intake --stop-when-empty --max-jobs=1 --timeout=600 --tries=1')
+Schedule::command('mail-ai:refresh-model')->dailyAt('05:20')->timezone('America/New_York')->withoutOverlapping(10);
+Schedule::command('queue:work document-analysis --queue=mail-intake --stop-when-empty --max-jobs=1 --timeout=600 --tries=1')
     ->everyMinute()->name('mail-intake-one-request')->withoutOverlapping(15)->runInBackground();
 
 use App\Models\SystemHeartbeat;
+use App\Services\Mail\MailAiModelPolicy;
 use App\Support\Org;
 use App\Support\SiteSchedule;
 use Illuminate\Foundation\Inspiring;

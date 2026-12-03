@@ -6,6 +6,7 @@ use App\Jobs\AnalyzeIntelligentDocumentJob;
 use App\Models\IntelligentDocument;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -60,8 +61,26 @@ class StuckDocumentAnalysisTest extends TestCase
         $doc->update(['source' => 'email']);
         $doc->forceFill(['updated_at' => now()->subHour()])->saveQuietly();
         $job = new AnalyzeIntelligentDocumentJob($doc->id);
-        \Illuminate\Support\Facades\DB::table('jobs')->insert([
+        DB::table('jobs')->insert([
             'queue' => 'mail-intake', 'payload' => json_encode(['displayName' => AnalyzeIntelligentDocumentJob::class,
+                'data' => ['command' => serialize($job)]]), 'attempts' => 0, 'reserved_at' => null,
+            'available_at' => time(), 'created_at' => time(),
+        ]);
+        $this->artisan('docs:reap-stuck', ['--minutes' => 15])->assertSuccessful();
+        Queue::assertNothingPushed();
+        $this->assertSame('queued', $doc->fresh()->ai_status);
+        $this->assertEmpty($doc->fresh()->ai_payload['stuck_requeues'] ?? null);
+    }
+
+    public function test_existing_chat_queue_job_is_not_replaced_by_reaper(): void
+    {
+        Queue::fake();
+        $doc = $this->document('queued', 60);
+        $doc->update(['source' => 'chat']);
+        $doc->forceFill(['updated_at' => now()->subHour()])->saveQuietly();
+        $job = new AnalyzeIntelligentDocumentJob($doc->id);
+        DB::table('jobs')->insert([
+            'queue' => 'chat-analysis', 'payload' => json_encode(['displayName' => AnalyzeIntelligentDocumentJob::class,
                 'data' => ['command' => serialize($job)]]), 'attempts' => 0, 'reserved_at' => null,
             'available_at' => time(), 'created_at' => time(),
         ]);
