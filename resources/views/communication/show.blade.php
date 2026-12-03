@@ -946,6 +946,16 @@
             if (!document.hidden) document.title = document.title.replace(/^\(\d+\)\s*/, '');
         });
 
+    function paintUnread(count) {
+        if (!Number.isInteger(count) || count < 0) return;
+        var selected = document.querySelector('.sidebar-room.selected');
+        if (!selected) return;
+        var badge = selected.querySelector('.chat-count');
+        if (!count) { if (badge) badge.remove(); return; }
+        if (!badge) { badge = document.createElement('b'); badge.className = 'chat-count'; selected.appendChild(badge); }
+        badge.textContent = Math.min(99, count);
+    }
+
     function poll() {
         if (document.hidden || polling || streamStopped) return;
         polling = true;
@@ -998,6 +1008,7 @@
                     thread.appendChild(empty);
                 }
                 paintMembers(data.members, data.onlineCount);
+                paintUnread(data.unreadCount);
                 if (pinChanged) loadPins();
                 if (first) { hasOlder = !!data.hasOlder; paintOlder(); }
 

@@ -890,6 +890,9 @@ class CommunicationService
     public function removeMessage(User $user, CommunicationMessage $message): CommunicationMessage
     {
         $message->update(['removed_at' => now(), 'removed_by_user_id' => $user->id]);
+        if ($message->parent_id) {
+            $message->parent?->touch();
+        }
 
         return $message->fresh();
     }
@@ -1389,35 +1392,53 @@ class CommunicationService
         );
     }
 
-    public function markRoomRead(User $user, CommunicationRoom $room): void
+    public function markRoomRead(User $user, CommunicationRoom $room, ?int $throughMessageId = null): void
     {
         $messages = CommunicationMessage::query()
             ->where('communication_room_id', $room->id)
             ->active()
+            ->when($throughMessageId !== null, fn (Builder $query) => $query->where('id', '<=', $throughMessageId))
             ->orderByDesc('id')
             ->limit(200)
             ->get(['id', 'communication_room_id']);
 
         $latestMessageId = $messages->max('id');
 
+        $readIds = CommunicationMessageRead::query()
+            ->whereIn('communication_message_id', $messages->modelKeys())
+            ->where(function (Builder $query) use ($user): void {
+                $query->where('user_id', $user->id);
+                if ($user->employee_id) {
+                    $query->orWhere('employee_id', $user->employee_id);
+                }
+            })->pluck('communication_message_id')->flip();
+
         foreach ($messages as $message) {
-            $this->markMessageRead($message, $user);
+            if (! $readIds->has($message->id)) {
+                $this->markMessageRead($message, $user);
+            }
         }
 
         // 방을 열어 봤으면 그 방에서 나를 부른 알림도 본 것이다 — 활동함에 남아 있으면
         // 이미 읽은 것을 또 열어 보게 된다.
         $this->notificationQueryForUser($user)
             ->where('communication_room_id', $room->id)
+            ->when($throughMessageId !== null, fn (Builder $query) => $query->where(fn (Builder $query) => $query
+                ->whereNull('communication_message_id')->orWhere('communication_message_id', '<=', $throughMessageId)))
             ->unread()
             ->update(['read_at' => Carbon::now()]);
 
         $membership = $this->membershipForUser($room, $user)->first();
-        if ($membership) {
-            $membership->update([
-                'last_read_message_id' => $latestMessageId,
-                'last_read_at' => Carbon::now(),
-            ]);
-        } elseif ($user->employee_id) {
+        if ($membership && $latestMessageId !== null) {
+            // A delayed older-window response must never rewind another tab's
+            // read position. Keep the comparison and write atomic in the DB.
+            $this->membershipForUser($room, $user)
+                ->where(fn (Builder $query) => $query->whereNull('last_read_message_id')->orWhere('last_read_message_id', '<', $latestMessageId))
+                ->update([
+                    'last_read_message_id' => $latestMessageId,
+                    'last_read_at' => Carbon::now(),
+                ]);
+        } elseif (! $membership && $user->employee_id) {
             CommunicationRoomMember::query()->updateOrCreate(
                 [
                     'communication_room_id' => $room->id,
@@ -1467,10 +1488,8 @@ class CommunicationService
             }
         }
 
-        $read?->update([
-            'communication_room_id' => $message->communication_room_id,
-            'read_at' => Carbon::now(),
-        ]);
+        // A receipt records the first read; polling edited messages must not
+        // rewrite it (or issue an UPDATE for each of the last 200 messages).
     }
 
     /**
@@ -1484,25 +1503,30 @@ class CommunicationService
         // employee can read the app while a standing room is outside their job
         // boundary; attempting that write here used to abort the entire home.
         $this->roomQueryForUser($user)->get()->each(function (CommunicationRoom $room) use ($user, &$counts): void {
-            $membership = $this->membershipForUser($room, $user)->first();
-            $lastReadId = (int) ($membership?->last_read_message_id ?? 0);
-
-            $counts[$room->id] = CommunicationMessage::query()
-                ->where('communication_room_id', $room->id)
-                ->active()
-                ->where('id', '>', $lastReadId)
-                ->when($user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
-                    $query->whereNull('sender_employee_id')
-                        ->orWhere('sender_employee_id', '!=', $user->employee_id);
-                }))
-                ->when(! $user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
-                    $query->whereNull('sender_user_id')
-                        ->orWhere('sender_user_id', '!=', $user->id);
-                }))
-                ->count();
+            $counts[$room->id] = $this->unreadCountInRoom($user, $room);
         });
 
         return $counts;
+    }
+
+    /** Caller must authorize the room, as with markRoomRead. */
+    public function unreadCountInRoom(User $user, CommunicationRoom $room): int
+    {
+        $membership = $this->membershipForUser($room, $user)->first();
+
+        return CommunicationMessage::query()
+            ->where('communication_room_id', $room->id)
+            ->active()
+            ->where('id', '>', (int) ($membership?->last_read_message_id ?? 0))
+            ->when($user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
+                $query->whereNull('sender_employee_id')
+                    ->orWhere('sender_employee_id', '!=', $user->employee_id);
+            }))
+            ->when(! $user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
+                $query->whereNull('sender_user_id')
+                    ->orWhere('sender_user_id', '!=', $user->id);
+            }))
+            ->count();
     }
 
     public function unreadCountForUser(User $user): int

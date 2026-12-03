@@ -60,6 +60,10 @@ class RoomStreamService
      */
     public function since(CommunicationRoom $room, User $user, int $afterId, int $focusId = 0, ?string $changedSince = null): array
     {
+        // Capture before querying: changes committed while this response is built
+        // must remain eligible for the next poll.
+        $startedAt = now();
+        $nextCursor = $startedAt->toIso8601String();
         // 이 사람이 지금 이 방을 보고 있다고 표시한다 — 상대가 화면 앞에 있는지 알 수 있게.
         $this->communication->touchPresence($user, $room);
 
@@ -78,18 +82,11 @@ class RoomStreamService
         } else {
             // 새 글뿐 아니라 <b>그사이 바뀐 글</b>(고침·지움·반응)도 내려보낸다 —
             // 안 그러면 지운 글이 남의 화면에는 그대로 남아 있는다.
-            $changed = $this->parseCursor($changedSince);
-            $messages = $base->where(function ($q) use ($afterId, $changed): void {
-                $q->where('id', '>', $afterId);
-
-                if ($changed !== null) {
-                    $q->orWhere('updated_at', '>=', $changed->subSeconds(self::CHANGE_OVERLAP_SECONDS));
-                } else {
-                    // 커서를 모르는 옛 화면(배포 전에 열어 둔 탭)을 위한 길.
-                    $q->orWhere('edited_at', '>=', now()->subMinutes(2))
-                        ->orWhere('removed_at', '>=', now()->subMinutes(2));
-                }
-            })->orderBy('id')->limit(100)->get();
+            // One shared LIMIT used to let old edits starve new arrivals, then
+            // advance the time cursor past edits that had never been returned.
+            $new = (clone $base)->where('id', '>', $afterId)->orderBy('id')->limit(100)->get();
+            [$changed, $nextCursor] = $this->changes($room, $afterId, $changedSince, $startedAt);
+            $messages = $changed->merge($new)->sortBy('id')->values();
         }
 
         if ($afterId <= 0 && $messages->isNotEmpty()) {
@@ -102,8 +99,8 @@ class RoomStreamService
 
         // 받아 간 순간 읽은 것으로 친다 — 화면에 떠 있는데 안 읽음으로 남으면
         // 미읽음 숫자가 영원히 줄지 않는다.
-        if ($messages->isNotEmpty()) {
-            $this->communication->markRoomRead($user, $room);
+        if ($messages->isNotEmpty() || $afterId <= 0) {
+            $this->communication->markRoomRead($user, $room, (int) $messages->max('id'));
         }
 
         // 고쳐진 옛 글이 섞여 오므로 마지막 줄이 곧 최신 번호는 아니다 — 가장 큰 번호를 쓴다.
@@ -118,8 +115,9 @@ class RoomStreamService
         return [
             'messages' => $this->rows($messages, $room, $user),
             'lastId' => $lastId,
+            'unreadCount' => $this->communication->unreadCountInRoom($user, $room),
             'hasOlder' => $hasOlder,
-            'cursor' => now()->toIso8601String(),
+            'cursor' => $nextCursor,
             'nextPollMs' => $this->nextPollMs($room, $messages->isNotEmpty()) * 1000,
             'membersCount' => count($humans),
             'onlineCount' => count(array_filter($humans, fn (array $m): bool => $m['online'])),
@@ -239,6 +237,65 @@ class RoomStreamService
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * Page a fixed change window independently of new-message IDs. Clients already
+     * round-trip cursor strings unchanged, including tabs open before deployment.
+     * The overlap is applied once per window, not on each continuation page.
+     *
+     * @return array{Collection<int, CommunicationMessage>, string}
+     */
+    private function changes(CommunicationRoom $room, int $afterId, ?string $cursor, Carbon $startedAt): array
+    {
+        $state = null;
+        if (is_string($cursor) && strlen($cursor) <= 1024 && str_starts_with($cursor, 'v1:')) {
+            $decoded = json_decode(base64_decode(substr($cursor, 3), true) ?: '', true);
+            if (is_array($decoded) && is_string($decoded['since'] ?? null) && is_string($decoded['until'] ?? null)
+                && is_int($decoded['after'] ?? null) && is_int($decoded['max'] ?? null)
+                && is_bool($decoded['legacy'] ?? null)) {
+                $since = $this->parseCursor($decoded['since']);
+                $until = $this->parseCursor($decoded['until']);
+                if ($since && $until && $since->lte($until) && $until->lte($startedAt)
+                    && $decoded['after'] >= 0 && $decoded['after'] <= $decoded['max'] && $decoded['max'] <= $afterId) {
+                    $state = $decoded;
+                }
+            }
+        }
+
+        if ($state === null) {
+            $parsed = is_string($cursor) && strlen($cursor) <= 100 ? $this->parseCursor($cursor) : null;
+            if ($parsed?->gt($startedAt)) {
+                $parsed = null;
+            }
+            $state = [
+                'since' => ($parsed?->subSeconds(self::CHANGE_OVERLAP_SECONDS) ?? $startedAt->copy()->subMinutes(2))->toIso8601String(),
+                'until' => $startedAt->toIso8601String(),
+                'after' => 0,
+                'max' => $afterId,
+                'legacy' => $parsed === null,
+            ];
+        }
+
+        $since = $this->parseCursor($state['since']);
+        $until = $this->parseCursor($state['until']);
+        $messages = $this->baseQuery($room)
+            ->where('id', '>', $state['after'])->where('id', '<=', $state['max'])
+            ->where('updated_at', '<=', $until)
+            ->when($state['legacy'],
+                fn ($q) => $q->where(fn ($q) => $q->where('edited_at', '>=', $since)->orWhere('removed_at', '>=', $since)),
+                fn ($q) => $q->where('updated_at', '>=', $since))
+            ->orderBy('id')->limit(101)->get();
+
+        $hasMore = $messages->count() > 100;
+        $messages = $messages->take(100)->values();
+        if ($hasMore) {
+            $state['after'] = (int) $messages->last()->id;
+
+            return [$messages, 'v1:'.base64_encode(json_encode($state, JSON_THROW_ON_ERROR))];
+        }
+
+        return [$messages, $state['until']];
     }
 
     /**
