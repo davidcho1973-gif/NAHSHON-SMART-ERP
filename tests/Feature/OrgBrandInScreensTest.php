@@ -107,10 +107,15 @@ class OrgBrandInScreensTest extends TestCase
     {
         // 화면을 열면 가장 먼저 보이는 자리다. 여기에 남의 회사 머리글자가 떠 있으면
         // 나머지가 아무리 맞아도 고객은 이 화면이 자기 것이라고 느끼지 않는다.
-        $body = $this->actingAsPersonalAppUser($this->admin())->followingRedirects()->get('/')->assertOk()->getContent();
+        // A user's initials may legitimately be NS. A whole-page exclusion made
+        // this test randomly fail whenever Faker generated such a name.
+        $admin = $this->admin();
+        $admin->update(['name' => 'Nova Smith']);
+        $body = $this->actingAsPersonalAppUser($admin)->followingRedirects()->get('/')->assertOk()->getContent();
 
         $this->assertStringContainsString('<div class="brand-logo">ABC</div>', $body);
-        $this->assertStringNotContainsString('>NS<', $body, '옛 머리글자가 남아 있습니다.');
+        $this->assertStringNotContainsString('<div class="brand-logo">NS</div>', $body, '회사 로고에 옛 머리글자가 남아 있습니다.');
+        $this->assertStringContainsString('<div class="user-avatar">NS</div>', $body);
     }
 
     public function test_the_chosen_colour_reaches_the_screen(): void
