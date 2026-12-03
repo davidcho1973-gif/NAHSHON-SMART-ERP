@@ -7,7 +7,7 @@ const source = fs.readFileSync(require('node:path').join(__dirname, '../../publi
 function harness(data, ok = true) {
     const elements = {}, docHandlers = {};
     function element(id) {
-        return elements[id] ||= {dataset:{}, handlers:{}, children:[], textContent:'', html:'',
+        return elements[id] ||= {dataset:{}, style:{}, handlers:{}, children:[], textContent:'', html:'',
             addEventListener(type, fn){this.handlers[type]=fn;},
             querySelector(){return element(id+'-child');},
             showModal(){this.open=true;}, close(){this.open=false;this.handlers.close?.();},
@@ -37,6 +37,7 @@ test('API failure remains visibly failed instead of becoming an empty successful
 test('private receipt tool does not post to chat and preserves its frame on reopen',()=>{
     const h=harness({});const event={target:{closest(){return {dataset:{workScreen:'receipt'}};}}};
     h.docHandlers.click(event);const frame=h.element('work-screen-frame');assert.equal(frame.src,'/expense-app');
+    assert.equal(frame.style.visibility,'hidden');frame.onload();assert.equal(frame.style.visibility,'visible');
     frame.draft='unsent receipt';h.element('work-screen-close').click();h.docHandlers.click(event);
     assert.equal(frame.draft,'unsent receipt');assert.equal(h.calls.length,0);
 });

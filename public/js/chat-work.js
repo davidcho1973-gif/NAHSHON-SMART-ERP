@@ -58,7 +58,12 @@
         document.getElementById('work-screen-title').textContent = page.title;
         document.getElementById('work-screen-context').textContent = page.context;
         const frame = document.getElementById('work-screen-frame');
-        if (frame.getAttribute('src') !== page.url) frame.src = page.url;
+        if (frame.getAttribute('src') !== page.url) {
+            // Do not leave the previous financial form clickable below a new tool title.
+            frame.style.visibility = 'hidden';
+            frame.onload = () => { frame.style.visibility = 'visible'; };
+            frame.src = page.url;
+        }
         screen.showModal();
     });
     document.getElementById('work-screen-close').addEventListener('click', () => screen.close());
