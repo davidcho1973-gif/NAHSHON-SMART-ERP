@@ -692,5 +692,10 @@
     "나만의 업무 AI": "Mi asistente de trabajo",
     "내 권한의 문서 · 대화 · 업무를 연결합니다": "Conecta los documentos, conversaciones y tareas a los que tiene acceso",
     "“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.": "Haga una pregunta, por ejemplo: «¿Qué archivos hay en el centro de documentos?»",
-    "자료를 찾거나 업무에 대해 물어보세요": "Busque información o pregunte sobre su trabajo"
+    "자료를 찾거나 업무에 대해 물어보세요": "Busque información o pregunte sobre su trabajo",
+    "대화방 삭제": "Eliminar sala",
+    ":name 대화방 삭제": "Eliminar sala: :name",
+    "“:name” 대화방을 삭제할까요?": "¿Eliminar la sala «:name»?",
+    "모든 참여자의 대화방 목록에서 제거됩니다. 기존 대화와 파일은 보존됩니다.": "La sala se quitará de la lista de todos los participantes. Los mensajes y archivos existentes se conservarán.",
+    "대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.": "Se quitó la sala de la lista. Los mensajes y archivos existentes se conservaron."
 }

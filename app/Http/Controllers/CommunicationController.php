@@ -41,8 +41,10 @@ class CommunicationController extends Controller
         $rooms = $this->communicationService->roomsForUser($user);
 
         $roomLabels = [];
+        $manageableRooms = [];
         foreach ($rooms as $room) {
             $roomLabels[$room->id] = $this->roomLabel($room, $user);
+            $manageableRooms[$room->id] = $this->communicationService->canManageRoom($user, $room);
         }
 
         return view('communication.index', [
@@ -50,6 +52,7 @@ class CommunicationController extends Controller
             'employee' => $user->employee,
             'rooms' => $rooms,
             'roomLabels' => $roomLabels,
+            'manageableRooms' => $manageableRooms,
             'unreadCounts' => $this->communicationService->unreadCountsForUser($user),
             // 방마다 "나를 부른 것" 수 · 알림 수준 — 조용히 해 둔 방은 흐리게, 부른 방은 @ 로.
             'personalUnread' => $this->communicationService->personalUnreadByRoom($user),
@@ -548,16 +551,16 @@ class CommunicationController extends Controller
     }
 
     /**
-     * 방 정리 — 대화가 오간 방은 지우지 않고 보관으로 내린다.
+     * Remove a room from everyone's active list while retaining its history and files.
      *
-     * 현장 지시·확인의 유일한 기록일 수 있기 때문이다. 규칙은 관리 서비스와 같다.
+     * Empty rooms are retained too, so system-room synchronization cannot recreate them.
      */
-    public function destroyRoom(Request $request, CommunicationRoom $room, CommunicationAdminService $admin): RedirectResponse
+    public function destroyRoom(Request $request, CommunicationRoom $room): RedirectResponse
     {
         abort_unless($this->communicationService->canManageRoom($request->user(), $room), 403);
         $room->update(['status' => 'archived']);
 
-        return redirect()->route('communication.index')->with('success', __('방을 보관했습니다. 기존 대화와 파일은 보존됩니다.'));
+        return redirect()->route('communication.index')->with('success', __('대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.'));
     }
 
     /** 이 방에 누가 있는지 — 그리고 지금 보고 있는지. */

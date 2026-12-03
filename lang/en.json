@@ -692,5 +692,10 @@
     "나만의 업무 AI": "My work assistant",
     "내 권한의 문서 · 대화 · 업무를 연결합니다": "Connects the documents, conversations and work you can access",
     "“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.": "Ask a question, such as “What files are in the document hub?”",
-    "자료를 찾거나 업무에 대해 물어보세요": "Find information or ask about your work"
+    "자료를 찾거나 업무에 대해 물어보세요": "Find information or ask about your work",
+    "대화방 삭제": "Delete room",
+    ":name 대화방 삭제": "Delete room: :name",
+    "“:name” 대화방을 삭제할까요?": "Delete the room “:name”?",
+    "모든 참여자의 대화방 목록에서 제거됩니다. 기존 대화와 파일은 보존됩니다.": "The room will be removed from every participant’s room list. Existing messages and files will be kept.",
+    "대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.": "Room removed from the list. Existing messages and files have been kept."
 }
