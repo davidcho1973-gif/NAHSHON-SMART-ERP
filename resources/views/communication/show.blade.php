@@ -235,7 +235,7 @@
         </header>
 
         <div id="stream-status" class="stream-status" role="status" hidden></div>
-        <main class="field-content" id="thread" data-empty-message="{{ $room->type === 'assistant' ? '“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.' : '첫 메시지를 보내 대화를 시작하세요.' }}"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
+        <main class="field-content" id="thread" data-empty-message="{{ $room->type === 'assistant' ? __('“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.') : '첫 메시지를 보내 대화를 시작하세요.' }}"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
 
         <section class="composer" aria-label="{{ __('메시지 입력') }}">
             @if($canPostTopLevel)
@@ -269,7 +269,7 @@
                             <button class="aibtn" type="button" id="btn-ai" aria-label="AI 에게 묻기" title="AI 에게 묻기" @if($room->type === 'assistant') hidden @endif>AI</button>
                         @endif
                         <textarea name="body" id="body" maxlength="4000" rows="1"
-                                  placeholder="{{ $room->type === 'assistant' ? '자료를 찾거나 업무에 대해 물어보세요' : ($room->type === 'site_announcement' ? '공지 내용' : '메시지 입력') }}"></textarea>
+                                  placeholder="{{ $room->type === 'assistant' ? __('자료를 찾거나 업무에 대해 물어보세요') : ($room->type === 'site_announcement' ? '공지 내용' : '메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
