@@ -194,6 +194,7 @@ class PurchaseRequestService
                 abort_if($row->orders()->exists() || in_array($status, ['cancelled', 'received'], true), 422, '주문 전 요청만 확정할 수 있습니다.');
                 abort_unless(! empty($data['lines']), 422, '품목을 입력하세요.');
                 $confirmed = $this->cleanLines($data['lines']);
+                $confirmed = $this->preserveRequesterProducts($row, $confirmed, $data['lines']);
                 foreach ($confirmed as $line) {
                     abort_unless($line['quantity'] !== null && filled($line['unit']), 422, '구매 전 수량과 단위를 확인하세요.');
                 }
@@ -360,6 +361,7 @@ class PurchaseRequestService
             $received = round((float) $line->allocations->filter(fn ($a): bool => $a->receiptLine?->receipt?->isConfirmed() === true)->sum('quantity'), 3);
 
             return ['id' => $line->id, 'name' => $line->name, 'specification' => $line->specification,
+                'manufacturer' => $line->manufacturer, 'model_number' => $line->model_number, 'product_confirmed' => $line->product_confirmed,
                 'quantity' => $line->quantity !== null ? (float) $line->quantity : null, 'unit' => $line->unit, 'product_url' => $line->product_url,
                 'ordered_quantity' => $ordered, 'remaining_to_order' => max(0, round((float) $line->quantity - $ordered, 3)),
                 'received_quantity' => $received, 'remaining_to_receive' => max(0, round($ordered - $received, 3))];
@@ -412,6 +414,7 @@ class PurchaseRequestService
         }
         $result = ['approval_required' => (bool) $row->approval_required, 'approval_status' => $row->approval_status, 'id' => $row->id, 'version' => $row->version, 'status' => $status, 'status_label' => PurchaseRequest::STATUSES[$status] ?? $status,
             'site_id' => $row->site_id, 'site_name' => $row->site?->name, 'site_address' => $row->site?->address, 'requester_name' => $row->requester?->name,
+            'form_number' => 'PR-'.str_pad((string) $row->id, 6, '0', STR_PAD_LEFT),
             'requested_by_id' => $row->requested_by_id, 'need_by' => $row->need_by?->toDateString(), 'note' => $row->note,
             'eta' => $row->eta?->toDateString(), 'reason' => $row->reason, 'lines' => $lines, 'orders' => $orders,
             'title' => $lines[0]['name'] ?? '구매 요청', 'created_at' => $row->created_at?->toIso8601String(),
@@ -498,7 +501,8 @@ class PurchaseRequestService
     {
         $job = AiJob::whereKey($jobId)->lockForUpdate()->first();
         abort_unless($job && $job->kind === 'purchase_draft' && $job->status === 'done' && $job->user_id === $user->id
-            && (int) ($job->params['site_id'] ?? 0) === $row->site_id && ($job->params['mode'] ?? null) === $mode, 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
+            && (int) ($job->params['site_id'] ?? 0) === $row->site_id
+            && in_array($job->params['mode'] ?? null, $mode === 'request' ? ['request', 'search'] : ['order'], true), 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
         if ($mode === 'order') {
             abort_unless(in_array($job->result['doc_kind'] ?? null, ['purchase_order', 'order_confirmation'], true), 422,
                 '견적·청구·배송 자료만으로 구매완료를 확인할 수 없습니다. 주문 확인서를 첨부하세요.');
@@ -554,6 +558,9 @@ class PurchaseRequestService
     private function lineRules(bool $required = true): array
     {
         return ['lines' => ($required ? 'required' : 'sometimes').'|array|min:1|max:100',
+            'lines.*.id' => 'sometimes|integer|min:1|distinct',
+            'lines.*.manufacturer' => 'nullable|string|max:160', 'lines.*.model_number' => 'nullable|string|max:160',
+            'lines.*.product_confirmed' => 'sometimes|boolean',
             'lines.*.name' => 'required|string|max:255', 'lines.*.specification' => 'nullable|string|max:4000',
             'lines.*.quantity' => 'nullable|numeric|min:0.001|max:99999999999.999',
             'lines.*.unit' => 'nullable|string|max:32', 'lines.*.product_url' => 'nullable|url:http,https|max:2048'];
@@ -569,9 +576,36 @@ class PurchaseRequestService
             }
 
             return ['name' => $name, 'specification' => trim((string) ($line['specification'] ?? '')) ?: null,
+                'manufacturer' => trim((string) ($line['manufacturer'] ?? '')) ?: null,
+                'model_number' => trim((string) ($line['model_number'] ?? '')) ?: null,
+                'product_confirmed' => (bool) ($line['product_confirmed'] ?? false),
                 'quantity' => isset($line['quantity']) ? round((float) $line['quantity'], 3) : null, 'unit' => $unit ?: null,
                 'product_url' => trim((string) ($line['product_url'] ?? '')) ?: null];
         }, $lines);
+    }
+
+    /** A buyer may resolve quantities, but cannot replace or attest the requester's selected product. */
+    private function preserveRequesterProducts(PurchaseRequest $row, array $lines, array $input): array
+    {
+        $existing = $row->lines()->get()->keyBy('id');
+        $seen = [];
+        foreach ($lines as $i => &$line) {
+            $original = isset($input[$i]['id']) ? $existing->get($input[$i]['id']) : null;
+            abort_if(isset($input[$i]['id']) && ! $original, 422, '이 요청에 속한 품목을 선택하세요.');
+            abort_if($line['product_confirmed'] && ! $original?->product_confirmed, 422, '제품 확인은 구매 요청자가 해야 합니다. 정보 요청으로 확인을 받아주세요.');
+            $line['product_confirmed'] = (bool) $original?->product_confirmed;
+            if (! $line['product_confirmed']) {
+                continue;
+            }
+            foreach (['name', 'manufacturer', 'model_number', 'specification', 'product_url'] as $field) {
+                abort_unless($line[$field] === $original->$field, 422, '요청자가 확인한 제품은 변경할 수 없습니다. 정보 요청으로 변경할 제품을 확인받으세요.');
+            }
+            $seen[] = $original->id;
+        }
+        unset($line);
+        abort_if($existing->where('product_confirmed', true)->keys()->diff($seen)->isNotEmpty(), 422, '요청자가 확인한 품목을 삭제할 수 없습니다. 정보 요청으로 확인받으세요.');
+
+        return $lines;
     }
 
     private function relations(): array
@@ -622,7 +656,7 @@ class PurchaseRequestService
 
     private function attachmentRow(PurchaseRequestAttachment $file): array
     {
-        return ['id' => $file->id, 'name' => $file->name, 'purpose' => $file->purpose,
+        return ['id' => $file->id, 'name' => $file->name, 'purpose' => $file->purpose, 'mime' => $file->mime,
             'download_url' => '/purchase-requests/'.$file->purchase_request_id.'/attachments/'.$file->id.'/download'];
     }
 

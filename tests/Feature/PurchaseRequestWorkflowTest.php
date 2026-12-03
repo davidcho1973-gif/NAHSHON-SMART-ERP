@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SendPurchaseInquiry;
 use App\Models\AiJob;
 use App\Models\CommunicationNotification;
 use App\Models\Company;
@@ -15,14 +16,18 @@ use App\Models\PurchaseRequestOrder;
 use App\Models\Site;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 use App\Support\WorkerDeviceSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Mail\Message;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\Mime\Email;
 use Tests\TestCase;
 
 class PurchaseRequestWorkflowTest extends TestCase
@@ -83,6 +88,72 @@ class PurchaseRequestWorkflowTest extends TestCase
             ['action' => 'resolve', 'version' => $confirmed['version'], 'lines' => [['name' => 'x', 'quantity' => 1, 'unit' => 'EA']]])->assertForbidden();
     }
 
+    public function test_requester_product_identity_survives_handoff_and_buyer_cannot_replace_it(): void
+    {
+        $line = array_merge($this->payload()['lines'][0], ['manufacturer' => 'Test maker', 'model_number' => 'TEST-075', 'product_confirmed' => true]);
+        $row = $this->createRequest(['lines' => [$line]]);
+        $selected = $row['lines'][0];
+        $this->assertSame('TEST-075', $selected['model_number']);
+        $this->assertTrue($selected['product_confirmed']);
+        $this->actingAsPurchaseUser($this->buyer)->getJson('/purchase-requests/'.$row['id'])
+            ->assertJsonPath('request.lines.0.manufacturer', 'Test maker')->assertJsonPath('request.lines.0.product_confirmed', true);
+        foreach (['name' => 'Different fitting', 'manufacturer' => 'Other maker', 'model_number' => 'TEST-100', 'specification' => '1 inch', 'product_url' => 'https://example.com/other'] as $field => $value) {
+            $this->postJson('/purchase-requests/'.$row['id'].'/action', ['action' => 'resolve', 'version' => $row['version'],
+                'lines' => [array_merge($selected, [$field => $value, 'product_confirmed' => false])]])->assertUnprocessable();
+        }
+        $this->postJson('/purchase-requests/'.$row['id'].'/action', ['action' => 'resolve', 'version' => $row['version'],
+            'lines' => [$this->payload()['lines'][0]]])->assertUnprocessable();
+        $this->assertDatabaseHas('purchase_request_lines', ['id' => $selected['id'], 'model_number' => 'TEST-075', 'product_confirmed' => true]);
+        $this->postJson('/purchase-requests/'.$row['id'].'/action', ['action' => 'resolve', 'version' => $row['version'],
+            'lines' => [array_merge($selected, ['quantity' => 12, 'product_confirmed' => false])]])
+            ->assertOk()->assertJsonPath('request.lines.0.quantity', 12)->assertJsonPath('request.lines.0.product_confirmed', true);
+    }
+
+    public function test_only_requester_can_attest_or_reselect_a_product_when_asked_for_information(): void
+    {
+        $row = $this->createRequest();
+        $line = array_merge($row['lines'][0], ['manufacturer' => 'Test maker', 'model_number' => 'TEST-075', 'product_confirmed' => true]);
+        $this->actingAsPurchaseUser($this->buyer)->postJson('/purchase-requests/'.$row['id'].'/action', [
+            'action' => 'resolve', 'version' => $row['version'], 'lines' => [$line],
+        ])->assertUnprocessable();
+        $needs = $this->postJson('/purchase-requests/'.$row['id'].'/action', [
+            'action' => 'needs_info', 'version' => $row['version'], 'reason' => 'size',
+        ])->assertOk()->json('request');
+        $action = ['action' => 'clarify', 'version' => $needs['version'], 'lines' => [$line]];
+        $this->postJson('/purchase-requests/'.$row['id'].'/action', $action)->assertForbidden();
+        $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests/'.$row['id'].'/action', $action)
+            ->assertOk()->assertJsonPath('request.lines.0.model_number', 'TEST-075')->assertJsonPath('request.lines.0.product_confirmed', true);
+    }
+
+    public function test_requester_page_prioritizes_product_selection_and_versions_assets_by_content(): void
+    {
+        $this->actingAsPurchaseUser($this->requester)->get('/attendance-app/purchase-requests')
+            ->assertOk()->assertSee('AI로 제품 찾기')->assertSee('원하는 제품 확인')
+            ->assertDontSee('사무실에서 확인해 구매합니다.')
+            ->assertSee('purchase-common.js?v='.substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16), false)
+            ->assertSee('purchase-requests-mobile.js?v='.substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16), false);
+    }
+
+    public function test_printable_requisition_uses_saved_product_details_and_request_photos_without_buyer_evidence(): void
+    {
+        $row = $this->createRequest(['note' => '<script>unsafe</script>', 'lines' => [array_merge($this->payload()['lines'][0],
+            ['manufacturer' => 'Test maker', 'model_number' => 'TEST-075', 'product_confirmed' => true])]]);
+        $model = PurchaseRequest::findOrFail($row['id']);
+        $photo = $model->attachments()->create(['purpose' => 'request', 'disk' => 'local', 'path' => 'label.jpg', 'name' => 'request-label.jpg', 'mime' => 'image/jpeg', 'size' => 20]);
+        $model->attachments()->create(['purpose' => 'order', 'disk' => 'local', 'path' => 'private.pdf', 'name' => 'PRIVATE-INVOICE.pdf', 'mime' => 'application/pdf', 'size' => 20]);
+        $url = '/purchase-requests/'.$row['id'].'/print';
+        foreach ([$this->requester, $this->buyer] as $user) {
+            $response = $this->actingAsPurchaseUser($user)->get($url)->assertOk()
+                ->assertSee('자재·장비 구매신청서')->assertSee($row['form_number'])->assertSee('TEST-075')
+                ->assertSee('요청자가 제품·규격 확인')->assertSee('request-label.jpg')->assertSee('인쇄 · PDF 저장')
+                ->assertSee('/attachments/'.$photo->id.'/download', false)->assertSee('&lt;script&gt;unsafe&lt;/script&gt;', false)
+                ->assertDontSee('PRIVATE-INVOICE')->assertDontSee('<script>unsafe', false);
+            $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        }
+        $this->actingAsPurchaseUser($this->user())->get($url)->assertNotFound();
+        $this->actingAsPurchaseUser($this->user(['purchase_buy_enabled' => true, 'allowed_site_id' => $this->otherSite->id]))->get($url)->assertNotFound();
+    }
+
     public function test_supplier_confirmation_is_explicit_and_a_changed_delivery_date_requires_reconfirmation(): void
     {
         $row = $this->createRequest();
@@ -107,8 +178,8 @@ class PurchaseRequestWorkflowTest extends TestCase
             'attachment_ids' => [], 'request_key' => (string) Str::uuid()];
         $this->postJson('/purchase-requests/'.$row['id'].'/email', $payload)->assertOk()->assertJsonPath('delivery', 'queued');
         $this->postJson('/purchase-requests/'.$row['id'].'/email', $payload)->assertOk()->assertJsonPath('replayed', true);
-        Bus::assertDispatched(\App\Jobs\SendPurchaseInquiry::class, 1);
-        Bus::assertDispatched(\App\Jobs\SendPurchaseInquiry::class, fn ($job) => $job->connection === 'document-analysis' && $job->queue === 'purchases');
+        Bus::assertDispatched(SendPurchaseInquiry::class, 1);
+        Bus::assertDispatched(SendPurchaseInquiry::class, fn ($job) => $job->connection === 'document-analysis' && $job->queue === 'purchases');
         $this->postJson('/purchase-requests/'.$row['id'].'/email', array_merge($payload, ['body' => 'Changed']))->assertConflict();
         $this->postJson('/purchase-requests/'.$row['id'].'/email', array_merge($payload,
             ['request_key' => (string) Str::uuid(), 'attachment_ids' => [999999]]))->assertUnprocessable();
@@ -126,21 +197,21 @@ class PurchaseRequestWorkflowTest extends TestCase
             'attachment_ids' => [$file['id']], 'request_key' => (string) Str::uuid()];
         $this->postJson('/purchase-requests/'.$row['id'].'/email', $payload)->assertOk();
         $event = PurchaseRequestEvent::where('purchase_request_id', $row['id'])->where('action', 'email')->firstOrFail();
-        \Illuminate\Support\Facades\Mail::shouldReceive('raw')->once()->andReturnUsing(function ($body, $callback): void {
-            $message = new \Illuminate\Mail\Message(new \Symfony\Component\Mime\Email);
+        Mail::shouldReceive('raw')->once()->andReturnUsing(function ($body, $callback): void {
+            $message = new Message(new Email);
             $callback($message);
             $this->assertSame('Please quote', $body);
             $this->assertSame('vendor@example.test', $message->getSymfonyMessage()->getTo()[0]->getAddress());
             $this->assertCount(1, $message->getSymfonyMessage()->getAttachments());
         });
-        $job = new \App\Jobs\SendPurchaseInquiry($event->id);
-        $job->handle(app(\App\Services\Procurement\PurchaseRequestService::class));
+        $job = new SendPurchaseInquiry($event->id);
+        $job->handle(app(PurchaseRequestService::class));
         $this->assertSame('sent', $event->fresh()->data['delivery']);
-        $job->handle(app(\App\Services\Procurement\PurchaseRequestService::class));
+        $job->handle(app(PurchaseRequestService::class));
         $this->postJson('/purchase-requests/'.$row['id'].'/email', array_merge($payload, ['request_key' => (string) Str::uuid()]))->assertOk();
         $second = PurchaseRequestEvent::where('purchase_request_id', $row['id'])->where('action', 'email')->latest('id')->firstOrFail();
         $this->buyer->forceFill(['purchase_buy_enabled' => false])->save();
-        (new \App\Jobs\SendPurchaseInquiry($second->id))->handle(app(\App\Services\Procurement\PurchaseRequestService::class));
+        (new SendPurchaseInquiry($second->id))->handle(app(PurchaseRequestService::class));
         $this->assertSame('failed', $second->fresh()->data['delivery']);
     }
 
@@ -362,6 +433,20 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->get($row['attachments'][0]['download_url'])->assertOk();
         $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['analysis_job_id' => $job->id]))->assertUnprocessable();
         $this->assertSame(1, PurchaseRequest::count(), 'Invalid AI provenance must roll back the request.');
+    }
+
+    public function test_product_search_source_is_attached_after_requester_returns_to_the_completed_search(): void
+    {
+        $path = 'purchase-analysis/'.$this->requester->id.'/label.jpg';
+        Storage::disk('local')->put($path, 'synthetic label');
+        $job = AiJob::create(['user_id' => $this->requester->id, 'kind' => 'purchase_draft', 'status' => 'done',
+            'params' => ['site_id' => $this->site->id, 'mode' => 'search',
+                'source' => ['disk' => 'local', 'path' => $path, 'name' => 'label.jpg', 'mime' => 'image/jpeg']]]);
+        $row = $this->createRequest(['analysis_job_id' => $job->id]);
+        $this->assertCount(1, $row['attachments']);
+        $this->assertSame('label.jpg', $row['attachments'][0]['name']);
+        $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['analysis_job_id' => $job->id]))->assertUnprocessable();
+        $this->assertDatabaseCount('purchase_requests', 1);
     }
 
     public function test_disguised_executable_and_foreign_order_attachment_are_rejected(): void
