@@ -76,17 +76,37 @@ class DocumentExpenseConnector
 
         // 힌트가 표에 없으면 수취인·용도 문맥으로 정본의 추론 규칙에 맡긴다.
         // 그래도 모르면 9999 검토 대기 — 틀린 계정에 앉는 것보다 낫다.
-        $account = self::CATEGORY_MAP[$hint]
-            ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title);
+        $selectedAccount = trim((string) ($money['accounting_account'] ?? ''));
+        $account = $selectedAccount !== ''
+            ? (in_array($selectedAccount, FinanceChartOfAccounts::accounts(), true) ? $selectedAccount : FinanceChartOfAccounts::FALLBACK_ACCOUNT)
+            : (self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title));
         $paidOn = (string) ($money['paid_on'] ?? '');
         $currency = strtoupper(trim((string) ($money['currency'] ?? '')));
+        $reviewReasons = array_values(array_filter((array) ($money['review_reasons'] ?? []), 'is_string'));
+        if ($document->ai_status === 'review_required') {
+            $reviewReasons[] = 'AI 판독 확신이 낮아 원본 확인 필요';
+        }
+        if ($account === FinanceChartOfAccounts::FALLBACK_ACCOUNT) {
+            $reviewReasons[] = '계정과목 확인 필요';
+        }
+        if (! in_array($money['payment_type'] ?? null, ['corporate', 'personal'], true)) {
+            $reviewReasons[] = '회사 결제인지 개인 결제인지 확인 필요';
+        }
+        if ($currency !== 'USD') {
+            $reviewReasons[] = '통화·USD 환산 금액 확인 필요';
+        }
+        $parsedDate = \DateTimeImmutable::createFromFormat('!Y-m-d', $paidOn);
+        if (! $parsedDate || $parsedDate->format('Y-m-d') !== $paidOn) {
+            $reviewReasons[] = '지출 날짜 확인 필요';
+        }
+        $money['review_reasons'] = array_values(array_unique($reviewReasons));
 
         $attributes = [
             'company_id' => $document->company_id,
             'vendor_id' => Vendor::matchByName($payee),
             'site_id' => $document->site_id,
             'project_id' => $document->project_id,
-            'payment_type' => 'corporate',
+            'payment_type' => ($money['payment_type'] ?? null) === 'personal' ? 'personal' : 'corporate',
             'category' => $account,
             'accounting_account' => $account,
             'description' => '[문서함] '.($document->title ?: $document->original_file_name)
@@ -94,7 +114,7 @@ class DocumentExpenseConnector
                 .($purpose !== '' ? ' · '.$purpose : '')
                 .($currency !== '' && $currency !== 'USD' ? " ({$currency})" : ''),
             'amount' => $amount,
-            'expense_date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $paidOn) === 1
+            'expense_date' => $parsedDate && $parsedDate->format('Y-m-d') === $paidOn
                 ? $paidOn
                 : ($document->document_date?->toDateString() ?? now()->toDateString()),
             'ocr_data' => [
@@ -103,6 +123,9 @@ class DocumentExpenseConnector
                 'document_uuid' => $document->uuid,
                 'document_type' => $document->document_type,
                 'category_hint' => $hint,
+                // Retain extracted proof for the reviewer; classification is a draft, never approval.
+                'receipt_analysis' => array_intersect_key($money, array_flip(['amount', 'currency', 'paid_on', 'payee', 'purpose', 'accounting_account', 'tax', 'subtotal', 'items', 'payment_type', 'review_reasons'])),
+                'requires_review' => true,
             ],
         ];
 

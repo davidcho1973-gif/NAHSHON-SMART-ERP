@@ -36,6 +36,14 @@
         card.append(remove); list.append(card);
       });
       picked.append(list);
+      if (!files.length && receiptMode) receiptMode.value = '0';
+      if (files.length && receiptMode?.value === '1') {
+        const label = document.createElement('div'); label.className = 'chat-upload-quality';
+        label.textContent = t('영수증 접수 · AI 분석 → ERP 초안 → 담당자 확인');
+        const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = t('일반 첨부로 변경'); cancel.disabled = state.locked;
+        cancel.addEventListener('click', () => { if (!state.locked) { receiptMode.value = '0'; render(); } });
+        label.append(cancel); picked.append(label);
+      }
       if (files.length && picked.dataset.archiveFolder) {
         const destination = document.createElement('div'); destination.className = 'chat-upload-quality';
         destination.textContent = '☁ ' + picked.dataset.archiveFolder + ' · ' + t('공용 보관'); picked.append(destination);
@@ -51,11 +59,12 @@
       const transfer = new DataTransfer(); files.forEach(file => transfer.items.add(file)); input.files = transfer.files; render();
     }
     function add(files) {
-      if (state.locked) return;
+      if (state.locked) return false;
       const next = Array.from(input.files);
       Array.from(files).forEach(file => { if (!next.some(old => old.name === file.name && old.size === file.size && old.lastModified === file.lastModified)) next.push(file); });
-      if (next.length > 10) { root.alert(t('파일은 한 번에 10개까지 보낼 수 있습니다.')); return; }
+      if (next.length > 10) { root.alert(t('파일은 한 번에 10개까지 보낼 수 있습니다.')); return false; }
       setFiles(next);
+      return true;
     }
     input.addEventListener('change', () => {
       const selected = Array.from(input.files), previous = state.files;
@@ -69,6 +78,21 @@
       cameraButton.addEventListener('click', () => { if (!state.locked) camera.click(); });
       camera.addEventListener('change', () => { add(camera.files); camera.value = ''; });
     }
+    const receiptMode = form.querySelector('[data-receipt-mode]');
+    if (receiptMode) {
+      ['camera', 'files'].forEach(kind => {
+        const picker = form.querySelector('[data-receipt-' + kind + '-input]');
+        form.querySelector('[data-receipt-' + kind + ']').addEventListener('click', () => { if (!state.locked) picker.click(); });
+        picker.addEventListener('change', () => {
+          if (picker.files.length && add(picker.files)) {
+            receiptMode.value = '1';
+            form.querySelector('[data-receipt-menu]').open = false;
+            render();
+          }
+          picker.value = '';
+        });
+      });
+    }
     textInput.addEventListener('paste', event => {
       const files = Array.from(event.clipboardData?.files || []);
       if (files.length) { event.preventDefault(); add(files); }
@@ -77,7 +101,7 @@
     form.addEventListener('drop', event => {
       if (event.dataTransfer?.files.length) { event.preventDefault(); add(event.dataTransfer.files); }
     });
-    state.clear = () => { input.value = ''; render(); };
+    state.clear = () => { input.value = ''; if (receiptMode) receiptMode.value = '0'; render(); };
     state.lock = locked => { state.locked = locked; picked.querySelectorAll('button,input').forEach(el => { el.disabled = locked; }); };
     return state;
   }

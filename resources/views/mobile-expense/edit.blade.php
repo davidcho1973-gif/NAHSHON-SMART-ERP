@@ -50,6 +50,31 @@
       <div class="alert">{{ $errors->first() }}</div>
     @endif
 
+    @php($receiptAnalysis = $expense->ocr_data['receipt_analysis'] ?? [])
+    @if(is_array($receiptAnalysis) && $receiptAnalysis !== [])
+      <details class="form-card" open>
+        <summary>AI 영수증 판독 · 확정 전 확인</summary>
+        <p style="font-size:13px;line-height:1.6">원본과 금액·계정과목·결제수단을 확인해 주세요. 아래 값은 AI가 읽은 초안입니다.</p>
+        @foreach((array) ($receiptAnalysis['review_reasons'] ?? []) as $reason)
+          @if(is_string($reason))<p style="color:#b45309;font-size:13px">• {{ $reason }}</p>@endif
+        @endforeach
+        <dl style="font-size:13px;line-height:1.6">
+          @foreach(['payee' => '거래처', 'paid_on' => '판독 날짜', 'currency' => '통화', 'subtotal' => '세전 금액', 'tax' => '세금', 'amount' => '총액', 'payment_type' => '판독 결제수단'] as $field => $label)
+            @if(isset($receiptAnalysis[$field]) && is_scalar($receiptAnalysis[$field]))
+              <dt>{{ $label }}</dt><dd>{{ $receiptAnalysis[$field] }}</dd>
+            @endif
+          @endforeach
+        </dl>
+        @foreach(array_slice((array) ($receiptAnalysis['items'] ?? []), 0, 50) as $item)
+          @if(is_array($item) && is_string($item['description'] ?? null))
+            <p style="font-size:12px">{{ $item['description'] }}
+              @if(is_numeric($item['quantity'] ?? null)) · {{ $item['quantity'] }} @endif
+              @if(is_numeric($item['amount'] ?? null)) · {{ number_format((float) $item['amount'], 2) }} @endif
+            </p>
+          @endif
+        @endforeach
+      </details>
+    @endif
     <form class="form-card" action="{{ route('mobile-expense.update', $expense) }}" method="POST" enctype="multipart/form-data">
       @csrf
       @method('PUT')
