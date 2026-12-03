@@ -1,3 +1,7 @@
+## CODEX — 2026-12-02 Mail analysis browser cache correction
+- Live verification of PR247 found the browser retained the old mail-intake script because the asset query version was a fixed date. Version the script by its content hash so each change invalidates cached UI code without requiring staff to clear browser data.
+- PR247 Linux full CI passed (3,460 tests, 19,962 assertions), synthetic browser passed and Deploy NAHSHON passed at 9a59110. Actual 703K attachment 775 reached analyzing through the scheduled mail queue. Post-analysis result verification continues. Inbox rendering regression: 6 tests / 26 assertions passed.
+
 ## CODEX — 2026-12-02 Mail analysis reliability and OpenAI company answers (in progress)
 - Root cause: automatic ingestion/recovery used the stopped general documents queue while manual requests used mail-intake with a 90-second database retry lease for a 600-second job. Recovery did not recognize pending mail-intake jobs. Unify collection, manual retry and recovery on the dedicated mail queue and document-analysis connection; mailbox sync follows the same worker.
 - Company document questions now use the verified OpenAI model policy, strict structured answers and bounded requests. Preserve permission rechecks, source provenance, budget accounting, approval-only company knowledge and private originals. Show safe analysis errors, model/time, extracted facts and suggested actions; link actual cited originals from inbox answers.
