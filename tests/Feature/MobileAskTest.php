@@ -14,7 +14,7 @@ use App\Models\WbsItem;
 use App\Services\Communication\ChatFactFinder;
 use App\Services\Documents\DocumentAsk;
 use App\Support\AiInformationAccess;
-use App\Support\AnthropicChat;
+use App\Support\OpenAiBrain;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -75,7 +75,7 @@ class MobileAskTest extends TestCase
     /** @param array<string, mixed> $reply */
     private function fakeClaude(array $reply, ?string &$seenPrompt = null): void
     {
-        $mock = \Mockery::mock(AnthropicChat::class);
+        $mock = \Mockery::mock(OpenAiBrain::class);
         $mock->shouldReceive('available')->andReturn(true);
         $mock->shouldReceive('model')->andReturn('claude-test');
         $mock->shouldReceive('json')->andReturnUsing(function (array $payload) use ($reply, &$seenPrompt): array {
@@ -83,7 +83,7 @@ class MobileAskTest extends TestCase
 
             return $reply;
         });
-        $this->app->instance(AnthropicChat::class, $mock);
+        $this->app->instance(OpenAiBrain::class, $mock);
     }
 
     public function test_a_manager_asks_and_gets_an_answer_with_an_openable_source(): void
@@ -161,12 +161,12 @@ class MobileAskTest extends TestCase
     public function test_money_questions_from_someone_without_finance_rights_are_marked_denied(): void
     {
         $worker = $this->manager('foreman');
-        $mock = \Mockery::mock(AnthropicChat::class);
+        $mock = \Mockery::mock(OpenAiBrain::class);
         $mock->shouldReceive('available')->andReturn(true);
         $mock->shouldReceive('model')->andReturn('test');
         $mock->shouldNotReceive('json');
         $mock->shouldNotReceive('raw');
-        $this->app->instance(AnthropicChat::class, $mock);
+        $this->app->instance(OpenAiBrain::class, $mock);
 
         $res = $this->actingAsPersonalAppUser($worker)->postJson(route('ask.question'), ['question' => '이번 달 경비 얼마 썼어?']);
 
@@ -180,7 +180,7 @@ class MobileAskTest extends TestCase
         $other = $this->manager();
         DocumentQuestion::create(['user_id' => $other->id, 'question' => '남의 질문', 'answer' => 'x', 'found' => true]);
         DocumentQuestion::create(['user_id' => $me->id, 'question' => '내 질문', 'answer' => 'y', 'found' => true, 'access_context' => AiInformationAccess::context($me)]);
-        config(['services.anthropic.api_key' => 'test-key']);
+        config(['services.openai.api_key' => 'test-key']);
 
         $res = $this->actingAsPersonalAppUser($me)->get(route('attendance-app.ask'));
 
@@ -189,7 +189,7 @@ class MobileAskTest extends TestCase
 
     public function test_the_screen_says_when_the_assistant_is_off(): void
     {
-        config(['services.anthropic.api_key' => '']);
+        config(['services.openai.api_key' => '']);
 
         $this->actingAsPersonalAppUser($this->manager())->get(route('attendance-app.ask'))
             ->assertOk()->assertSee('켜져 있지 않습니다')->assertDontSee('id="go"', false);
@@ -370,14 +370,14 @@ class MobileAskTest extends TestCase
     {
         $doc = $this->spec();
         $worker = $this->manager('foreman');
-        $mock = \Mockery::mock(AnthropicChat::class);
+        $mock = \Mockery::mock(OpenAiBrain::class);
         $mock->shouldReceive('available')->andReturn(true);
         $mock->shouldReceive('json')->once()->andReturnUsing(function () use ($doc): array {
             $doc->update(['confidentiality' => 'confidential']);
 
             return ['answer' => '양생 대기일 없음', 'found' => true, 'sources' => []];
         });
-        $this->app->instance(AnthropicChat::class, $mock);
+        $this->app->instance(OpenAiBrain::class, $mock);
         $this->actingAsPersonalAppUser($worker)->postJson(route('ask.question'), ['question' => '양생 알려줘'])
             ->assertStatus(422)->assertJson(['success' => false])->assertJsonMissing(['answer' => '양생 대기일 없음']);
         $this->assertDatabaseCount('document_questions', 0);

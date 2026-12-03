@@ -12,7 +12,7 @@ use App\Services\Communication\ChatFactFinder;
 use App\Support\AccessPolicy;
 use App\Support\AiAssistantBudget;
 use App\Support\AiInformationAccess;
-use App\Support\AnthropicChat;
+use App\Support\OpenAiBrain;
 use App\Support\JobAccess;
 use App\Support\Org;
 use DomainException;
@@ -40,14 +40,14 @@ class DocumentAsk
     public const RECENT = 10;
 
     public function __construct(
-        private readonly AnthropicChat $claude,
+        private readonly OpenAiBrain $brain,
         private readonly ChatFactFinder $facts,
         private readonly AiAssistantBudget $budget,
     ) {}
 
     public function available(): bool
     {
-        return $this->budget->enabled() && $this->claude->available();
+        return $this->budget->enabled() && $this->brain->available();
     }
 
     /**
@@ -120,7 +120,7 @@ class DocumentAsk
             'found' => $reply['found'],
             'sources' => $sources,
             'denied' => $gathered['denied'],
-            'model' => $this->claude->model(),
+            'model' => $this->brain->model(),
             'access_context' => $accessContext,
             'source_document_ids' => $provenance,
             'source_erp_records' => $recordSources,
@@ -136,6 +136,7 @@ class DocumentAsk
             'denied' => $gathered['denied'],
             'siteName' => $site?->name,
             'askedAt' => $row->created_at?->format('m-d H:i'),
+            'model' => $row->model,
         ];
     }
 
@@ -277,7 +278,7 @@ class DocumentAsk
         ];
 
         $json = $this->budget->run($asker, $site?->company_id, 'document_ask', $payload,
-            fn (array $bounded): ?array => $this->claude->json($bounded));
+            fn (array $bounded): ?array => $this->brain->json($bounded));
 
         if (! is_array($json) || ! is_string($json['answer'] ?? null) || trim($json['answer']) === '') {
             // Invalid output must not trigger a second paid provider call.

@@ -26,6 +26,12 @@ final class DocumentAnalysisFailure
         if (str_contains($m, 'is not configured') || preg_match('/\b(401|403)\b/', $m) || str_contains($m, 'api key not valid')) {
             return '[AI_AUTH] AI 키 또는 접근 권한을 확인해 주세요. 관리자 설정 및 공급사 인증 기록 확인이 필요합니다.';
         }
+        if (preg_match('/\b402\b/', $m) || str_contains($m, 'insufficient_quota')) {
+            return '[AI_CREDIT] AI API 크레딧 또는 결제 한도가 부족합니다. 공급사 결제 상태를 확인한 후 재분석해 주세요.';
+        }
+        if (str_contains($m, '[ai_response]') || str_contains($m, 'refusal')) {
+            return '[AI_RESPONSE] AI 응답이 완료되지 않았거나 분석이 거부되었습니다. 원본과 응답 로그를 확인해 주세요.';
+        }
         if (str_contains($m, 'not valid json') || str_contains($m, 'no analysis text')) {
             return '[AI_RESPONSE] AI 응답 형식이 올바르지 않습니다. 응답 로그를 확인해 주세요.';
         }

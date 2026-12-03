@@ -39,6 +39,8 @@ class ChatAssistantPrivacyTest extends TestCase
     {
         parent::setUp();
         config(['services.anthropic.api_key' => 'synthetic-test-key', 'ai_assistant.enabled' => true]);
+        config(['services.openai.api_key' => 'synthetic-test-key', 'services.openai.endpoint' => 'https://api.openai.com']);
+        $this->mock(\App\Services\Mail\MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
         Http::preventStrayRequests();
         $this->company = Company::create(['code' => 'PRIVATE', 'name' => 'Private fixture', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'PRIVATE-SITE', 'name' => 'Private site', 'status' => 'active']);
@@ -144,8 +146,7 @@ class ChatAssistantPrivacyTest extends TestCase
             $decoy->search_text = 'Unrelated source';
             $decoy->save();
         }
-        Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text',
-            'text' => '{"answer":"검사 기한을 확인했습니다","found":true,"sources":[]}']]])]);
+        Http::fake(['*api.openai.com*' => Http::response(['choices' => [['message' => ['content' => '{"answer":"검사 기한을 확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
         $this->assertTrue(app(DocumentAsk::class)->ask($this->asker, '검사 일정 알려줘')['success']);
         $this->assertContains($doc->id, DocumentQuestion::query()->sole()->source_document_ids);
         $this->assertCount(1, app(DocumentAsk::class)->recent($this->asker));
@@ -255,8 +256,7 @@ class ChatAssistantPrivacyTest extends TestCase
     {
         $this->privateSource();
         config(['services.gemini.api_key' => 'synthetic-gemini-key']);
-        Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text',
-            'text' => '{"answer":"확인했습니다","found":true,"sources":[]}']]])]);
+        Http::fake(['*api.openai.com*' => Http::response(['choices' => [['message' => ['content' => '{"answer":"확인했습니다","found":true,"sources":[]}'], 'finish_reason' => 'stop']]])]);
         $this->assertTrue(app(DocumentAsk::class)->ask($this->asker, '배관 공정 알려줘')['success']);
         Http::assertSentCount(1);
         $this->assertSame(1, DB::table('ai_assistant_requests')->count());

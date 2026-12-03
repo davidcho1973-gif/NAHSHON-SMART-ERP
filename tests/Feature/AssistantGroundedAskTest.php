@@ -41,6 +41,8 @@ class AssistantGroundedAskTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['services.openai.api_key' => 'synthetic-test-key', 'services.openai.endpoint' => 'https://api.openai.com']);
+        $this->mock(\App\Services\Mail\MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
         Http::preventStrayRequests();
         config([
             'ai_assistant.enabled' => true,
@@ -127,7 +129,7 @@ class AssistantGroundedAskTest extends TestCase
 
     private function fakeProvider(string $label, string $field, ?callable $duringResponse = null): void
     {
-        Http::fake(['https://api.anthropic.com/v1/messages' => function (Request $request) use ($label, $field, $duringResponse) {
+        Http::fake(['https://api.openai.com/v1/chat/completions' => function (Request $request) use ($label, $field, $duringResponse) {
             $payload = $request->data();
             $this->providerPayloads[] = $payload;
             $facts = $this->factsFromPayload($payload);
@@ -139,17 +141,16 @@ class AssistantGroundedAskTest extends TestCase
             $answer = $rows === [] ? AiInformationAccess::DENIED : '확인된 기록: '.implode(', ', array_column($rows, $field));
 
             return Http::response([
-                'content' => [['type' => 'text', 'text' => json_encode([
+                'choices' => [['message' => ['content' => json_encode([
                     'answer' => $answer, 'found' => $rows !== [], 'sources' => [],
-                ], JSON_UNESCAPED_UNICODE)]],
-                'stop_reason' => 'end_turn',
+                ], JSON_UNESCAPED_UNICODE)], 'finish_reason' => 'stop']],
             ]);
         }]);
     }
 
     private function factsFromPayload(array $payload): array
     {
-        $content = $payload['messages'][0]['content'] ?? '';
+        $content = $payload['messages'][1]['content'] ?? '';
         $this->assertSame(1, preg_match('/^\[조회한 사실\]\n\n(.*?)\n\n\[질문\]/su', $content, $matches));
 
         return json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR);
@@ -188,8 +189,8 @@ class AssistantGroundedAskTest extends TestCase
         ])->assertOk()->assertJson(['success' => true, 'found' => true, 'sources' => []]);
 
         Http::assertSentCount(1);
-        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.anthropic.com/v1/messages'
-            && $request->hasHeader('x-api-key', 'synthetic-grounded-ask-test-key'));
+        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.openai.com/v1/chat/completions'
+            && $request->hasHeader('Authorization', 'Bearer synthetic-test-key'));
         $this->assertArrayNotHasKey('tools', $this->providerPayloads[0], 'Ask provides scoped facts, not a general model tool caller.');
         $facts = $this->factsFromPayload($this->providerPayloads[0]);
         $this->assertSame($dataset, $facts[$label]['자료']);
@@ -258,7 +259,7 @@ class AssistantGroundedAskTest extends TestCase
         $this->assertArrayNotHasKey('기성 청구', $facts);
         $this->assertStringNotContainsString('ASK_BILLING_SECRET', json_encode($this->providerPayloads));
         $this->assertStringNotContainsString('ASK_BILLING_SECRET', $response->json('answer'));
-        $this->assertStringContainsString(AiInformationAccess::DENIED, $this->providerPayloads[0]['system']);
+        $this->assertStringContainsString(AiInformationAccess::DENIED, $this->providerPayloads[0]['messages'][0]['content']);
     }
 
     public function test_worker_cannot_enter_business_ask_even_with_a_password_session(): void

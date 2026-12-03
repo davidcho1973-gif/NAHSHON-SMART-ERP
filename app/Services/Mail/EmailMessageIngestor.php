@@ -90,7 +90,7 @@ class EmailMessageIngestor
                     'confidentiality' => 'internal', 'received_at' => $remote['receivedDateTime'] ?? $sentAt,
                     'document_date' => substr($sentAt, 0, 10), 'ai_status' => 'queued',
                 ]);
-                AnalyzeIntelligentDocumentJob::dispatch($document->id)->afterCommit();
+                AnalyzeIntelligentDocumentJob::dispatchDocument($document);
             } catch (UniqueConstraintViolationException) {
                 $document = IntelligentDocument::query()->where('sha256', $sha)
                     ->where('owner_user_id', $connection->user_id)->where('access_level', 'private')->first();
@@ -159,7 +159,7 @@ class EmailMessageIngestor
             'title' => pathinfo($name, PATHINFO_FILENAME), 'access_level' => 'private',
             'confidentiality' => 'internal', 'received_at' => now(), 'ai_status' => 'queued',
         ]);
-        AnalyzeIntelligentDocumentJob::dispatch($doc->id)->afterCommit();
+        AnalyzeIntelligentDocumentJob::dispatchDocument($doc);
     }
 
     private function address(array $row): string
