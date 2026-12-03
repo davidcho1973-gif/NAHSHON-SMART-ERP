@@ -217,6 +217,25 @@ class AppLocaleFollowsChoiceTest extends TestCase
         $this->assertStringContainsString('Sorting it out', $html, '화면 안 JS 문구도 같은 사전에서 나와야 한다.');
     }
 
+    public function test_chat_creation_and_installation_follow_the_selected_language(): void
+    {
+        $user = $this->worker('ko', role: 'super_admin');
+        foreach ([
+            'en' => ['New room', 'Room name', 'Private · invited people only', 'Open this page in Safari.'],
+            'es' => ['Nueva sala', 'Nombre de la sala', 'Privada · solo personas invitadas', 'Abra esta página en Safari.'],
+        ] as $locale => $phrases) {
+            $html = $this->actingAsPersonalAppUser($user)
+                ->withUnencryptedCookie(AppLocale::COOKIE, $locale)
+                ->get(route('communication.index'))->assertOk()->getContent();
+
+            foreach ($phrases as $phrase) {
+                $this->assertStringContainsString($phrase, $html);
+            }
+            $this->assertStringNotContainsString('>앱 설치<', $html);
+            $this->assertStringNotContainsString('>새 대화방<', $html);
+        }
+    }
+
     /** 번역을 켠 화면들 — 여기 없는 화면은 아직 한국어다. */
     private const TRANSLATED_SCREENS = [
         'attendance-app/ask',
@@ -231,9 +250,12 @@ class AppLocaleFollowsChoiceTest extends TestCase
         'communication/activity',
         'communication/browse',
         'communication/index',
+        'communication/partials/rail',
+        'communication/partials/sidebar',
         'communication/search',
         'communication/show',
         'expense-app/index',
+        'partials/chat-install',
     ];
 
     /** 한 줄이라도 빠지면 그 자리만 한글로 남는다 — 반쯤 번역된 화면이 가장 나쁘다. */

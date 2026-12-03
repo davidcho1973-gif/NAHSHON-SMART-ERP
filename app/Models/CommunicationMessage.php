@@ -37,6 +37,7 @@ class CommunicationMessage extends Model
 
     protected $fillable = [
         'communication_room_id',
+        'client_message_id',
         'company_id',
         'site_id',
         'team_id',

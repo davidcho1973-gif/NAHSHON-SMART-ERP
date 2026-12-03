@@ -8,6 +8,7 @@ use App\Models\Site;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Communication\CommunicationService;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * 메신저 방 · 메시지 관리 — Filament CommunicationRoomResource / CommunicationMessageResource
@@ -66,9 +67,9 @@ class CommunicationAdminService
         // 현실적인 뜻이다. 방을 진짜로 지우면 그 안의 지시·확인 기록이 함께 사라지는데,
         // 그건 나중에 "그때 뭐라고 했나" 를 따질 유일한 근거인 경우가 많다.
         $includeArchived = (bool) ($filters['includeArchived'] ?? false);
-        $archivedCount = CommunicationRoom::query()->where('status', 'archived')->count();
+        $archivedCount = $this->visibleRooms()->where('status', 'archived')->count();
 
-        $rooms = CommunicationRoom::query()
+        $rooms = $this->visibleRooms()
             ->when(! $includeArchived, fn ($q) => $q->where('status', 'active'))
             ->with(['site:id,code', 'team:id,name'])
             ->withCount(['members', 'messages'])
@@ -98,6 +99,7 @@ class CommunicationAdminService
         // 1:1 · 그룹방의 글은 관리 화면에도 싣지 않는다. 메신저가 "명단에 있는 사람만" 이라고
         // 약속하는 방이다 — 관리 화면이 그 글을 보여 주면 그 약속이 거짓말이 된다.
         $messages = CommunicationMessage::query()
+            ->whereIn('communication_room_id', $this->visibleRooms()->select('id'))
             ->whereHas('room', fn ($q) => $q->whereNotIn('type', CommunicationRoom::MEMBERS_ONLY))
             ->with(['room:id,name', 'senderEmployee:id,name'])
             ->withCount('reads')
@@ -146,11 +148,11 @@ class CommunicationAdminService
             'statuses' => $this->pairs(CommunicationRoom::STATUS_OPTIONS),
             'kinds' => $this->pairs(CommunicationMessage::KIND_OPTIONS),
             'priorities' => $this->pairs(CommunicationMessage::PRIORITY_OPTIONS),
-            'sites' => Site::query()->orderBy('code')->get(['id', 'code', 'name'])
+            'sites' => $this->communication->sitesForUser(auth()->user())->orderBy('code')->get(['id', 'code', 'name'])
                 ->map(fn (Site $s): array => ['value' => (string) $s->id, 'label' => $s->code.' · '.$s->name])->all(),
-            'teams' => Team::query()->orderBy('name')->get(['id', 'name'])
+            'teams' => Team::query()->whereIn('site_id', $this->communication->sitesForUser(auth()->user())->select('id'))->orderBy('name')->get(['id', 'name'])
                 ->map(fn (Team $t): array => ['value' => (string) $t->id, 'label' => $t->name])->all(),
-            'rooms' => CommunicationRoom::query()->where('status', 'active')->orderBy('name')->get(['id', 'name'])
+            'rooms' => $this->visibleRooms()->where('status', 'active')->orderBy('name')->get(['id', 'name'])
                 ->map(fn (CommunicationRoom $r): array => ['value' => (string) $r->id, 'label' => $r->name])->all(),
         ];
     }
@@ -166,7 +168,7 @@ class CommunicationAdminService
         }
 
         $id = (int) ($input['id'] ?? 0);
-        $room = $id > 0 ? CommunicationRoom::query()->find($id) : new CommunicationRoom;
+        $room = $id > 0 ? $this->manageableRoom($id) : new CommunicationRoom;
         if ($id > 0 && ! $room) {
             return ['success' => false, 'error' => '메신저 방을 찾을 수 없습니다.'];
         }
@@ -181,23 +183,36 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '방 유형을 선택해 주세요.'];
         }
         // 1:1 방은 두 직원의 조합(dm_key)으로만 만들어져야 짝이 어긋나지 않는다.
-        if ($type === CommunicationRoom::TYPE_DIRECT && $id === 0) {
+        if ($type === CommunicationRoom::TYPE_DIRECT) {
             return ['success' => false, 'error' => '1:1 메시지 방은 직원이 대화를 시작할 때 자동으로 만들어집니다. 여기서 만들 수 없습니다.'];
         }
 
-        $siteId = ($input['site_id'] ?? '') !== '' ? (int) $input['site_id'] : null;
-        if ($siteId !== null && ! Site::query()->whereKey($siteId)->exists()) {
+        if ($id > 0 && in_array($room->type, CommunicationRoom::MEMBERS_ONLY, true) && $type !== $room->type) {
+            return ['success' => false, 'error' => '비공개 대화방의 공개 범위는 변경할 수 없습니다.'];
+        }
+
+        $siteId = filled($input['site_id'] ?? null) ? (int) $input['site_id'] : null;
+        if ($siteId !== null && ! $this->communication->sitesForUser(auth()->user())->whereKey($siteId)->exists()) {
             return ['success' => false, 'error' => '현장을 찾을 수 없습니다.'];
         }
 
         $site = $siteId !== null ? Site::query()->find($siteId) : null;
+        $teamId = filled($input['team_id'] ?? null) ? (int) $input['team_id'] : null;
+        if ($teamId !== null && ! Team::query()->whereKey($teamId)
+            ->whereIn('site_id', $this->communication->sitesForUser(auth()->user())->select('id'))
+            ->when($siteId !== null, fn ($q) => $q->where('site_id', $siteId))->exists()) {
+            return ['success' => false, 'error' => '이 현장의 팀을 선택해 주세요.'];
+        }
+        if ($id > 0 && $site && $room->company_id && (int) $site->company_id !== (int) $room->company_id) {
+            return ['success' => false, 'error' => '기존 대화방을 다른 회사로 옮길 수 없습니다.'];
+        }
 
         $room->fill([
             'type' => $type,
             'name' => $name,
             'description' => $this->text($input['description'] ?? null),
             'site_id' => $siteId,
-            'team_id' => ($input['team_id'] ?? '') !== '' ? (int) $input['team_id'] : null,
+            'team_id' => $teamId,
             // 현장을 안 골랐으면 만든 사람의 회사 방이다 — 주제방은 "같은 회사" 로 찾아지므로
             // 회사가 비면 아무도 못 찾는 방이 된다.
             'company_id' => $room->company_id ?: $site?->company_id ?: $this->communication->companyIdOf(auth()->user()),
@@ -231,7 +246,7 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '구성원을 동기화할 권한이 없습니다.'];
         }
 
-        $room = CommunicationRoom::query()->with('site')->find($id);
+        $room = $this->manageableRoom($id);
         if (! $room) {
             return ['success' => false, 'error' => '메신저 방을 찾을 수 없습니다.'];
         }
@@ -259,7 +274,7 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '메신저 방을 삭제할 권한이 없습니다.'];
         }
 
-        $room = CommunicationRoom::query()->find($id);
+        $room = $this->manageableRoom($id);
         if (! $room) {
             return ['success' => false, 'error' => '메신저 방을 찾을 수 없습니다.'];
         }
@@ -309,7 +324,7 @@ class CommunicationAdminService
 
         if ($id > 0) {
             $message = CommunicationMessage::query()->find($id);
-            if (! $message) {
+            if (! $message || ! $this->manageableRoom((int) $message->communication_room_id)) {
                 return ['success' => false, 'error' => '메시지를 찾을 수 없습니다.'];
             }
             // 방은 못 옮긴다. 옮기면 그 방 사람들이 읽지도 않은 글을 읽은 것으로 남는다.
@@ -325,7 +340,7 @@ class CommunicationAdminService
             return ['success' => true, 'id' => $message->id];
         }
 
-        $room = CommunicationRoom::query()->find((int) ($input['communication_room_id'] ?? 0));
+        $room = $this->manageableRoom((int) ($input['communication_room_id'] ?? 0));
         if (! $room) {
             return ['success' => false, 'error' => '메신저 방을 선택해 주세요.'];
         }
@@ -355,7 +370,7 @@ class CommunicationAdminService
         }
 
         $message = CommunicationMessage::query()->find($id);
-        if (! $message) {
+        if (! $message || ! $this->manageableRoom((int) $message->communication_room_id)) {
             return ['success' => false, 'error' => '메시지를 찾을 수 없습니다.'];
         }
 
@@ -368,6 +383,39 @@ class CommunicationAdminService
         $message->delete();
 
         return ['success' => true];
+    }
+
+    /** Admin tools obey the same room membership boundary as the messenger. */
+    private function visibleRooms(): Builder
+    {
+        $actor = auth()->user();
+        if (! $actor) {
+            return CommunicationRoom::query()->whereRaw('1 = 0');
+        }
+
+        $ids = $this->communication->roomQueryForUser($actor)->pluck('id')->all();
+        // Archived rooms remain manageable, but archiving must not remove their privacy boundary.
+        foreach (CommunicationRoom::query()->where('status', 'archived')->get() as $room) {
+            $candidate = clone $room;
+            $candidate->status = 'active';
+            if ($this->communication->canAccessRoom($actor, $candidate)) {
+                $ids[] = $room->id;
+            }
+        }
+
+        return CommunicationRoom::query()->whereIn('id', $ids);
+    }
+
+    private function manageableRoom(int $id): ?CommunicationRoom
+    {
+        $room = $this->visibleRooms()->find($id);
+        if (! $room) {
+            return null;
+        }
+        $candidate = clone $room;
+        $candidate->status = 'active';
+
+        return $this->communication->canManageRoom(auth()->user(), $candidate) ? $room : null;
     }
 
     /** @param array<string, string> $map */

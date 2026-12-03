@@ -232,6 +232,10 @@ class CommunicationMessengerTest extends TestCase
             'employee_number' => 'EMP-COMM-DM',
             'employment_status' => 'active',
         ]);
+        User::factory()->create([
+            'employee_id' => $coworkerEmployee->id, 'access_role' => 'foreman',
+            'access_scope' => 'self', 'account_status' => 'active',
+        ]);
 
         $this->actingAsPersonalAppUser($this->foremanUser)
             ->post(route('communication.direct.start'), ['employee_id' => $coworkerEmployee->id])
