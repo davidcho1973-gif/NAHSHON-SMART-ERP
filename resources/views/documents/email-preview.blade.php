@@ -4,6 +4,9 @@
 <title>{{ $mail['headers']['subject'] ?? $document->original_file_name }} — 메일 보기</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#172b46;font:16px/1.65 system-ui,sans-serif}main{max-width:980px;margin:32px auto;padding:0 20px}header,.card{background:white;border:1px solid #dbe3ee;border-radius:14px;padding:24px;margin-bottom:18px}h1{font-size:24px;line-height:1.4;margin:8px 0 22px;overflow-wrap:anywhere}h2{font-size:18px;margin:0 0 14px}.eyebrow{color:#60728b;font-size:13px}dl{display:grid;grid-template-columns:100px 1fr;gap:8px;margin:0}dt{color:#60728b}dd{margin:0;overflow-wrap:anywhere}.body{white-space:pre-wrap;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}a{color:#1264be}.button{display:inline-block;padding:8px 14px;border:1px solid #c9d9ec;border-radius:8px;text-decoration:none;background:#f6faff}.attachment{padding:14px 0;border-top:1px solid #e4eaf2}.filename{overflow-wrap:anywhere}.note{font-size:14px;color:#60728b}.error{color:#a33120}@media(max-width:600px){main{margin:16px auto;padding:0 12px}header,.card{padding:18px}h1{font-size:21px}dl{grid-template-columns:75px 1fr}}
+@if(request()->boolean('embed'))
+body{background:#fff;font-size:14px}main{max-width:none;margin:0;padding:16px}header,.card{border:0;border-radius:0;padding:0 0 18px;margin-bottom:18px;border-bottom:1px solid #e4eaf2}h1{font-size:18px;margin:5px 0 14px}h2{font-size:14px}dl{grid-template-columns:75px 1fr;font-size:12px}.actions{margin-top:12px}.button{font-size:12px;padding:6px 10px}
+@endif
 </style></head>
 <body><main>
 <header><div class="eyebrow">메일 보기</div>
