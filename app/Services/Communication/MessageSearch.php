@@ -31,7 +31,7 @@ class MessageSearch
     /**
      * @return list<array<string, mixed>>
      */
-    public function search(User $user, string $query, ?CommunicationRoom $room = null): array
+    public function search(User $user, string $query, ?CommunicationRoom $room = null, ?int $siteId = null): array
     {
         $terms = $this->terms($query);
         if ($terms === []) {
@@ -39,6 +39,7 @@ class MessageSearch
         }
 
         $roomIds = $this->communication->roomQueryForUser($user)
+            ->when($siteId, fn (Builder $q) => $q->where('site_id', $siteId))
             ->when($room !== null, fn (Builder $q) => $q->whereKey($room->id))
             ->pluck('id');
 

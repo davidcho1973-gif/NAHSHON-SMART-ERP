@@ -191,7 +191,11 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '비공개 대화방의 공개 범위는 변경할 수 없습니다.'];
         }
 
-        $siteId = filled($input['site_id'] ?? null) ? (int) $input['site_id'] : null;
+        $siteId = array_key_exists('site_id', $input)
+            ? (filled($input['site_id']) ? (int) $input['site_id'] : null) : $room->site_id;
+        if ($id > 0 && (int) $room->site_id !== (int) $siteId && $room->messages()->exists()) {
+            return ['success' => false, 'error' => '기존 대화와 자료를 보존하기 위해 기록이 있는 방의 현장은 변경할 수 없습니다. 새 현장 방을 만들어 주세요.'];
+        }
         if ($siteId !== null && ! $this->communication->sitesForUser(auth()->user())->whereKey($siteId)->exists()) {
             return ['success' => false, 'error' => '현장을 찾을 수 없습니다.'];
         }

@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Services\Finance\ClaimEvidenceService;
+use App\Support\JobAccess;
+use App\Support\OperationalAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -228,6 +230,11 @@ class IntelligentDocument extends Model
             return $query->whereRaw('1 = 0');
         }
 
+        // Ownership/membership cannot bypass a revoked site assignment. Null-site
+        // legacy records remain in their existing company/private scope, untouched.
+        $query->where(fn (Builder $q) => $q->whereNull('site_id')
+            ->orWhereIn('site_id', OperationalAccess::siteIds($user)));
+
         if (! in_array($user->access_role, [
             'super_admin', 'admin', 'hr_manager', 'site_manager', 'safety_manager', 'payroll',
         ], true)) {
@@ -241,6 +248,12 @@ class IntelligentDocument extends Model
                 ->orWhere('access_level', '!=', 'private')
                 ->orWhere('owner_user_id', $user->id);
         });
+
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            return JobAccess::can($user, 'documents')
+                ? $query->where('company_id', $user->allowed_company_id ?: 0)
+                : $query->whereRaw('1 = 0');
+        }
 
         if (in_array($user->access_role, ['super_admin', 'admin'], true) || $user->access_scope === 'all_sites') {
             return $query;

@@ -632,6 +632,7 @@ class ChatKnowledgeTools
         $service = app(CommunicationService::class);
         $rooms = $service->roomQueryForUser($state['asker'])->withoutGlobalScope(JobDataScope::class)
             ->withGlobalScope('chat_reader', new JobDataScope($state['asker']))
+            ->when($state['room']->site_id, fn (Builder $q) => $q->where('site_id', $state['room']->site_id))
             ->where('company_id', $state['room']->company_id)->where('type', '!=', 'assistant')->get()
             ->filter(fn (CommunicationRoom $room): bool => $service->canAccessRoom($state['asker'], $room))->keyBy('id');
         $builder = CommunicationMessage::withoutGlobalScopes()->whereIn('communication_room_id', $rooms->keys())

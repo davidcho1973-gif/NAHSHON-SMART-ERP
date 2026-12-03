@@ -215,10 +215,11 @@
         @endphp
         <header class="field-header">
             <div class="top">
-                <a class="back field-back" href="{{ route('communication.index') }}" aria-label="목록">‹</a>
+                <a class="back field-back" href="{{ route('communication.index', ['site_id'=>$room->site_id]) }}" aria-label="목록">‹</a>
                 <div>
                     <h1>{{ $roomLabel ?? $room->name }}</h1>
-                    @if($isUnifiedAi)<div class="unified-subtitle">{{ __('문서 · 대화 · 업무를 한곳에서 물어보세요') }}</div>@endif
+                    @if($room->site)<a href="{{ route('site-workspaces.show', $room->site) }}">{{ $room->site->code }} · {{ $room->site->name }}</a>@endif
+                    @if($isUnifiedAi)<div class="unified-subtitle">{{ $room->site ? __('선택한 현장의 문서 · 대화 · 업무') : __('권한 내 통합 조회 · 기존 기록') }} · <a href="{{ route('site-workspaces.index') }}">{{ __('현장 선택') }}</a></div>@endif
                     <div class="sub" @if($room->type === 'assistant') hidden @endif>
                         <span id="online-dot" class="dot" hidden></span>
                         <span id="sub-text" @if($room->type === 'assistant') hidden @endif>{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>

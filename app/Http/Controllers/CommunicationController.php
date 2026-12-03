@@ -39,7 +39,12 @@ class CommunicationController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
+        $selectedSite = $request->integer('site_id')
+            ? $this->communicationService->sitesForUser($user)->findOrFail($request->integer('site_id')) : null;
         $rooms = $this->communicationService->roomsForUser($user);
+        if ($selectedSite) {
+            $rooms = $rooms->where('site_id', $selectedSite->id)->values();
+        }
 
         $roomLabels = [];
         foreach ($rooms as $room) {
@@ -47,6 +52,7 @@ class CommunicationController extends Controller
         }
 
         return view('communication.index', [
+            'selectedSite' => $selectedSite,
             'user' => $user,
             'employee' => $user->employee,
             'rooms' => $rooms,
@@ -178,6 +184,8 @@ class CommunicationController extends Controller
     public function search(Request $request, MessageSearch $search): View
     {
         $user = $request->user();
+        $selectedSite = $request->integer('site_id')
+            ? $this->communicationService->sitesForUser($user)->findOrFail($request->integer('site_id')) : null;
         $query = trim((string) $request->query('q', ''));
 
         $room = null;
@@ -187,12 +195,13 @@ class CommunicationController extends Controller
         }
 
         return view('communication.search', [
+            'selectedSite' => $selectedSite,
             'user' => $user,
             'query' => $query,
             'terms' => $search->terms($query),
             'room' => $room,
             'roomLabel' => $room ? $this->roomLabel($room, $user) : null,
-            'results' => $query !== '' ? $search->search($user, $query, $room) : [],
+            'results' => $query !== '' ? $search->search($user, $query, $room, $selectedSite?->id) : [],
         ]);
     }
 
@@ -267,8 +276,9 @@ class CommunicationController extends Controller
         $user = $request->user();
         abort_unless($this->communicationService->canAccessRoom($user, $room), 403);
         // Old AI-room links remain valid, but the canonical interface is the unified workspace.
-        if ($room->type === CommunicationRoom::TYPE_ASSISTANT && ! $request->routeIs('communication.assistant')) {
-            return redirect()->route('communication.assistant', ['focus' => max(0, $request->integer('focus'))]);
+        if ($room->type === CommunicationRoom::TYPE_ASSISTANT && ! $request->routeIs('communication.assistant', 'communication.assistant.site')) {
+            return redirect()->route($room->site_id ? 'communication.assistant.site' : 'communication.assistant',
+                array_filter(['site' => $room->site_id, 'focus' => max(0, $request->integer('focus'))], fn ($value) => $value !== null));
         }
         $this->communicationService->restoreRoomForUser($user, $room);
 
@@ -276,10 +286,14 @@ class CommunicationController extends Controller
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
         $room->load(['site', 'team']);
         $rooms = $this->communicationService->roomsForUser($user);
+        if ($room->site_id) {
+            $rooms = $rooms->where('site_id', $room->site_id)->values();
+        }
         $roomLabels = $rooms->mapWithKeys(fn (CommunicationRoom $item): array => [$item->id => $this->roomLabel($item, $user)])->all();
 
         return view('communication.show', [
             'user' => $user,
+            'selectedSite' => $room->site,
             'employee' => $user->employee,
             'room' => $room,
             'rooms' => $rooms,
@@ -455,8 +469,13 @@ class CommunicationController extends Controller
     /** 방 찾기 — 같은 회사의 주제방 중 아직 안 들어간 곳. */
     public function browse(Request $request): View
     {
+        $selectedSite = $request->integer('site_id')
+            ? $this->communicationService->sitesForUser($request->user())->findOrFail($request->integer('site_id')) : null;
+        $topics = $this->communicationService->browsableTopicsFor($request->user());
+
         return view('communication.browse', [
-            'topics' => $this->communicationService->browsableTopicsFor($request->user()),
+            'selectedSite' => $selectedSite,
+            'topics' => $selectedSite ? $topics->where('site_id', $selectedSite->id)->values() : $topics,
         ]);
     }
 

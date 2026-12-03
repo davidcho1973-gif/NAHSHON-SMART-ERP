@@ -111,7 +111,7 @@ class ChatAssistantAudienceRetentionTest extends TestCase
         $this->original->update(['allowed_site_id' => $newSite->id]);
         $changed = $this->original->fresh(['employee']);
         $this->actingAs($changed);
-        $this->assertTrue(app(CommunicationService::class)->canAccessRoom($changed, $this->room));
+        $this->assertFalse(app(CommunicationService::class)->canAccessRoom($changed, $this->room));
         $this->assertFalse(CommunicationMessage::whereKey($answer->id)->exists());
         $this->assertFalse($answer->canReadAssistant($changed));
     }

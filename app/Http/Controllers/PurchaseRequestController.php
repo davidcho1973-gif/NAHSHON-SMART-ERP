@@ -22,8 +22,9 @@ class PurchaseRequestController extends Controller
         abort_unless(PurchaseAccess::canRequest($request->user()), 403, '구매 신청 권한이 없습니다.');
 
         $room = $request->integer('room_id') ? $this->service->roomContext($request->integer('room_id'), $request->user()) : null;
+        $selectedSite = $request->integer('site_id') ? PurchaseAccess::assertSite($request->user(), $request->integer('site_id')) : null;
 
-        return view('attendance-app.purchase-requests', ['purchaseRoom' => $room, 'embedded' => $room && $request->boolean('embedded')]);
+        return view('attendance-app.purchase-requests', ['purchaseRoom' => $room, 'selectedSite' => $selectedSite, 'embedded' => $room && $request->boolean('embedded')]);
     }
 
     public function index(Request $request): JsonResponse
