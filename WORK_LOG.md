@@ -1,3 +1,8 @@
+## CODEX — 2026-12-02 Interrupted mail recovery and analysis timestamps
+- Post-deploy live verification found a second failure path: expired reservations hit MaxAttemptsExceededException before the periodic reaper, leaving interrupted private mail failed. Reuse the reaper row lock, run ownership and single recovery budget from the job failure hook; preserve shared mail and unrelated queues. Exhausted interruption recovery reports WORKER_INTERRUPTED rather than a generic AI failure.
+- Newly exposed analysis completion time revealed the existing mixed timestamp/timestamptz boundary: serialize document dates with their offset, preserving PostgreSQL instants and naive created_at. Existing historical timestamps are not bulk rewritten.
+- Local targeted validation: 64 tests / 322 assertions passed, including serialized worker failure, reaper race, exhausted budget, shared-source exclusion and Phoenix application/UTC database timestamp round-trip. Full Linux CI and live release verification follow in this PR.
+
 ## CODEX — 2026-12-02 Mail analysis browser cache correction
 - Live verification of PR247 found the browser retained the old mail-intake script because the asset query version was a fixed date. Version the script by its content hash so each change invalidates cached UI code without requiring staff to clear browser data.
 - PR247 Linux full CI passed (3,460 tests, 19,962 assertions), synthetic browser passed and Deploy NAHSHON passed at 9a59110. Actual 703K attachment 775 reached analyzing through the scheduled mail queue. Post-analysis result verification continues. Inbox rendering regression: 6 tests / 26 assertions passed.
