@@ -69,10 +69,18 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
             $payload = (array) $document->ai_payload;
             unset($payload['stuck_requeues'], $payload['analysis_run_token']);
             $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
-            static::dispatch($documentId)->afterCommit();
+            static::dispatchDocument($document);
 
             return true;
         });
+    }
+
+    /** Collection, manual retry and recovery must use the same durable worker. */
+    public static function dispatchDocument(IntelligentDocument $document): void
+    {
+        static::dispatch($document->id)->onConnection('document-analysis')
+            ->onQueue(in_array($document->source, ['email', 'email_attachment'], true) ? 'mail-intake' : 'documents')
+            ->afterCommit();
     }
 
     public function handle(DocumentIntelligenceService $service, UnifiedAlertService $alerts): void

@@ -49,6 +49,37 @@ class MailIntakeWorkflowTest extends TestCase
         return $message->document;
     }
 
+    public function test_automatic_body_and_attachments_use_the_same_long_lease_mail_worker(): void
+    {
+        $doc = $this->ingest('routing', [['id' => 'a', 'name' => 'receipt.txt', 'bytes' => 'synthetic receipt']]);
+        $attachment = IntelligentDocument::where('external_id', 'routing:a')->sole();
+        foreach ([$doc, $attachment] as $record) {
+            Bus::assertDispatched(\App\Jobs\AnalyzeIntelligentDocumentJob::class,
+                fn ($job) => $job->documentId === $record->id && $job->queue === 'mail-intake'
+                    && $job->connection === 'document-analysis' && $job->afterCommit
+                    && config('queue.connections.document-analysis.retry_after') > $job->timeout);
+        }
+        Bus::assertDispatchedTimes(\App\Jobs\AnalyzeIntelligentDocumentJob::class, 2);
+        $sync = new \App\Jobs\SyncMailboxJob($this->connection->id);
+        $this->assertSame('mail-intake', $sync->queue);
+        $this->assertSame('document-analysis', $sync->connection);
+    }
+
+    public function test_owner_sees_analysis_provenance_and_partial_read_limit_without_sharing(): void
+    {
+        $doc = $this->ingest();
+        $doc->update(['ai_status' => 'review_required', 'ai_engine' => 'openai', 'ai_model' => 'gpt-test',
+            'analyzed_at' => now(), 'key_facts' => ['source fact'],
+            'ai_payload' => ['source_review_reason' => 'Only part of the source was read.',
+                'action_items' => [['title' => 'Check remaining pages', 'source_excerpt' => 'source fact']]]]);
+        $this->actingAs($this->owner)->getJson('/email-ai/threads/'.$doc->email_thread_id)->assertOk()
+            ->assertJsonPath('thread.documents.0.model', 'gpt-test')
+            ->assertJsonPath('thread.documents.0.reviewReason', 'Only part of the source was read.')
+            ->assertJsonPath('thread.documents.0.proposedActions.0.source_excerpt', 'source fact')
+            ->assertJsonPath('thread.documents.0.accessLevel', 'private');
+        $this->assertFalse(AiInformationAccess::documents($this->owner, null)->whereKey($doc)->exists());
+    }
+
     public function test_oauth_uses_canonical_erp_origin_in_authorization_and_token_exchange(): void
     {
         config(['app.url' => 'https://erp.example.test', 'services.microsoft_mail.redirect' => 'https://retired.example.test/callback',
@@ -222,7 +253,7 @@ class MailIntakeWorkflowTest extends TestCase
         $this->actingAs($this->owner)->postJson('/email-ai/documents/'.$doc->id.'/analyze')->assertStatus(202);
         $this->postJson('/email-ai/documents/'.$doc->id.'/analyze')->assertStatus(202);
         Bus::assertDispatchedTimes(\App\Jobs\AnalyzeIntelligentDocumentJob::class, 1);
-        Bus::assertDispatched(\App\Jobs\AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->documentId === $doc->id && $job->queue === 'mail-intake' && $job->connection === 'database');
+        Bus::assertDispatched(\App\Jobs\AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->documentId === $doc->id && $job->queue === 'mail-intake' && $job->connection === 'document-analysis');
         $this->assertSame('private', $doc->fresh()->access_level);
     }
 

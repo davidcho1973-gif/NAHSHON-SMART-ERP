@@ -148,8 +148,11 @@ class EmailAiInboxController extends Controller
             'documents' => $thread->documents->map(fn ($d) => [
                 'id' => $d->id, 'title' => $d->displayTitle(), 'status' => $d->ai_status,
                 'type' => $d->document_type, 'summary' => $d->summary,
+                'engine' => $d->ai_engine, 'model' => $d->ai_model, 'analyzedAt' => $d->analyzed_at?->toIso8601String(),
+                'keyFacts' => $d->key_facts ?? [], 'proposedActions' => $d->ai_payload['action_items'] ?? [],
+                'reviewReason' => trim(implode(' ', array_filter([$d->ai_payload['source_review_reason'] ?? null, $d->ai_payload['scope_review_reason'] ?? null]))),
                 'category' => $d->category, 'projectId' => $d->project_id, 'workItemId' => $d->mail_work_item_id,
-                'accessLevel' => $d->access_level, 'error' => $d->ai_status === 'failed' ? '분석 실패 · 다시 분석해 주세요.' : null,
+                'accessLevel' => $d->access_level, 'error' => $d->ai_status === 'failed' ? $d->ai_error : null,
                 'archive' => $thread->owner_user_id === $request->user()->id ? $d->mail_archive : null,
                 'previewUrl' => route('document-intelligence.preview', $d, false),
             ])->values(),

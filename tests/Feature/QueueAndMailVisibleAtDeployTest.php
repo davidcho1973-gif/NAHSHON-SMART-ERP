@@ -162,6 +162,15 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
         $this->assertStringNotContainsString('"pending" *: *\\([0-9]*\\)', $script, '이름만 보고 집으면 앞쪽 블록을 읽는다.');
     }
 
+    public function test_mail_intake_backlog_is_reported_as_a_served_queue_delay(): void
+    {
+        $this->queueJob('mail-intake', minutesAgo: 30);
+        $snapshot = QueueHealth::snapshot();
+        $this->assertSame(['mail-intake'], $snapshot['served']['queues']);
+        $this->assertSame([], $snapshot['unserved']['queues']);
+        $this->assertFalse($snapshot['working']);
+    }
+
     public function test_the_deploy_log_line_carries_both(): void
     {
         // 요약은 접혀 있을 수 있다. 한 줄 로그에 남아야 나중에 되짚을 수 있다.

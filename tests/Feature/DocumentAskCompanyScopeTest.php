@@ -27,6 +27,8 @@ final class DocumentAskCompanyScopeTest extends TestCase
 
     private function fixture(string $role): array
     {
+        config(['services.openai.api_key' => 'synthetic-test-key', 'services.openai.endpoint' => 'https://api.openai.com']);
+        $this->mock(\App\Services\Mail\MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
         Http::preventStrayRequests();
         config(['ai_assistant.enabled' => true, 'services.anthropic.api_key' => 'synthetic-company-revocation-key', 'services.anthropic.endpoint' => 'https://api.anthropic.com', 'services.gemini.api_key' => '']);
         $a = Company::create(['code' => 'REV-A', 'name' => 'Synthetic Company A', 'status' => 'active']);
@@ -43,13 +45,13 @@ final class DocumentAskCompanyScopeTest extends TestCase
 
     private function provider(IntelligentDocument $doc, ?callable $during = null): void
     {
-        Http::fake(['https://api.anthropic.com/v1/messages' => function ($request) use ($doc, $during) {
-            $this->assertStringContainsString('SPEC_REVOCATION_B', $request['messages'][0]['content']);
+        Http::fake(['https://api.openai.com/v1/chat/completions' => function ($request) use ($doc, $during) {
+            $this->assertStringContainsString('SPEC_REVOCATION_B', $request['messages'][1]['content']);
             if ($during) {
                 $during();
             }
 
-            return Http::response(['content' => [['type' => 'text', 'text' => json_encode(['answer' => 'SPEC_REVOCATION_B detail', 'found' => true, 'sources' => [$doc->id]])]], 'stop_reason' => 'end_turn']);
+            return Http::response(['choices' => [['message' => ['content' => json_encode(['answer' => 'SPEC_REVOCATION_B detail', 'found' => true, 'sources' => [$doc->id]])], 'finish_reason' => 'stop']]]);
         }]);
     }
 

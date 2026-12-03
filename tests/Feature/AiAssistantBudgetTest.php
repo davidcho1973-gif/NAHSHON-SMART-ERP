@@ -43,8 +43,9 @@ class AiAssistantBudgetTest extends TestCase
             'ai_assistant.company_monthly_requests' => 3000, 'ai_assistant.user_daily_requests' => 20,
             'ai_assistant.user_monthly_requests' => 300, 'ai_assistant.max_input_bytes' => 64000,
             'ai_assistant.max_output_tokens' => 1200, 'ai_assistant.companies' => [],
-            'services.anthropic.api_key' => 'synthetic-test-key',
-            'services.openai.api_key' => 'synthetic-chat-key']);
+            'services.anthropic.api_key' => 'synthetic-test-key']);
+        config(['services.openai.api_key' => 'synthetic-test-key', 'services.openai.endpoint' => 'https://api.openai.com']);
+        $this->mock(\App\Services\Mail\MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
         Http::preventStrayRequests();
         $this->company = Company::create(['code' => 'BUDGET', 'name' => 'Budget Co', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'BUDGET-SITE', 'name' => 'Budget Site', 'status' => 'active']);
@@ -70,7 +71,8 @@ class AiAssistantBudgetTest extends TestCase
 
     private function fakeAnswer(string $text = '{"answer":"시공 확인","found":false,"sources":[]}'): void
     {
-        Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text', 'text' => $text]]])]);
+        Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text', 'text' => $text]]]),
+            '*api.openai.com/v1/chat/completions' => Http::response(['choices' => [['message' => ['content' => $text], 'finish_reason' => 'stop']]])]);
     }
 
     private function fakeChatAnswer(string $text): void
@@ -201,8 +203,8 @@ class AiAssistantBudgetTest extends TestCase
     {
         $this->fakeAnswer('invalid JSON answer');
         $result = app(DocumentAsk::class)->ask($this->actor, '시공 알려줘');
-        $this->assertTrue($result['success']);
-        $this->assertFalse($result['found']);
+        $this->assertFalse($result['success']);
+        $this->assertDatabaseCount('document_questions', 0);
         Http::assertSentCount(1);
         $this->assertDatabaseCount('ai_assistant_requests', 1);
     }
