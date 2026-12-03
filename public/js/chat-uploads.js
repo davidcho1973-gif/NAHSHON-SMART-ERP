@@ -61,6 +61,14 @@
       const selected = Array.from(input.files), previous = state.files;
       setFiles(previous); add(selected);
     });
+    // Camera captures join the same queue as files, paste and drop: one preview,
+    // compression cache and retry path, without replacing existing attachments.
+    const camera = form.querySelector('[data-chat-camera-input]');
+    const cameraButton = form.querySelector('[data-chat-camera]');
+    if (camera && cameraButton) {
+      cameraButton.addEventListener('click', () => { if (!state.locked) camera.click(); });
+      camera.addEventListener('change', () => { add(camera.files); camera.value = ''; });
+    }
     textInput.addEventListener('paste', event => {
       const files = Array.from(event.clipboardData?.files || []);
       if (files.length) { event.preventDefault(); add(files); }

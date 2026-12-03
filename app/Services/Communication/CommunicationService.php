@@ -1307,6 +1307,63 @@ class CommunicationService
         return $this->notificationQueryForUser($user)->unread()->count();
     }
 
+    /** Foreground delivery reads the canonical messages/invitations; it never creates duplicate notices. */
+    public function foregroundNotifications(User $user, ?int $afterMessage, ?int $afterInvite): array
+    {
+        $rooms = $this->roomQueryForUser($user)
+            ->whereHas('members', fn (Builder $q) => $this->applyMemberIdentity($q, $user))
+            ->where('type', '!=', CommunicationRoom::TYPE_ASSISTANT)->get();
+        $roomIds = $rooms->pluck('id');
+        $messages = CommunicationMessage::query()->active()->whereNull('removed_at')
+            ->whereIn('communication_room_id', $roomIds);
+        $invites = $this->notificationQueryForUser($user)
+            ->where('type', CommunicationNotification::TYPE_INVITE)
+            ->whereIn('communication_room_id', $roomIds);
+
+        // The first connection establishes a baseline, so old history never rings.
+        if ($afterMessage === null || $afterInvite === null) {
+            return ['messageCursor' => (int) (clone $messages)->max('id'),
+                'inviteCursor' => (int) (clone $invites)->max('id'), 'items' => []];
+        }
+
+        $batch = $messages->where('id', '>', $afterMessage)->orderBy('id')->limit(100)
+            ->with(['senderEmployee', 'senderUser'])->get();
+        $inviteBatch = $invites->where('id', '>', $afterInvite)->orderBy('id')->limit(100)->get();
+        $targeted = $this->notificationQueryForUser($user)
+            ->whereIn('communication_message_id', $batch->pluck('id'))
+            ->whereIn('type', [CommunicationNotification::TYPE_MENTION, CommunicationNotification::TYPE_REPLY])
+            ->pluck('communication_message_id')->all();
+        $levels = $this->notifyLevelsForUser($user, $rooms);
+        $byId = $rooms->keyBy('id');
+        $items = [];
+        foreach ($batch as $message) {
+            $room = $byId->get($message->communication_room_id);
+            if ((int) $message->sender_user_id === (int) $user->id
+                || ($user->employee_id && (int) $message->sender_employee_id === (int) $user->employee_id)
+                || ! $this->canAccessRoom($user, $room)
+                || ! app(ChatPushNotifier::class)->shouldNotify($message)
+                || ! ChatPushNotifier::rings($levels[$room->id], $message, in_array($message->id, $targeted))) {
+                continue;
+            }
+            $items[] = ['id' => 'message:'.$message->id, 'roomId' => $room->id, 'type' => 'message',
+                'title' => $room->name.' · '.($message->senderEmployee?->name ?? $message->senderUser?->name ?? __('새 메시지')),
+                'body' => mb_substr(trim((string) $message->body) ?: __('첨부파일'), 0, 120),
+                'url' => route('communication.show', ['room' => $room->id, 'focus' => $message->id])];
+        }
+        foreach ($inviteBatch as $invite) {
+            $room = $byId->get($invite->communication_room_id);
+            if ($invite->read_at || ! $this->canAccessRoom($user, $room)) {
+                continue;
+            }
+            $items[] = ['id' => 'invite:'.$invite->id, 'roomId' => $room->id, 'type' => 'invite',
+                'title' => __('대화방 초대'), 'body' => $invite->title.' · '.$room->name,
+                'url' => route('communication.activity.open', ['notification' => $invite->id])];
+        }
+
+        return ['messageCursor' => (int) ($batch->last()?->id ?? $afterMessage),
+            'inviteCursor' => (int) ($inviteBatch->last()?->id ?? $afterInvite), 'items' => $items];
+    }
+
     /**
      * 활동함 — 나에게 온 알림(부름 · 답글 · 공지)을 종류별로.
      *

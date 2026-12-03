@@ -570,6 +570,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/attendance-app/messages/{room}/files/{file}/retry', [ChatDriveController::class, 'retry'])->middleware('throttle:10,1')->name('communication.file.retry');
         Route::post('/attendance-app/messages/direct', [CommunicationController::class, 'startDirect'])->name('communication.direct.start');
         Route::post('/attendance-app/messages/notifications/read', [CommunicationController::class, 'readNotifications'])->name('communication.notifications.read');
+        Route::get('/attendance-app/messages/notifications/poll', [CommunicationController::class, 'foregroundNotifications'])->middleware('throttle:120,1')->name('communication.notifications.poll');
         // 활동함 — 나를 부른 글 · 내 글에 달린 답글 · 공지. {room} 보다 먼저 둬야 방 번호로 읽히지 않는다.
         Route::get('/attendance-app/messages/activity', [CommunicationController::class, 'activity'])->name('communication.activity');
         Route::get('/attendance-app/messages/activity/{notification}/open', [CommunicationController::class, 'openActivity'])->name('communication.activity.open');

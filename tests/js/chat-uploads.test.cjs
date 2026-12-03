@@ -55,3 +55,22 @@ test('upload progress is visible, and HTTP errors never become a saved message',
   xhr.status=413;xhr.responseText='';xhr.onload();
   await assert.rejects(result,/전체 용량/);
 });
+
+test('camera capture appends to existing files, cancellation preserves queue, and upload lock blocks additions', () => {
+  const element = () => ({children:[],style:{},dataset:{},files:[],value:'',
+    addEventListener(name,fn){this[name]=fn;},setAttribute(){},append(...items){this.children.push(...items);},
+    replaceChildren(){this.children=[];},querySelectorAll(){return [];},click(){this.clicked=true;}});
+  const input=element(),camera=element(),button=element(),picked=element(),textInput=element(),form=element();
+  form.querySelector=selector=>selector==='[data-chat-camera-input]'?camera:button;
+  class DataTransfer {constructor(){this.files=[];this.items={add:file=>this.files.push(file)};}}
+  const window={ReceiptPhoto:{prepare:async f=>f},alert(){}};
+  const document={createElement:element,createTextNode:text=>text,addEventListener(){}};
+  vm.runInNewContext(fs.readFileSync('public/js/chat-uploads.js','utf8'),{window,document,DataTransfer,URL:{createObjectURL:()=> 'blob:test',revokeObjectURL(){}}});
+  const state=window.ChatUploads.bind(form,input,picked,textInput);
+  const file={name:'drawing.pdf',size:10,type:'application/pdf',lastModified:1};
+  const photo={name:'capture.jpg',size:100,type:'image/jpeg',lastModified:2};
+  input.files=[file];input.change();button.click();assert.equal(camera.clicked,true);
+  camera.files=[photo];camera.change();assert.equal(input.files.length,2);assert.equal(input.files[0],file);assert.equal(camera.value,'');
+  camera.files=[];camera.change();assert.equal(input.files.length,2);
+  state.lock(true);camera.files=[{...photo,name:'second.jpg'}];camera.change();assert.equal(input.files.length,2);
+});
