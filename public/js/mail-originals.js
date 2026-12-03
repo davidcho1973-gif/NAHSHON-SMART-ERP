@@ -48,15 +48,38 @@
         // Original emails already have their own download and exact-message attachments in the frame.
         const originalIds = new Set(messages.map(m => m.documentId));
         const attachments = (thread.documents || []).filter(d => !originalIds.has(d.id));
+        const attachmentIdentity = JSON.stringify(attachments.map(d => [d.id, d.title, d.previewUrl, d.downloadUrl, d.previewKind]));
+        if (state.attachmentIdentity === attachmentIdentity) return;
+        state.attachmentIdentity = attachmentIdentity;
         state.docs.replaceChildren(text('b', '첨부·분석 문서'));
         if (!attachments.length) state.docs.append(text('p', '별도로 수집된 첨부파일이 없습니다.', 'sub'));
         attachments.forEach(doc => {
+            const card = document.createElement('section'); card.className = 'mail-attachment';
             const row = document.createElement('div'); row.className = 'doc';
             const name = document.createElement('div'); name.append(text('b', doc.title), text('div', doc.type || '첨부파일', 'sub')); row.append(name);
             const actions = document.createElement('div'); actions.className = 'mail-original-actions';
-            const open = link('첨부 열기', doc.previewUrl, true), download = link('다운로드', doc.downloadUrl);
+            const open = link('새 창', doc.previewUrl, true), download = link('다운로드', doc.downloadUrl);
             if (open) actions.append(open); if (download) actions.append(download);
-            row.append(actions); state.docs.append(row);
+            row.append(actions); card.append(row);
+            const url = localUrl(doc.previewUrl);
+            if (url && doc.previewKind === 'image') {
+                const stage = document.createElement('div'); stage.className = 'mail-attachment-image';
+                const image = document.createElement('img'); image.src = url.href; image.alt = doc.title || '첨부 이미지'; image.loading = 'lazy';
+                image.onerror = () => stage.replaceChildren(text('p', '이미지를 표시하지 못했습니다. 원본 다운로드로 확인해 주세요.', 'sub'));
+                stage.append(image); card.append(stage);
+            } else if (url && ['pdf', 'office', 'text', 'email'].includes(doc.previewKind)) {
+                url.searchParams.set('embed', '1');
+                const frame = document.createElement('iframe'); frame.className = 'mail-attachment-frame';
+                frame.title = '첨부 미리보기 · ' + (doc.title || '문서'); frame.loading = 'lazy'; frame.referrerPolicy = 'no-referrer';
+                // Native PDF viewers need their built-in browser capabilities. Other
+                // formats keep scripts disabled; the endpoint also applies its CSP.
+                if (doc.previewKind !== 'pdf') frame.setAttribute('sandbox', 'allow-same-origin allow-downloads');
+                frame.src = url.href; card.append(frame);
+                card.append(text('p', '문서 안에서 스크롤할 수 있습니다. 표시되지 않으면 새 창 또는 다운로드로 확인하세요.', 'sub'));
+            } else {
+                card.append(text('p', '이 형식은 바로 보기를 지원하지 않습니다. 원본을 다운로드해 확인해 주세요.', 'sub'));
+            }
+            state.docs.append(card);
         });
     };
 })();

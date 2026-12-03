@@ -156,6 +156,7 @@ class EmailAiInboxController extends Controller
                 'archive' => $thread->owner_user_id === $request->user()->id ? $d->mail_archive : null,
                 'previewUrl' => route('document-intelligence.preview', $d, false),
                 'downloadUrl' => route('document-intelligence.download', $d, false),
+                'previewKind' => \App\Support\DocumentPreview::kind($d),
             ])->values(),
         ]]);
     }
