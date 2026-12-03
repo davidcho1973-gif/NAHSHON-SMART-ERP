@@ -213,15 +213,15 @@ class ChatAssistantTest extends TestCase
 
     // ── 참여자 목록 ────────────────────────────────────────────────────
 
-    public function test_the_assistant_appears_as_a_participant_but_is_not_counted_as_a_person(): void
+    public function test_shared_rooms_only_show_human_participants(): void
     {
         $presence = app(CommunicationService::class)->presence($this->room);
 
-        $this->assertSame(ChatAssistant::DISPLAY_NAME, $presence[0]['name']);
-        $this->assertTrue($presence[0]['bot']);
+        $this->assertNotContains(ChatAssistant::DISPLAY_NAME, array_column($presence, 'name'));
+        $this->assertNotContains(true, array_column($presence, 'bot'));
 
         $stream = app(RoomStreamService::class)->since($this->room, $this->manager, 0);
-        $this->assertSame(2, $stream['membersCount'], 'AI 는 참여자 목록에는 있지만 "몇 명" 에는 세지 않는다');
+        $this->assertSame(2, $stream['membersCount'], 'Only actual employees belong in the participant list');
     }
 
     public function test_the_assistant_is_hidden_when_the_deployment_has_no_key(): void

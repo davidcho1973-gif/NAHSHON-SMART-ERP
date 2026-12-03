@@ -761,5 +761,9 @@
     "전송을 확인하지 못했습니다. 연결 후 다시 전송해 주세요.": "Upload not confirmed. Reconnect and retry.",
     "첨부파일의 전체 용량이 큽니다. 나누어 전송해 주세요.": "Attachments are too large together. Send them in smaller groups.",
     "접속이 만료되었습니다. 작성 내용을 복사한 뒤 다시 로그인해 주세요.": "Your session expired. Copy your draft and sign in again.",
-    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "Upload not confirmed. Please retry."
+    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "Upload not confirmed. Please retry.",
+    "통합 물어보기": "Ask AI",
+    "문서 · 대화 · 업무를 한곳에서 물어보세요": "Ask about documents, conversations and work in one place",
+    "무엇이 궁금하세요?": "What would you like to know?",
+    "답변": "Answer"
 }

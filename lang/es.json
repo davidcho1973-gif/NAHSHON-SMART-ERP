@@ -761,5 +761,9 @@
     "전송을 확인하지 못했습니다. 연결 후 다시 전송해 주세요.": "No se confirmó el envío. Conéctate de nuevo y reintenta.",
     "첨부파일의 전체 용량이 큽니다. 나누어 전송해 주세요.": "Los adjuntos son demasiado grandes juntos. Envíalos en grupos más pequeños.",
     "접속이 만료되었습니다. 작성 내용을 복사한 뒤 다시 로그인해 주세요.": "La sesión caducó. Copia tu borrador e inicia sesión de nuevo.",
-    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "No se confirmó el envío. Reintenta."
+    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "No se confirmó el envío. Reintenta.",
+    "통합 물어보기": "Preguntar a IA",
+    "문서 · 대화 · 업무를 한곳에서 물어보세요": "Consulta documentos, conversaciones y trabajo en un solo lugar",
+    "무엇이 궁금하세요?": "¿Qué quieres saber?",
+    "답변": "Respuesta"
 }

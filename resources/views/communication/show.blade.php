@@ -193,9 +193,11 @@
     @include('partials.chat-app-meta')
     <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
 </head>
-<body class="field-app field-chat chat-messenger">
+<body class="field-app field-chat chat-messenger {{ $isUnifiedAi ? 'unified-ai' : '' }}">
     @include('communication.partials.rail')
-    @include('communication.partials.sidebar')
+    @unless($isUnifiedAi)
+        @include('communication.partials.sidebar')
+    @endunless
     <div class="app field-shell">
         @php
             $typeLabel = [
@@ -215,6 +217,7 @@
                 <a class="back field-back" href="{{ route('communication.index') }}" aria-label="목록">‹</a>
                 <div>
                     <h1>{{ $roomLabel ?? $room->name }}</h1>
+                    @if($isUnifiedAi)<div class="unified-subtitle">{{ __('문서 · 대화 · 업무를 한곳에서 물어보세요') }}</div>@endif
                     <div class="sub" @if($room->type === 'assistant') hidden @endif>
                         <span id="online-dot" class="dot" hidden></span>
                         <span id="sub-text" @if($room->type === 'assistant') hidden @endif>{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>
@@ -265,12 +268,8 @@
                     <div class="mention-pop" id="mention-pop" hidden></div>
                     <div class="cbar">
                         <button class="plus" type="button" id="btn-file" aria-label="파일 첨부">＋</button>
-                        @if($aiAvailable)
-                            {{-- 규칙("@AI 라고 쓰세요")을 외우게 하지 않는다 — 버튼이 대신 써 준다. --}}
-                            <button class="aibtn" type="button" id="btn-ai" aria-label="AI 에게 묻기" title="AI 에게 묻기" @if($room->type === 'assistant') hidden @endif>AI</button>
-                        @endif
                         <textarea name="body" id="body" maxlength="4000" rows="1"
-                                  placeholder="{{ $room->type === 'site_announcement' ? __('공지 내용') : __('메시지 입력') }}" aria-label="{{ __('메시지 입력') }}"></textarea>
+                                  placeholder="{{ $isUnifiedAi ? __('무엇이 궁금하세요?') : ($room->type === 'site_announcement' ? __('공지 내용') : __('메시지 입력')) }}" aria-label="{{ __('메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
@@ -418,17 +417,18 @@
     var pins = [];
     var openThreadId = null;   // 지금 열려 있는 스레드의 원글
     var roomDescription = @json((string) ($room->description ?? ''));
+    var unifiedAi = @json($isUnifiedAi);
     var roomName = @json((string) $room->name);
 
     /**
      * 방 흐름에서 접히는 글 — 사람이 쓴 답글 중 "방에도 보내기" 를 안 고른 것.
      * AI·시스템의 답은 방 전체에 대한 답이라 방에 그대로 보인다.
      */
-    function folded(m) { return !!m.parentId && !m.broadcast && m.kind !== 'system'; }
+    function folded(m) { return (!unifiedAi && m.assistantAnswer) || (!unifiedAi && !!m.parentId && !m.broadcast && m.kind !== 'system'); }
 
     /** 원글 아래 "💬 답글 N개" — 누르면 스레드가 열린다. */
     function repliesHtml(m) {
-        if (!m.replyCount || m.parentId) return '';
+        if (unifiedAi || !m.replyCount || m.parentId) return '';
         return '<button type="button" class="replies" onclick="window.Chat.thread(' + m.id + ')">💬 ' + m.replyCount + t('개의 답글') + '</button>';
     }
 
@@ -489,6 +489,7 @@
 
     /** 글 아래 손잡이 — 답글 · 반응 · 고정 · 수정 · 삭제. 할 수 있는 것만 보인다. */
     function toolsHtml(m, style) {
+        if (unifiedAi) return '';
         if (m.removed) return '';
         return '<details class="message-actions" data-chat-details="actions"' + (style ? ' style="' + style + '"' : '') + '><summary aria-label="' + esc(t('메시지 메뉴')) + '" title="' + esc(t('메시지 메뉴')) + '">···</summary><div class="tools">' +
             '<button type="button" onclick="window.Chat.reply(' + m.id + t(')">답글</button>') +
@@ -504,6 +505,7 @@
      * "누가 봤나" 가 그 글의 핵심이기 때문이다.
      */
     function reactionsHtml(m, showWho) {
+        if (unifiedAi) return '';
         if (m.removed) return '';
         var list = m.reactions || [];
         var html = list.length ? '<div class="rxs">' + list.map(function (r) {
@@ -523,6 +525,9 @@
     }
 
     function noticeHtml(m) {
+        if (unifiedAi && m.assistantAnswer) {
+            return '<article class="unified-answer" id="message-' + m.id + '"><div class="unified-answer-label">' + esc(t('답변')) + '</div><div class="message-body">' + bodyHtml(m) + '</div>' + filesHtml(m.files) + '</article>';
+        }
         var ai = m.kind === 'system';
         var label = m.title || (ai ? 'AI' : t('공지'));
         if (ai) label = label.replace(/^🤖\s*/, '').replace(/^AI 도우미$/, 'AI');
@@ -538,7 +543,7 @@
 
     /** 무엇에 답한 글인지 한 줄로 — 답글이 어디에 달린 건지 모르면 대화가 엉킨다. */
     function quoteHtml(m) {
-        if (!m.parentId) return '';
+        if (unifiedAi || !m.parentId) return '';
         var parent = byId[m.parentId];
         var who = parent ? parent.sender : '';
         var text = parent ? (parent.body || '') : t('(원본 메시지)');
@@ -566,6 +571,7 @@
     }
 
     function htmlFor(m) {
+        if (!unifiedAi && m.assistantAnswer) return '';
         var isNotice = m.kind === 'announcement' || m.kind === 'system' || m.kind === 'attendance_alert';
         return isNotice ? noticeHtml(m) : bubbleHtml(m);
     }
@@ -716,6 +722,7 @@
 
     // ── 스레드 ─────────────────────────────────────────────────────
     function threadItemHtml(m, isParent) {
+        if (!unifiedAi && m.assistantAnswer) return '';
         return '<div class="t-item' + (isParent ? ' t-parent' : '') + '" id="thread-message-' + m.id + '">' +
             '<div class="t-who"><b>' + esc(m.sender) + '</b> <span>' + esc(m.sentOn ? m.sentOn.slice(5).replace('-', '/') + ' ' : '') + esc(m.sentAt || '') + '</span>' +
             (m.broadcast ? ' <span class="t-bc">' + t('방에도 보냄') + '</span>' : '') + '</div>' +
@@ -1199,18 +1206,6 @@
             });
         });
 
-        // [AI] — "@AI" 를 대신 써 준다. 이미 부른 뒤라면 두 번 붙이지 않는다.
-        var ai = document.getElementById('btn-ai');
-        if (ai) {
-            ai.addEventListener('click', function () {
-                if (!/@\s*(ai|에이아이)\b/i.test(body.value)) {
-                    body.value = '@AI ' + body.value.replace(/^\s+/, '');
-                }
-                body.focus();
-                body.setSelectionRange(body.value.length, body.value.length);
-                body.dispatchEvent(new Event('input'));
-            });
-        }
 
         // ── 🚨 긴급 ────────────────────────────────────────────────
         var urgentBtn = document.getElementById('btn-urgent');
