@@ -48,14 +48,9 @@ class StuckAnalysisReaper
                 }
 
                 $payload = (array) ($document->ai_payload ?? []);
-                $attempts = (int) ($payload['stuck_requeues'] ?? 0);
                 unset($payload['analysis_run_token']);
 
-                if ($attempts < self::MAX_AUTO_REQUEUE) {
-                    $payload['stuck_requeues'] = $attempts + 1;
-                    $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
-                    AnalyzeIntelligentDocumentJob::dispatchDocument($document);
-
+                if ($this->requeueUnderLock($document)) {
                     return 'requeued';
                 }
 
@@ -75,6 +70,36 @@ class StuckAnalysisReaper
         app(DocumentEvidenceBatchService::class)->recoverStartedBatches();
 
         return ['total' => $requeued + $failed, 'requeued' => $requeued, 'failed' => $failed];
+    }
+
+    public function recoverInterruptedMail(int $id, string $token): bool
+    {
+        return DB::transaction(function () use ($id, $token): bool {
+            $document = IntelligentDocument::query()->whereKey($id)->lockForUpdate()->first();
+            if (! $document || $document->ai_status !== 'analyzing' || $document->access_level !== 'private'
+                || ! in_array($document->source, ['email', 'email_attachment'], true)
+                || ($document->ai_payload['analysis_run_token'] ?? null) !== $token) {
+                return false;
+            }
+
+            return $this->requeueUnderLock($document);
+        });
+    }
+
+    /** Caller holds the document row lock; both recovery paths consume this same budget. */
+    private function requeueUnderLock(IntelligentDocument $document): bool
+    {
+        $payload = (array) $document->ai_payload;
+        $attempts = (int) ($payload['stuck_requeues'] ?? 0);
+        if ($attempts >= self::MAX_AUTO_REQUEUE) {
+            return false;
+        }
+        unset($payload['analysis_run_token']);
+        $payload['stuck_requeues'] = $attempts + 1;
+        $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
+        AnalyzeIntelligentDocumentJob::dispatchDocument($document);
+
+        return true;
     }
 
     private function hasPendingJob(int $documentId): bool

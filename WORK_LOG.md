@@ -1,3 +1,8 @@
+## CODEX — 2026-12-02 Interrupted mail recovery and analysis timestamps
+- Post-deploy live verification found a second failure path: expired reservations hit MaxAttemptsExceededException before the periodic reaper, leaving interrupted private mail failed. Reuse the reaper row lock, run ownership and single recovery budget from the job failure hook; preserve shared mail and unrelated queues. Exhausted interruption recovery reports WORKER_INTERRUPTED rather than a generic AI failure.
+- Newly exposed analysis completion time revealed the existing mixed timestamp/timestamptz boundary: serialize document dates with their offset, preserving PostgreSQL instants and naive created_at. Existing historical timestamps are not bulk rewritten.
+- Local targeted validation: 64 tests / 322 assertions passed, including serialized worker failure, reaper race, exhausted budget, shared-source exclusion and Phoenix application/UTC database timestamp round-trip. Full Linux CI and live release verification follow in this PR.
+
 ## CODEX — 2026-12-02 Mail analysis browser cache correction
 - Live verification of PR247 found the browser retained the old mail-intake script because the asset query version was a fixed date. Version the script by its content hash so each change invalidates cached UI code without requiring staff to clear browser data.
 - PR247 Linux full CI passed (3,460 tests, 19,962 assertions), synthetic browser passed and Deploy NAHSHON passed at 9a59110. Actual 703K attachment 775 reached analyzing through the scheduled mail queue. Post-analysis result verification continues. Inbox rendering regression: 6 tests / 26 assertions passed.
@@ -1170,4 +1175,5 @@ User reported generic file/role questions returning the same private-ask notice.
 - Protect persisted answers with reader identity/context envelopes across stream, history search, pins, latest-message previews and push. Recheck source content, membership and business snapshots before publication. Read-only tools cannot approve, order, pay, delete or modify business records. No other user's private assistant or private mailbox becomes accessible.
 - Root-cause correction to the preceding diagnosis: the keyword whitelist predates the recent messenger release (c0420ea); f97e45f strengthened shared-audience protections. Those protections are retained with source-aware retrieval rather than blanket denials.
 - Targeted validation covers actual useful answers, long Korean source excerpts, bounded provider continuations, follow-ups, private document and room boundaries, permission changes, no mutations, internal citation rendering, login return and persistent personal entry. Full regression, staging, production and runtime OpenAI verification are required before marking this release complete.
+
 

@@ -294,4 +294,84 @@ class DocumentAnalysisQueueReliabilityTest extends TestCase
             'available_at' => time(), 'created_at' => time() - 2700,
         ]);
     }
+
+    public function test_expired_mail_reservation_recovers_once_without_overwriting_a_newer_run(): void
+    {
+        Queue::fake();
+        $document = $this->document('analyzing');
+        $first = new AnalyzeIntelligentDocumentJob($document->id);
+        $document->update(['source' => 'email', 'access_level' => 'private', 'ai_payload' => [
+            'analysis_run_token' => $first->analysisToken, 'key_facts' => ['Preserved'],
+        ]]);
+        $interrupted = new \Illuminate\Queue\MaxAttemptsExceededException('Expired reservation');
+        unserialize(serialize($first))->failed($interrupted);
+
+        $this->assertSame('queued', $document->fresh()->ai_status);
+        $this->assertSame(['key_facts' => ['Preserved'], 'stuck_requeues' => 1], $document->fresh()->ai_payload);
+        Queue::assertPushedOn('mail-intake', AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->connection === 'document-analysis');
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class, 1);
+
+        $second = new AnalyzeIntelligentDocumentJob($document->id);
+        $document->refresh()->update(['ai_status' => 'analyzing', 'ai_payload' => [
+            ...$document->ai_payload, 'analysis_run_token' => $second->analysisToken,
+        ]]);
+        $first->failed($interrupted);
+        $this->assertSame('analyzing', $document->fresh()->ai_status);
+        $second->failed($interrupted);
+        $this->assertSame('failed', $document->fresh()->ai_status);
+        $this->assertStringStartsWith('[WORKER_INTERRUPTED]', $document->fresh()->ai_error);
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class, 1);
+    }
+
+    public function test_reaper_and_expired_reservation_share_the_same_recovery_budget(): void
+    {
+        Queue::fake();
+        $document = $this->document('analyzing');
+        $first = new AnalyzeIntelligentDocumentJob($document->id);
+        $document->forceFill(['source' => 'email_attachment', 'access_level' => 'private',
+            'ai_payload' => ['analysis_run_token' => $first->analysisToken],
+            'updated_at' => now()->subMinutes(20),
+        ])->saveQuietly();
+        $this->assertSame(1, app(StuckAnalysisReaper::class)->reap()['requeued']);
+        $first->failed(new \Illuminate\Queue\MaxAttemptsExceededException('Old reservation'));
+        $this->assertSame('queued', $document->fresh()->ai_status);
+        $this->assertSame(1, $document->fresh()->ai_payload['stuck_requeues']);
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class, 1);
+    }
+
+    public function test_interruption_recovery_does_not_expand_to_shared_mail_or_other_document_sources(): void
+    {
+        Queue::fake();
+        foreach ([['email', 'project'], ['dropzone', 'private']] as [$source, $access]) {
+            $document = $this->document('analyzing');
+            $job = new AnalyzeIntelligentDocumentJob($document->id);
+            $document->update(['source' => $source, 'access_level' => $access,
+                'ai_payload' => ['analysis_run_token' => $job->analysisToken]]);
+            $job->failed(new \Illuminate\Queue\MaxAttemptsExceededException('Interrupted'));
+            $this->assertSame('failed', $document->fresh()->ai_status);
+            $this->assertSame($access, $document->fresh()->access_level);
+        }
+        Queue::assertNothingPushed();
+    }
+
+    public function test_analysis_time_preserves_the_instant_with_a_utc_database_and_phoenix_app(): void
+    {
+        $phpTimezone = date_default_timezone_get();
+        $appTimezone = config('app.timezone');
+        try {
+            config(['app.timezone' => 'America/Phoenix']);
+            date_default_timezone_set('America/Phoenix');
+            DB::statement("SET LOCAL TIME ZONE 'UTC'");
+            $when = \Illuminate\Support\Carbon::parse('2026-12-02T19:28:41-07:00');
+            $document = $this->document('ready');
+            $document->update(['analyzed_at' => $when, 'received_at' => $when, 'reviewed_at' => $when]);
+            foreach (['analyzed_at', 'received_at', 'reviewed_at'] as $field) {
+                $this->assertSame($when->getTimestamp(), $document->fresh()->{$field}->getTimestamp());
+            }
+            $this->assertLessThanOrEqual(2, abs(now()->getTimestamp() - $document->fresh()->created_at->getTimestamp()));
+        } finally {
+            config(['app.timezone' => $appTimezone]);
+            date_default_timezone_set($phpTimezone);
+        }
+    }
 }
