@@ -16,10 +16,13 @@ use App\Services\Documents\DocumentIntake;
 use App\Services\Documents\DocumentIntelligenceService;
 use App\Services\Documents\DocumentScope;
 use App\Services\Documents\DocumentSiteAssigner;
+use App\Services\Documents\DocumentTextExtractor;
 use App\Services\Documents\StuckAnalysisReaper;
 use App\Services\Takeoff\AiJobQueue;
 use App\Support\CurrentCompany;
 use App\Support\DefaultScope;
+use App\Support\DocumentPreview;
+use App\Support\JobAccess;
 use App\Support\OfficePreview;
 use App\Support\Org;
 use App\Support\UploadLimits;
@@ -48,10 +51,14 @@ class DocumentIntelligenceController extends Controller
         // (ERP 안 iframe)일 때만 이 페이지를 그대로 그린다. 문서함을 볼 수 있는
         // 역할은 전부 ERP 가 홈이므로 돌려보내서 잃는 사람이 없다.
         if (! $request->boolean('embed')) {
+            $selectedSite = $request->integer('site_id') ? Site::query()->findOrFail($request->integer('site_id')) : null;
+            if ($selectedSite) {
+                \App\Support\OperationalAccess::assertSite($selectedSite->id, $request->user());
+            }
             $params = array_filter([
                 'view' => 'document-hub',
                 'document' => $request->query('document'),
-                'site_id' => $request->query('site_id'),
+                'site' => $selectedSite?->code,
             ]);
 
             return redirect('/?'.http_build_query($params));
@@ -714,7 +721,7 @@ class DocumentIntelligenceController extends Controller
         if (strtolower($ext) === 'eml' || strtolower(trim(explode(';', (string) $document->mime_type)[0])) === 'message/rfc822') {
             $error = null;
             try {
-                $mail = app(\App\Services\Documents\DocumentTextExtractor::class)->readableEmail((string) $disk->get($document->file_path));
+                $mail = app(DocumentTextExtractor::class)->readableEmail((string) $disk->get($document->file_path));
             } catch (\RuntimeException $e) {
                 $mail = ['headers' => [], 'body' => '', 'has_attachments' => false];
                 $error = '메일 본문을 표시하지 못했습니다. 원본 파일을 다운로드해 확인해 주세요.';
@@ -729,6 +736,7 @@ class DocumentIntelligenceController extends Controller
                     ->whereRaw('left(external_id, ?) = ?', [mb_strlen($prefix), $prefix])
                     ->orderBy('id')->get();
             }
+
             return response()->view('documents.email-preview', compact('document', 'mail', 'attachments', 'error'), 200, [
                 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff',
                 'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
@@ -747,7 +755,7 @@ class DocumentIntelligenceController extends Controller
             }
         }
 
-        $previewTypes = \App\Support\DocumentPreview::MIME_TYPES;
+        $previewTypes = DocumentPreview::MIME_TYPES;
         // 확장자 칸을 믿을 수 없다 — 일괄 임포트로 들어온 문서는 이 칸이 비어 있어
         // PDF 인데도 415 로 막혔다(703K 도면·시방 전부가 그랬다). 그래서 파일 이름과
         // MIME 까지 함께 본다. 셋 중 하나라도 알아보면 열어 준다.
@@ -851,7 +859,9 @@ class DocumentIntelligenceController extends Controller
     private function siteOptions(User $user): array
     {
         $query = Site::query()->orderBy('code');
-        if (! in_array($user->access_role, ['super_admin', 'admin'], true) && $user->access_scope !== 'all_sites') {
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            $query->whereIn('id', JobAccess::siteIds($user));
+        } elseif (! in_array($user->access_role, ['super_admin', 'admin'], true) && $user->access_scope !== 'all_sites') {
             match ($user->access_scope) {
                 'company' => $query->where('company_id', $user->allowed_company_id),
                 'site' => $query->whereKey($user->allowed_site_id),
@@ -866,7 +876,9 @@ class DocumentIntelligenceController extends Controller
     private function projectOptions(User $user): array
     {
         $query = Project::query()->orderBy('project_code');
-        if (! in_array($user->access_role, ['super_admin', 'admin'], true) && $user->access_scope !== 'all_sites') {
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            $query->whereIn('site_id', JobAccess::siteIds($user));
+        } elseif (! in_array($user->access_role, ['super_admin', 'admin'], true) && $user->access_scope !== 'all_sites') {
             match ($user->access_scope) {
                 'company' => $query->where('company_id', $user->allowed_company_id),
                 'site' => $query->where('site_id', $user->allowed_site_id),

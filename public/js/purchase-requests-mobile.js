@@ -2,7 +2,7 @@
   'use strict';
   const P=window.PurchaseRequests,config=window.purchaseRequestConfig || {},$=id=>document.getElementById(id);
   let lines=[],files=[],requestKey=P.uuid(),submittedId=null,recorder=null,stream=null,recordTimer=null,recordingActive=false,busy=false,analysisJobId=null,analyzedFile=null;
-  const pendingKey='purchase-analysis-'+config.userId+(config.roomId?'-room-'+config.roomId:'');
+  const pendingKey='purchase-analysis-'+config.userId+(config.roomId?'-room-'+config.roomId:'')+(config.siteId?'-site-'+config.siteId:'');
   const e=P.esc;
   function message(id,text,error) { const el=$(id);el.textContent=text || '';el.classList.toggle('pr-error',Boolean(error)); }
   function fileList() { $('pr-file-list').textContent=files.map(f=>f.name).join(' · ')+(files.length>1?' — 첫 파일 분석 · 전체 파일 첨부':''); }
@@ -53,7 +53,9 @@
     }catch(err){message('pr-analysis-message',err.message,true);}finally{busy=false;$('pr-analyze').disabled=false;$('pr-search').disabled=false;}
   }
   async function load() {
-    const res=await P.api(config.roomId?'?room_id='+encodeURIComponent(config.roomId):'');
+    const params=new URLSearchParams();if(config.roomId)params.set('room_id',config.roomId);if(config.siteId)params.set('site_id',config.siteId);
+    const res=await P.api(params.size?'?'+params.toString():'');
+    if(config.siteId)res.sites=(res.sites || []).filter(s=>Number(s.id)===Number(config.siteId));
     const previous=$('pr-request-site').value;
     $('pr-request-site').innerHTML='<option value="">선택하세요</option>'+(res.sites || []).map(s=>'<option value="'+s.id+'">'+e(s.name || s.code)+'</option>').join('');
     if(previous)$('pr-request-site').value=previous;else if(res.sites?.length===1)$('pr-request-site').value=res.sites[0].id;

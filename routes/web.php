@@ -86,6 +86,7 @@ use App\Http\Controllers\JobWorkspaceController;
 use App\Http\Controllers\MailIntakeController;
 use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalPayslipController;
+use App\Http\Controllers\SiteWorkspaceController;
 use App\Http\Middleware\RequireCadAiActor;
 use App\Support\Org;
 use App\Support\QueueHealth;
@@ -564,6 +565,9 @@ Route::middleware('auth')->group(function (): void {
     // 현장 대화가 통째로 읽히는 것은 무게가 다르다 — 이쪽만 PIN 을 한 번 받는다.
     Route::group([], function (): void {
         Route::get('/attendance-app/ai', ChatPersonalAssistantController::class)->name('communication.assistant');
+        Route::get('/attendance-app/sites', SiteWorkspaceController::class)->name('site-workspaces.index');
+        Route::get('/attendance-app/sites/{site}', SiteWorkspaceController::class)->name('site-workspaces.show');
+        Route::get('/attendance-app/sites/{site}/ai', ChatPersonalAssistantController::class)->name('communication.assistant.site');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
         Route::get('/attendance-app/messages/drive', [ChatDriveController::class, 'index'])->name('communication.drive');
         Route::get('/attendance-app/messages/drive/folders', [ChatDriveController::class, 'folders'])->middleware('throttle:30,1')->name('communication.drive.folders');

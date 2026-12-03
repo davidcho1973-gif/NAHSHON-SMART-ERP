@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\Scopes\JobDataScope;
 use App\Models\Site;
 use App\Models\User;
+use App\Support\JobAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +41,20 @@ class DocumentScope
         }
         $siteId = $site ? (int) $site->id : $siteId;
         $companyId = $project?->company_id ?: $site?->company_id ?: $companyId;
+
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            $allowed = JobAccess::siteIds($user);
+            if (! $companyId) {
+                $companyId = $user->allowed_company_id;
+            }
+            if ((int) $companyId !== (int) $user->allowed_company_id
+                || ($siteId && ! in_array($siteId, $allowed, true))
+                || (! $siteId && $user->access_scope !== 'company')) {
+                throw ValidationException::withMessages(['site_id' => '배정받은 현장을 선택해 주세요.']);
+            }
+
+            return ['company_id' => (int) $companyId, 'site_id' => $siteId, 'project_id' => $projectId];
+        }
 
         if ($user && ! $this->canChooseAnyScope($user)) {
             if ($user->access_scope === 'site' && $user->allowed_site_id) {

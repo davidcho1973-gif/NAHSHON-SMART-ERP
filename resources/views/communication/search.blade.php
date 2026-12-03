@@ -41,6 +41,7 @@
 
         <main class="field-content" style="padding-left:0;padding-right:0">
             <form class="searchbox" method="GET" action="{{ route('communication.search') }}">
+                @if($selectedSite ?? null)<input type="hidden" name="site_id" value="{{ $selectedSite->id }}"><span>{{ $selectedSite->code }}</span>@endif
                 @if($room)<input type="hidden" name="room" value="{{ $room->id }}">@endif
                 <input type="search" name="q" value="{{ $query }}" placeholder="{{ __('낱말·이름·파일 이름으로 찾기') }}" autofocus>
                 <button type="submit">{{ __('찾기') }}</button>
