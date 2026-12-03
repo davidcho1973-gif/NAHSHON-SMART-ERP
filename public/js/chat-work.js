@@ -35,7 +35,7 @@
             next = data.next_before; more.hidden = !next;
             status.textContent = list.children.length ? '' : '아직 이 방에 올린 자료가 없습니다. 사진이나 파일을 올리면 여기에 처리 상태가 표시됩니다.';
             document.getElementById('work-scope').textContent = data.shared_intake
-                ? '공용방 첨부는 문서 분석 대상으로 접수됩니다. 개인 영수증은 위의 비공개 정산 창구를 이용하세요. 분석 완료와 업무 확정은 별개입니다.'
+                ? '공용방 첨부는 문서 분석 대상으로 접수됩니다. 개인 영수증은 개인 메뉴의 내 정산을 이용하세요. 분석 완료와 업무 확정은 별개입니다.'
                 : '이 방은 비공개 대화입니다. 첨부를 회사 문서함이나 회사 분석으로 자동 전송하지 않습니다.';
         } catch (error) { status.textContent = error.message; }
         finally { busy = false; }
@@ -48,7 +48,6 @@
     panel.addEventListener('close', () => clearInterval(timer));
     document.getElementById('work-refresh').addEventListener('click', () => load());
     more.addEventListener('click', () => load(true));
-    document.getElementById('chat-work-upload')?.addEventListener('click', () => document.getElementById('btn-file')?.click());
     document.getElementById('work-purchase')?.addEventListener('click', () => { panel.close(); document.getElementById('chat-purchase-new')?.click(); });
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-work-screen]');

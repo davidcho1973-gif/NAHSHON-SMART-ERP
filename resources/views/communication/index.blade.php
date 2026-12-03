@@ -15,7 +15,7 @@
     <div class="app field-shell">
         <header class="field-header"><div class="top">
             <div><div class="chat-eyebrow">{{ \App\Support\Org::shortName() }} · WORK TOGETHER</div><h1>{{ __('우리의 대화, 하나의 공간.') }}</h1><div class="who">{{ $employee?->name ?? $user->name }} · {{ \App\Support\Org::name() }}</div></div>
-            <div class="header-actions"><button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
+            <div class="header-actions">@include('communication.partials.personal-menu', ['mobilePersonal' => true])<button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
         </div></header>
         <main class="field-content">
             <div class="pad">@include('partials.push-optin')</div>
@@ -32,6 +32,7 @@
                     <div id="new-room" class="chat-card" hidden><h2>{{ __('새 대화방') }}</h2>
                         <form method="POST" action="{{ route('communication.room.store') }}" class="chat-form">@csrf
                             <label>{{ __('방 이름') }}<input name="name" maxlength="255" value="{{ old('name') }}" placeholder="{{ __('예: 자재 구매 · 입고') }}" required></label>
+                            <label>{{ __('방 목적') }}<select name="work_purpose">@foreach(\App\Models\CommunicationRoom::WORK_PURPOSES as $key => $label)<option value="{{ $key }}" @selected(old('work_purpose') === $key)>{{ __($label) }}</option>@endforeach</select></label>
                             <label>{{ __('공개 범위') }}<select name="type"><option value="group">{{ __('비공개 · 초대한 사람만') }}</option><option value="topic">{{ __('주제방 · 같은 회사에서 참여') }}</option></select></label>
                             @if($siteOptions->isNotEmpty())<label>{{ __('현장') }}<select name="site_id"><option value="">{{ __('현장 지정 안 함') }}</option>@foreach($siteOptions as $option)<option value="{{ $option->id }}">{{ $option->code }} · {{ $option->name }}</option>@endforeach</select></label>@endif
                             <label>{{ __('설명') }}<input name="description" maxlength="500" placeholder="{{ __('이 방에서 나눌 이야기 (선택)') }}"></label>
@@ -126,6 +127,7 @@
         </main>
     </div>
     @include('partials.chat-install')
+    <script src="{{ asset('js/chat-compose-menu.js') }}?v={{ hash_file('sha256', public_path('js/chat-compose-menu.js')) }}" defer></script>
     <script src="{{ asset('js/chat-messenger.js') }}?v={{ hash_file('sha256', public_path('js/chat-messenger.js')) }}" defer></script>
 </body>
 </html>

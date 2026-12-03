@@ -64,7 +64,7 @@ test('camera capture appends to existing files, cancellation preserves queue, an
   const receiptMode=element(),receiptCamera=element(),receiptFiles=element(),receiptMenu=element();receiptMode.value='0';
   const controls={'[data-chat-camera-input]':camera,'[data-chat-camera]':button,'[data-receipt-mode]':receiptMode,
     '[data-receipt-camera-input]':receiptCamera,'[data-receipt-files-input]':receiptFiles,
-    '[data-receipt-camera]':element(),'[data-receipt-files]':element(),'[data-receipt-menu]':receiptMenu};
+    '[data-receipt-camera]':element(),'[data-receipt-files]':element(),'[data-compose-menu]':receiptMenu};
   form.querySelector=selector=>controls[selector]||null;
   class DataTransfer {constructor(){this.files=[];this.items={add:file=>this.files.push(file)};}}
   const window={ReceiptPhoto:{prepare:async f=>f},alert(){}};
@@ -78,6 +78,7 @@ test('camera capture appends to existing files, cancellation preserves queue, an
   camera.files=[];camera.change();assert.equal(input.files.length,2);
   state.lock(true);camera.files=[{...photo,name:'second.jpg'}];camera.change();assert.equal(input.files.length,2);
   state.lock(false);receiptFiles.files=[];receiptFiles.change();assert.equal(receiptMode.value,'0');
-  receiptFiles.files=[{...photo,name:'receipt.jpg'}];receiptFiles.change();assert.equal(receiptMode.value,'1');assert.equal(input.files.length,3);
+  receiptMenu.open=true;
+  receiptFiles.files=[{...photo,name:'receipt.jpg'}];receiptFiles.change();assert.equal(receiptMode.value,'1');assert.equal(input.files.length,3);assert.equal(receiptMenu.open,false);
   state.clear();assert.equal(receiptMode.value,'0');
 });
