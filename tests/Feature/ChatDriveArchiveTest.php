@@ -18,6 +18,7 @@ use App\Services\Communication\ChatDriveArchive;
 use App\Services\Documents\DocumentIntake;
 use App\Services\Documents\DocumentIntelligenceAnalyzer;
 use App\Services\Mail\MailAiModelPolicy;
+use App\Support\AccessPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
@@ -188,7 +189,7 @@ class ChatDriveArchiveTest extends TestCase
         $other = Company::create(['name' => 'Reassigned', 'code' => 'REASSIGNED']);
         $this->owner->forceFill(['access_role' => 'admin', 'job_role' => 'office', 'job_permissions' => ['system' => ['edit']],
             'access_scope' => 'company', 'allowed_company_id' => $other->id])->save();
-        $this->assertTrue(\App\Support\AccessPolicy::canManageSystem($this->owner->fresh()));
+        $this->assertTrue(AccessPolicy::canManageSystem($this->owner->fresh()));
         $this->assertFalse($this->owner->fresh()->canAccessCompany($this->company->id));
         try {
             app(ChatDriveArchive::class)->store($file);
