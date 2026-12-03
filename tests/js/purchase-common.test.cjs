@@ -65,3 +65,51 @@ test('analysis awaits completed result and accepts canonical done flag', async (
   assert.equal(result.lines[0].name,'Pipe');
   assert.equal(calls[1].url,'/purchase-requests/analysis/4');
 });
+
+test('choosing an AI candidate preserves exact identity and uncertainty without attesting for the requester', () => {
+  const {P}=harness();
+  const line=P.candidateLine({maker:'Test maker',product:'Test coupling',model_number:'TEST-075',specification:'3/4 inch',url:'https://example.com/item',why:'Check connection',product_confirmed:true});
+  assert.equal(line.manufacturer,'Test maker');
+  assert.equal(line.model_number,'TEST-075');
+  assert.ok(line.specification.includes('3/4 inch'));
+  assert.ok(line.specification.includes('Check connection'));
+  assert.equal(line.product_confirmed,false);
+  assert.equal(line.quantity,null);
+  const html=P.linesHtml([line]);
+  assert.ok(html.includes('TEST-075'));
+  assert.ok(html.includes('제품·규격 미확인'));
+  assert.ok(html.includes('https://example.com/item'));
+});
+
+test('product editor keeps confirmation boolean and empty quantities distinct from zero', () => {
+  const {P}=harness();
+  const inputs=[{dataset:{field:'name'},type:'text',value:' Coupling '},{dataset:{field:'product_confirmed'},type:'checkbox',checked:true,value:'on'},{dataset:{field:'quantity'},type:'number',value:''}];
+  const lines=P.readEditedLines({querySelectorAll:()=>[{querySelectorAll:()=>inputs}]});
+  assert.equal(lines[0].name,'Coupling');
+  assert.equal(lines[0].product_confirmed,true);
+  assert.equal(lines[0].quantity,null);
+  const html=P.editLinesHtml([{name:'<script>bad</script>',model_number:'" onfocus="bad',product_confirmed:false}],false);
+  assert.ok(html.includes('&lt;script&gt;'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes(' checked'));
+  assert.ok(!html.includes('data-remove'));
+});
+
+test('editing product identity clears requester confirmation but changing quantity does not', () => {
+  const {P}=harness(), checkbox={checked:true};
+  const event=field=>({target:{dataset:{field},closest:()=>({querySelector:()=>checkbox})}});
+  P.invalidateProductConfirmation(event('quantity'));
+  assert.equal(checkbox.checked,true);
+  for(const field of ['name','manufacturer','model_number','specification','product_url']) {
+    checkbox.checked=true;
+    P.invalidateProductConfirmation(event(field));
+    assert.equal(checkbox.checked,false);
+  }
+});
+
+test('saved requests expose a scoped printable form while unsaved drafts do not', () => {
+  const {P}=harness();
+  assert.ok(P.details({id:12,form_number:'PR-000012',lines:[]}).includes('/purchase-requests/12/print'));
+  assert.ok(!P.details({lines:[]}).includes('/print'));
+  assert.ok(!P.details({id:'12" onclick="bad',lines:[]}).includes('/print'));
+});

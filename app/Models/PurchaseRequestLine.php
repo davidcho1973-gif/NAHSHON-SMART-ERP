@@ -12,7 +12,7 @@ class PurchaseRequestLine extends Model
 
     protected function casts(): array
     {
-        return ['quantity' => 'decimal:3'];
+        return ['quantity' => 'decimal:3', 'product_confirmed' => 'boolean'];
     }
 
     public function request(): BelongsTo

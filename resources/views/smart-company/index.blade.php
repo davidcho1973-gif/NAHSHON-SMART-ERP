@@ -18,9 +18,9 @@
     rel="stylesheet">
   <script src="https://unpkg.com/@phosphor-icons/web"></script>
   <script src="{{ asset('js/admin-shell.js') }}?v={{ filemtime(public_path('js/admin-shell.js')) }}" defer></script>
-  <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ filemtime(public_path('css/purchase-requests.css')) }}">
-  <script src="{{ asset('js/purchase-common.js') }}?v={{ filemtime(public_path('js/purchase-common.js')) }}" defer></script>
-  <script src="{{ asset('js/admin-purchases.js') }}?v={{ filemtime(public_path('js/admin-purchases.js')) }}" defer></script>
+  <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ substr(hash_file('sha256', public_path('css/purchase-requests.css')), 0, 16) }}">
+  <script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
+  <script src="{{ asset('js/admin-purchases.js') }}?v={{ substr(hash_file('sha256', public_path('js/admin-purchases.js')), 0, 16) }}" defer></script>
   <script src="{{ asset('js/admin-meetings.js') }}?v={{ filemtime(public_path('js/admin-meetings.js')) }}" defer></script>
   <script src="{{ asset('js/erp-history.js') }}?v={{ filemtime(public_path('js/erp-history.js')) }}" defer></script>
   <script src="{{ asset('js/wbs-schedule.js') }}?v={{ filemtime(public_path('js/wbs-schedule.js')) }}" defer></script>
@@ -56,7 +56,7 @@
     <script src="{{ asset('js/admin-dailyreport.js') }}?v={{ filemtime(public_path('js/admin-dailyreport.js')) }}" defer></script>
     <script src="{{ asset('js/admin-equipment-checks.js') }}?v={{ filemtime(public_path('js/admin-equipment-checks.js')) }}" defer></script>
     <script src="{{ asset('js/admin-correspondence.js') }}?v={{ filemtime(public_path('js/admin-correspondence.js')) }}" defer></script>
-    <script src="{{ asset('js/smart-language.js') }}?v={{ filemtime(public_path('js/smart-language.js')) }}" defer></script>
+    <script src="{{ asset('js/smart-language.js') }}?v={{ substr(hash_file('sha256', public_path('js/smart-language.js')), 0, 16) }}" defer></script>
   <link rel="stylesheet" href="{{ asset('css/smart-company.css') }}">
   {{-- 대표 색은 고객이 화면(조직 설정)에서 고른다. 파일에 박아 두면 고객마다
        CSS 가 갈라져서, 한 곳을 고쳐 전부에 반영할 길이 막힌다.

@@ -4,7 +4,9 @@ namespace App\Services\Procurement;
 
 use App\Jobs\SendPurchaseRequestPush;
 use App\Models\AiJob;
+use App\Models\CommunicationMessage;
 use App\Models\CommunicationNotification;
+use App\Models\CommunicationRoom;
 use App\Models\Equipment;
 use App\Models\Item;
 use App\Models\MaterialReceipt;
@@ -16,6 +18,7 @@ use App\Models\PurchaseRequestLine;
 use App\Models\PurchaseRequestOrder;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Services\Communication\CommunicationService;
 use App\Services\Vendors\VendorResolver;
 use App\Support\JobAccess;
 use App\Support\PurchaseAccess;
@@ -36,16 +39,22 @@ class PurchaseRequestService
         'cancel' => ['no_longer_needed' => '요청 철회', 'duplicate' => '중복 요청', 'changed' => '계획 변경', 'supplier_cancelled' => '주문 취소 확인'],
     ];
 
-    public function index(bool $desk = false, ?int $siteId = null, ?string $status = null): array
+    public function index(bool $desk = false, ?int $siteId = null, ?string $status = null, ?int $roomId = null): array
     {
         $user = $this->actor();
         abort_unless($desk ? PurchaseAccess::canBuy($user) : PurchaseAccess::canRequest($user), 403, '구매 신청 권한이 없습니다.');
         $sites = PurchaseAccess::sites($user);
+        $room = $roomId ? $this->roomContext($roomId, $user) : null;
+        if ($room) {
+            $sites = $sites->filter(fn ($site): bool => (! $room->company_id || (int) $site->company_id === (int) $room->company_id)
+                && (! $room->site_id || (int) $site->id === (int) $room->site_id))->values();
+        }
         if ($siteId) {
             PurchaseAccess::assertSite($user, $siteId);
         }
         $query = PurchaseRequest::query()->select('purchase_requests.*')->whereIn('site_id', $sites->pluck('id'))
             ->when(! $desk, fn ($q) => $q->where('requested_by_id', $user->id))
+            ->when($roomId, fn ($q) => $q->where('communication_room_id', $roomId))
             ->when($siteId, fn ($q) => $q->where('site_id', $siteId));
         $quantities = DB::table('purchase_request_lines')->selectRaw("purchase_request_id, sum(quantity) as requested, count(*) FILTER (WHERE quantity IS NULL OR unit IS NULL OR trim(unit) = '') as unresolved")->groupBy('purchase_request_id');
         $orders = DB::table('purchase_request_orders')->join('purchase_request_order_lines', 'purchase_request_order_lines.purchase_request_order_id', '=', 'purchase_request_orders.id')
@@ -70,6 +79,40 @@ class PurchaseRequestService
         return ['success' => true, 'can_request' => PurchaseAccess::canRequest($user), 'can_buy' => PurchaseAccess::canBuy($user),
             'sites' => $sites->map(fn ($s): array => ['id' => $s->id, 'name' => $s->name, 'code' => $s->code])->all(),
             'statuses' => PurchaseRequest::STATUSES, 'reasons' => self::REASONS, 'has_more' => $rows->count() > 500, 'rows' => $rows->take(500)->values()->all()];
+    }
+
+    public function roomContext(int $id, User $user): CommunicationRoom
+    {
+        $room = CommunicationRoom::findOrFail($id);
+        abort_unless(in_array($room->type, [CommunicationRoom::TYPE_TOPIC, CommunicationRoom::TYPE_GROUP,
+            CommunicationRoom::TYPE_SITE_CHAT, CommunicationRoom::TYPE_SITE_OPS, CommunicationRoom::TYPE_COMPANY, CommunicationRoom::TYPE_TEAM], true)
+            && app(CommunicationService::class)->canAccessRoom($user, $room), 404);
+
+        return $room;
+    }
+
+    /** Room members see only the explicitly shared summary; full requests keep their existing permissions. */
+    public function roomCards(array $ids, CommunicationRoom $room, User $viewer): array
+    {
+        if ($ids === [] || ! app(CommunicationService::class)->canAccessRoom($viewer, $room)) {
+            return [];
+        }
+
+        return PurchaseRequest::whereIn('id', $ids)->where('communication_room_id', $room->id)->with($this->relations())->get()
+            ->mapWithKeys(function (PurchaseRequest $row) use ($viewer, $room): array {
+                $data = $this->serialize($row, $viewer, false);
+                $line = $data['lines'][0] ?? [];
+                $canOpen = PurchaseAccess::canUseSite($viewer, $row->site) && (PurchaseAccess::canBuy($viewer)
+                    || ($row->requested_by_id === $viewer->id && PurchaseAccess::canRequest($viewer)));
+                $url = $canOpen ? ($row->requested_by_id === $viewer->id && PurchaseAccess::canRequest($viewer)
+                    ? '/attendance-app/purchase-requests?room_id='.$room->id.'&request='.$row->id
+                    : '/?view=purchase-requests&request='.$row->id) : null;
+
+                return [$row->id => ['id' => $row->id, 'number' => $data['form_number'], 'title' => $line['name'] ?? '구매 신청',
+                    'quantity' => $line['quantity'] ?? null, 'unit' => $line['unit'] ?? null, 'count' => count($data['lines']),
+                    'status' => $data['status_label'], 'need_by' => $data['need_by'], 'url' => $url,
+                    'print_url' => $canOpen ? '/purchase-requests/'.$row->id.'/print' : null]];
+            })->all();
     }
 
     public function visible(int $id, ?User $user = null): PurchaseRequest
@@ -103,6 +146,7 @@ class PurchaseRequestService
             'site_id' => 'required|integer|min:1', 'need_by' => 'nullable|date_format:Y-m-d',
             'note' => 'nullable|string|max:10000', 'request_key' => 'required|uuid',
             'analysis_job_id' => 'nullable|integer|min:1',
+            'communication_room_id' => 'nullable|integer|min:1',
         ] + $this->lineRules())->validate();
         $site = PurchaseAccess::assertSite($user, (int) $data['site_id']);
         abort_unless($site->status === 'active', 422, '운영 중인 현장을 선택하세요.');
@@ -118,9 +162,16 @@ class PurchaseRequestService
 
                 return ['success' => true, 'replayed' => true, 'request' => $this->serialize($existing, $user)];
             }
+            $room = ! empty($data['communication_room_id']) ? $this->roomContext((int) $data['communication_room_id'], $user) : null;
+            if ($room) {
+                abort_unless(app(CommunicationService::class)->canPost($user, $room), 403, '이 방에 구매신청서를 올릴 수 없습니다.');
+                abort_unless((! $room->company_id || (int) $room->company_id === (int) $site->company_id)
+                    && (! $room->site_id || (int) $room->site_id === (int) $site->id), 422, '대화방과 같은 회사·현장을 선택하세요.');
+            }
             $row = PurchaseRequest::create([
                 'company_id' => $site->company_id, 'site_id' => $site->id, 'requested_by_id' => $user->id,
                 'request_key' => $key, 'request_fingerprint' => $fingerprint,
+                'communication_room_id' => $room?->id,
                 'approval_required' => JobAccess::managed($user), 'approval_status' => JobAccess::managed($user) ? 'pending' : null,
                 'status' => 'submitted', 'need_by' => $data['need_by'] ?? null, 'note' => $data['note'] ?? null,
             ]);
@@ -131,7 +182,12 @@ class PurchaseRequestService
                 $this->attachAnalysis($row, (int) $data['analysis_job_id'], $user, 'request');
             }
             $this->event($row, $user, 'submit', '구매 요청이 등록되었습니다.', ['analysis_job_id' => $data['analysis_job_id'] ?? null], notify: false);
-            // A new request enters only the scoped buyer's inbox, never a site-wide chat.
+            if ($room) {
+                app(CommunicationService::class)->postMessage($user, $room, '구매신청서 PR-'.str_pad((string) $row->id, 6, '0', STR_PAD_LEFT), [
+                    'kind' => CommunicationMessage::KIND_SYSTEM, 'title' => '구매신청서', 'related_type' => PurchaseRequest::class, 'related_id' => $row->id,
+                ]);
+            }
+            // Ordinary requests remain private. Only a request explicitly submitted from a room shares a card there.
             User::query()->where('account_status', 'active')->where(function ($q): void {
                 $q->where('purchase_buy_enabled', true)->orWhere('access_role', 'super_admin');
             })->get()->filter(fn (User $buyer): bool => PurchaseAccess::eligible($buyer)
@@ -194,6 +250,7 @@ class PurchaseRequestService
                 abort_if($row->orders()->exists() || in_array($status, ['cancelled', 'received'], true), 422, '주문 전 요청만 확정할 수 있습니다.');
                 abort_unless(! empty($data['lines']), 422, '품목을 입력하세요.');
                 $confirmed = $this->cleanLines($data['lines']);
+                $confirmed = $this->preserveRequesterProducts($row, $confirmed, $data['lines']);
                 foreach ($confirmed as $line) {
                     abort_unless($line['quantity'] !== null && filled($line['unit']), 422, '구매 전 수량과 단위를 확인하세요.');
                 }
@@ -360,6 +417,7 @@ class PurchaseRequestService
             $received = round((float) $line->allocations->filter(fn ($a): bool => $a->receiptLine?->receipt?->isConfirmed() === true)->sum('quantity'), 3);
 
             return ['id' => $line->id, 'name' => $line->name, 'specification' => $line->specification,
+                'manufacturer' => $line->manufacturer, 'model_number' => $line->model_number, 'product_confirmed' => $line->product_confirmed,
                 'quantity' => $line->quantity !== null ? (float) $line->quantity : null, 'unit' => $line->unit, 'product_url' => $line->product_url,
                 'ordered_quantity' => $ordered, 'remaining_to_order' => max(0, round((float) $line->quantity - $ordered, 3)),
                 'received_quantity' => $received, 'remaining_to_receive' => max(0, round($ordered - $received, 3))];
@@ -412,6 +470,9 @@ class PurchaseRequestService
         }
         $result = ['approval_required' => (bool) $row->approval_required, 'approval_status' => $row->approval_status, 'id' => $row->id, 'version' => $row->version, 'status' => $status, 'status_label' => PurchaseRequest::STATUSES[$status] ?? $status,
             'site_id' => $row->site_id, 'site_name' => $row->site?->name, 'site_address' => $row->site?->address, 'requester_name' => $row->requester?->name,
+            'form_number' => 'PR-'.str_pad((string) $row->id, 6, '0', STR_PAD_LEFT),
+            'communication_room_id' => $row->communication_room_id,
+            'requested_on' => $row->created_at?->setTimezone($row->site?->timezone ?: 'America/New_York')->toDateString(),
             'requested_by_id' => $row->requested_by_id, 'need_by' => $row->need_by?->toDateString(), 'note' => $row->note,
             'eta' => $row->eta?->toDateString(), 'reason' => $row->reason, 'lines' => $lines, 'orders' => $orders,
             'title' => $lines[0]['name'] ?? '구매 요청', 'created_at' => $row->created_at?->toIso8601String(),
@@ -498,7 +559,8 @@ class PurchaseRequestService
     {
         $job = AiJob::whereKey($jobId)->lockForUpdate()->first();
         abort_unless($job && $job->kind === 'purchase_draft' && $job->status === 'done' && $job->user_id === $user->id
-            && (int) ($job->params['site_id'] ?? 0) === $row->site_id && ($job->params['mode'] ?? null) === $mode, 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
+            && (int) ($job->params['site_id'] ?? 0) === $row->site_id
+            && in_array($job->params['mode'] ?? null, $mode === 'request' ? ['request', 'search'] : ['order'], true), 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
         if ($mode === 'order') {
             abort_unless(in_array($job->result['doc_kind'] ?? null, ['purchase_order', 'order_confirmation'], true), 422,
                 '견적·청구·배송 자료만으로 구매완료를 확인할 수 없습니다. 주문 확인서를 첨부하세요.');
@@ -554,6 +616,9 @@ class PurchaseRequestService
     private function lineRules(bool $required = true): array
     {
         return ['lines' => ($required ? 'required' : 'sometimes').'|array|min:1|max:100',
+            'lines.*.id' => 'sometimes|integer|min:1|distinct',
+            'lines.*.manufacturer' => 'nullable|string|max:160', 'lines.*.model_number' => 'nullable|string|max:160',
+            'lines.*.product_confirmed' => 'sometimes|boolean',
             'lines.*.name' => 'required|string|max:255', 'lines.*.specification' => 'nullable|string|max:4000',
             'lines.*.quantity' => 'nullable|numeric|min:0.001|max:99999999999.999',
             'lines.*.unit' => 'nullable|string|max:32', 'lines.*.product_url' => 'nullable|url:http,https|max:2048'];
@@ -569,14 +634,41 @@ class PurchaseRequestService
             }
 
             return ['name' => $name, 'specification' => trim((string) ($line['specification'] ?? '')) ?: null,
+                'manufacturer' => trim((string) ($line['manufacturer'] ?? '')) ?: null,
+                'model_number' => trim((string) ($line['model_number'] ?? '')) ?: null,
+                'product_confirmed' => (bool) ($line['product_confirmed'] ?? false),
                 'quantity' => isset($line['quantity']) ? round((float) $line['quantity'], 3) : null, 'unit' => $unit ?: null,
                 'product_url' => trim((string) ($line['product_url'] ?? '')) ?: null];
         }, $lines);
     }
 
+    /** A buyer may resolve quantities, but cannot replace or attest the requester's selected product. */
+    private function preserveRequesterProducts(PurchaseRequest $row, array $lines, array $input): array
+    {
+        $existing = $row->lines()->get()->keyBy('id');
+        $seen = [];
+        foreach ($lines as $i => &$line) {
+            $original = isset($input[$i]['id']) ? $existing->get($input[$i]['id']) : null;
+            abort_if(isset($input[$i]['id']) && ! $original, 422, '이 요청에 속한 품목을 선택하세요.');
+            abort_if($line['product_confirmed'] && ! $original?->product_confirmed, 422, '제품 확인은 구매 요청자가 해야 합니다. 정보 요청으로 확인을 받아주세요.');
+            $line['product_confirmed'] = (bool) $original?->product_confirmed;
+            if (! $line['product_confirmed']) {
+                continue;
+            }
+            foreach (['name', 'manufacturer', 'model_number', 'specification', 'product_url'] as $field) {
+                abort_unless($line[$field] === $original->$field, 422, '요청자가 확인한 제품은 변경할 수 없습니다. 정보 요청으로 변경할 제품을 확인받으세요.');
+            }
+            $seen[] = $original->id;
+        }
+        unset($line);
+        abort_if($existing->where('product_confirmed', true)->keys()->diff($seen)->isNotEmpty(), 422, '요청자가 확인한 품목을 삭제할 수 없습니다. 정보 요청으로 확인받으세요.');
+
+        return $lines;
+    }
+
     private function relations(): array
     {
-        return ['site:id,name,code,address', 'requester:id,name', 'lines.orderLines', 'lines.allocations.receiptLine.receipt', 'events', 'attachments', 'orders.lines'];
+        return ['site:id,company_id,name,code,address,timezone', 'requester:id,name', 'lines.orderLines', 'lines.allocations.receiptLine.receipt', 'events', 'attachments', 'orders.lines'];
     }
 
     /** Read-only source records; matching a name is not proof of an interchangeable product. */
@@ -622,7 +714,7 @@ class PurchaseRequestService
 
     private function attachmentRow(PurchaseRequestAttachment $file): array
     {
-        return ['id' => $file->id, 'name' => $file->name, 'purpose' => $file->purpose,
+        return ['id' => $file->id, 'name' => $file->name, 'purpose' => $file->purpose, 'mime' => $file->mime,
             'download_url' => '/purchase-requests/'.$file->purchase_request_id.'/attachments/'.$file->id.'/download'];
     }
 
