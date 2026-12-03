@@ -22,6 +22,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -588,7 +589,7 @@ class CommunicationController extends Controller
      * 파일은 비공개 저장소에 있으므로 링크를 아는 것만으로는 열 수 없다.
      * 영수증·급여 서류가 오가는 방이라 이 확인이 곧 잠금장치다.
      */
-    public function file(Request $request, CommunicationRoom $room, CommunicationMessageFile $file): StreamedResponse
+    public function file(Request $request, CommunicationRoom $room, CommunicationMessageFile $file): StreamedResponse|Response
     {
         abort_unless($this->communicationService->canAccessRoom($request->user(), $room), 403);
         abort_unless((int) $file->message?->communication_room_id === (int) $room->id, 404);
@@ -598,7 +599,23 @@ class CommunicationController extends Controller
         $disk = Storage::disk((string) $file->disk);
         abort_unless($disk->exists((string) $file->path), 404);
 
-        $inline = in_array($file->mime_type, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true);
+        // A PDF navigation in the installed messenger used to hand the raw,
+        // sandboxed response to Chrome's PDF plugin. Render it in our own
+        // authenticated viewer instead; the raw endpoint keeps the same access
+        // checks and restrictive policy, and is only consumed as PDF.js data.
+        if ($file->mime_type === 'application/pdf' && ! $request->boolean('raw') && ! $request->boolean('download')) {
+            return response()->view('communication.file-preview', [
+                'room' => $room,
+                'file' => $file,
+                'contentUrl' => route('communication.file', ['room' => $room, 'file' => $file, 'raw' => 1]),
+                'downloadUrl' => route('communication.file', ['room' => $room, 'file' => $file, 'download' => 1]),
+            ])->header('Cache-Control', 'private, no-store')
+                ->header('X-Content-Type-Options', 'nosniff')
+                ->header('X-Frame-Options', 'SAMEORIGIN');
+        }
+
+        $inline = ! $request->boolean('download')
+            && in_array($file->mime_type, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true);
 
         return $disk->response((string) $file->path, $file->original_name, [
             'Content-Type' => $inline ? $file->mime_type : 'application/octet-stream',
