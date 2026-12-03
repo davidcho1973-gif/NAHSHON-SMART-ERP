@@ -15,6 +15,6 @@
         @if(in_array('report', $workFeatures, true))
             <button type="button" data-work-screen="report">{{ __('작업사진 · 오늘 보고') }}</button>
         @endif
-        @if($room->workPurpose() === 'private')<small>{{ __('이 방의 첨부는 회사 업무로 자동 등록하지 않습니다.') }}</small>@endif
+        @if(in_array($room->type, \App\Models\CommunicationRoom::MEMBERS_ONLY, true))<small>{{ __('이 방의 첨부는 회사 업무로 자동 등록하지 않습니다.') }}</small>@endif
     </div>
 </details>

@@ -169,8 +169,8 @@ class ChatWorkTest extends TestCase
             $response->assertDontSee('data-work-screen="receipt"', false)->assertDontSee('id="chat-work-upload"', false);
         }
         $this->room->update(['type' => 'group', 'payload' => ['work_purpose' => 'purchasing']]);
-        $this->assertSame('private', $this->room->workPurpose());
-        $this->assertSame([], $this->room->workFeatures());
+        $this->assertSame('purchasing', $this->room->workPurpose());
+        $this->assertSame(['purchase'], $this->room->workFeatures());
         $this->assertFalse(ChatAttachmentService::shouldFileToHub($this->room));
     }
 

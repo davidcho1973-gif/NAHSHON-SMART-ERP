@@ -74,7 +74,7 @@ class CommunicationRoom extends Model
     /** Purpose controls navigation only; it never changes sharing or write permissions. */
     public function workPurpose(): string
     {
-        if (in_array($this->type, self::MEMBERS_ONLY, true)) {
+        if (in_array($this->type, [self::TYPE_DIRECT, self::TYPE_ASSISTANT], true)) {
             return 'private';
         }
         $saved = $this->payload['work_purpose'] ?? null;
@@ -94,6 +94,12 @@ class CommunicationRoom extends Model
 
     public function workFeatures(): array
     {
+        // Group purchase requests are explicit, permission-checked submissions.
+        // Do not confuse them with automatic filing of private attachments.
+        if ($this->type === self::TYPE_GROUP) {
+            return $this->workPurpose() === 'purchasing' ? ['purchase'] : [];
+        }
+
         return match ($this->workPurpose()) {
             'purchasing' => ['purchase', 'receiving', 'docs'],
             'operations' => ['report', 'docs'],

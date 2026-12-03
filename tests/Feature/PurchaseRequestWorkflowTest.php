@@ -109,7 +109,8 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->assertSame('/?view=purchase-requests&request='.$row['id'], $updated['messages'][0]['purchaseCard']['url']);
         $this->assertDatabaseCount('communication_messages', 1);
         $this->actingAsPurchaseUser($this->requester)->get(route('communication.show', $room))->assertOk()
-            ->assertSee('chat-purchase-new')->assertSee('chat-purchase-dialog')->assertSee('제품 선택 · 신청서 제출 · 인쇄');
+            ->assertSee('chat-purchase-new')->assertSee('chat-purchase-dialog')->assertSee('data-compose-menu', false)
+            ->assertDontSee('data-receipt-mode', false);
     }
 
     public function test_room_filter_and_summary_sharing_do_not_grant_full_purchase_access(): void
