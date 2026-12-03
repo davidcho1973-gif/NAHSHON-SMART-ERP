@@ -111,7 +111,8 @@ export function createPdfPreview(root, dependencies = {}) {
             library.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/pdf.worker.min.js';
             loadingTask = library.getDocument({ data, isEvalSupported: false, enableXfa: false,
                 standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
-                // CMaps are not bundled; never fetch a CDN to fill a missing font resource.
+                cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true,
+                // Fonts and Korean/CJK character maps are served by this app, never a CDN.
                 useWorkerFetch: false });
             pdf = await loadingTask.promise;
             if (destroyed) return;

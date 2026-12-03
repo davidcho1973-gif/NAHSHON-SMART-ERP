@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 
 const modulePromise = import(pathToFileURL(path.resolve('public/js/chat-file-preview.js')).href);
@@ -45,6 +46,12 @@ test('preview fetches private bytes once and renders locally without PDF actions
     assert.equal(h.loads[0].isEvalSupported, false);
     assert.equal(h.loads[0].enableXfa, false);
     assert.equal(h.loads[0].standardFontDataUrl, '/vendor/pdfjs/standard_fonts/');
+    assert.equal(h.loads[0].cMapUrl, '/vendor/pdfjs/cmaps/');
+    assert.equal(h.loads[0].cMapPacked, true);
+    for (const name of ['Adobe-Korea1-UCS2.bcmap', 'UniKS-UCS2-H.bcmap', 'UniKS-UTF16-H.bcmap']) {
+        assert.ok(fs.statSync(path.join('public', h.loads[0].cMapUrl, name)).size > 10000, `${name} must ship with the viewer`);
+    }
+    assert.match(fs.readFileSync('public/vendor/pdfjs/cmaps/LICENSE', 'utf8'), /Adobe/);
     assert.equal(h.library.GlobalWorkerOptions.workerSrc, '/vendor/pdfjs/pdf.worker.min.js');
     assert.equal(h.renders[0].config.annotationMode, 0);
     assert.equal(h.nodes['[data-page]'].children[0], h.canvases[0]);
