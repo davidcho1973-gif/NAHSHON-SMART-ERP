@@ -87,9 +87,9 @@
             const number = document.createElement('span'); number.className = 'mail-finding-number'; number.textContent = String(index + 1).padStart(2, '0');
             const label = document.createElement('h5');
             const topic = [
-                [/입찰|계약|변경내역/, '계약·변경 금액'],
+                [/입찰|계약|변경내역/, '계약·변경 내역'],
                 [/FT2|FT²|단가|금액표/, '수량·단위 대조'],
-                [/N06/, 'N06 벽체 시공 물량'],
+                [/벽 상부|벽체|시공 기준/, '벽체 시공 물량'],
                 [/제외|별도/, '포함·제외 범위'],
                 [/스테인리스|스테인레스/, '스테인리스 자재'],
                 [/승인/, '승인 관련 내용'],
