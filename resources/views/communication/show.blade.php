@@ -1088,6 +1088,8 @@
 
     document.addEventListener('visibilitychange', function () { clearTimeout(timer); if (!document.hidden) poll(); });
     window.addEventListener('online', function () { clearTimeout(timer); poll(); });
+    // Returning from the embedded form must reveal its saved card immediately.
+    document.getElementById('chat-purchase-dialog')?.addEventListener('close', function () { clearTimeout(timer); poll(); });
     window.addEventListener('pagehide', function () { clearTimeout(timer); });
 
     // ── 입력창 ─────────────────────────────────────────────────────

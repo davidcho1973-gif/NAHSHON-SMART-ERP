@@ -19,7 +19,8 @@ test('room purchase panel retains its draft when closed and reopened',()=>{
 test('purchase cards remain compact, escape product text and only link to permitted local request routes',()=>{
   const {C}=harness();
   const c={id:12,number:'PR-000012',title:'<script>bad</script>',quantity:10,unit:'EA',count:2,status:'요청됨',url:'javascript:alert(1)',print_url:'https://evil.test/print'};
-  const html=C.card({id:30,purchaseCard:c},esc);
+  const html=C.card({id:30,sender:'요청자 <img>',purchaseCard:c},esc);
+  assert.ok(html.includes('요청자 &lt;img&gt;'));assert.ok(!html.includes('<img>'));
   assert.ok(html.includes('&lt;script&gt;'));assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<a '));assert.ok(!html.includes('ai-answer'));
   const linked=C.card({id:30,purchaseCard:{...c,url:'/attendance-app/purchase-requests?room_id=7&request=12',print_url:'/purchase-requests/12/print'}},esc);
   assert.ok(linked.includes('data-purchase-request="12"'));assert.ok(linked.includes('/purchase-requests/12/print'));
