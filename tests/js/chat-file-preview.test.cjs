@@ -31,7 +31,7 @@ async function harness(options = {}) {
     const response = options.response || { status: 200, ok: true, headers: { get: () => 'application/pdf' },
         arrayBuffer: async () => new TextEncoder().encode('%PDF-1.7\nfixture').buffer };
     const win = { location: { href: 'https://erp.test/attendance-app/messages/23/files/1', origin: 'https://erp.test' },
-        devicePixelRatio: 2, addEventListener() {}, setTimeout, clearTimeout };
+        devicePixelRatio: 2, addEventListener() {}, setTimeout, clearTimeout, ...options.window };
     const viewer = createPdfPreview(root, { window: win, fetch: async (url, settings) => { requests.push({ url, settings }); return response; },
         loadLibrary: async () => library, createCanvas: () => { const canvas = element(); canvases.push(canvas); return canvas; } });
     return { viewer, nodes, requests, renders, canvases, loads, library, root };
@@ -124,4 +124,34 @@ test('large drawing raster stays inside canvas pixel and dimension limits', asyn
         assert.ok(result.width > 0 && result.height > 0);
     }
     assert.throws(() => canvasSize(Infinity, 100));
+});
+
+test('page-height changes and the initial resize notification do not start a render loop', async () => {
+    let notify, scheduled = null, timers = 0;
+    const h = await harness({ window: {
+        ResizeObserver: class {
+            constructor(callback) { notify = callback; }
+            observe() { notify(); }
+            disconnect() {}
+        },
+        setTimeout(callback) { scheduled = callback; return ++timers; },
+        clearTimeout() { scheduled = null; },
+    } });
+    await h.viewer.start();
+    assert.equal(h.renders.length, 1);
+    assert.equal(timers, 0, 'The initial observation must not repaint the loaded page');
+    for (const height of [0, 800, 100, 1600]) {
+        h.nodes['[data-stage]'].clientHeight = height;
+        notify();
+    }
+    assert.equal(timers, 0, 'Clearing and inserting the canvas only changes height');
+    assert.equal(h.renders.length, 1);
+    h.nodes['[data-stage]'].clientWidth = 640;
+    notify();
+    assert.equal(timers, 1);
+    await scheduled();
+    assert.equal(h.renders.length, 2, 'A real width change should fit the page once');
+    notify();
+    assert.equal(timers, 1);
+    h.viewer.destroy();
 });

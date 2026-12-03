@@ -118,7 +118,13 @@ export function createPdfPreview(root, dependencies = {}) {
             if (destroyed) return;
             await render();
             if (win.ResizeObserver) {
+                let observedWidth = stage.clientWidth;
                 observer = new win.ResizeObserver(() => {
+                    // Rendering changes page height; only a new available width needs another fit.
+                    // The observer's initial notification also has the already-rendered width.
+                    const width = stage.clientWidth;
+                    if (destroyed || width === observedWidth) return;
+                    observedWidth = width;
                     win.clearTimeout(resizeTimer);
                     resizeTimer = win.setTimeout(() => render(), 150);
                 });
