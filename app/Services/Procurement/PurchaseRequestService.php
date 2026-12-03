@@ -47,7 +47,7 @@ class PurchaseRequestService
         $room = $roomId ? $this->roomContext($roomId, $user) : null;
         if ($room) {
             $sites = $sites->filter(fn ($site): bool => (! $room->company_id || (int) $site->company_id === (int) $room->company_id)
-                && (! $room->site_id || (int) $site->id === (int) $room->site_id));
+                && (! $room->site_id || (int) $site->id === (int) $room->site_id))->values();
         }
         if ($siteId) {
             PurchaseAccess::assertSite($user, $siteId);

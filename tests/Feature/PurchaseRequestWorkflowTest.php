@@ -131,6 +131,16 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->getJson('/purchase-requests/'.$private['id'])->assertForbidden();
     }
 
+    public function test_room_site_picker_remains_a_json_list_when_earlier_sites_are_filtered_out(): void
+    {
+        $room = $this->purchaseRoom();
+        $this->otherSite->update(['name' => 'A earlier site']);
+        $this->site->update(['name' => 'Z room site']);
+        $this->requester->forceFill(['access_scope' => 'all_sites'])->save();
+        $this->actingAsPurchaseUser($this->requester)->getJson('/purchase-requests?room_id='.$room->id)
+            ->assertOk()->assertJsonCount(1, 'sites')->assertJsonPath('sites.0.id', $this->site->id);
+    }
+
     public function test_room_association_rejects_private_room_outsiders_and_mismatched_sites(): void
     {
         $room = $this->purchaseRoom();
