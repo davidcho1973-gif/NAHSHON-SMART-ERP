@@ -7,7 +7,7 @@
     <title>{{ \App\Support\Org::name() }} {{ __('메신저') }}</title>
     @include('partials.field-app-theme')
     @include('partials.chat-app-meta')
-    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ hash_file('sha256', public_path('css/chat-messenger.css')) }}">
     <style>.room{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;color:inherit}.face{display:grid;place-items:center;font-weight:800}.mid{min-width:0}.nm{display:flex;align-items:center;gap:7px;font-weight:700}.nm small{padding:2px 7px;border-radius:7px}.last{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.right{display:grid;justify-items:end;gap:8px}.time{font-size:11px;color:#97a2b7}.badges{display:flex;gap:4px}.badge{font-size:10px;font-weight:800;color:white;padding:2px 7px}.empty{padding:45px 20px;text-align:center;color:#8591a7;font-size:13px}.shortcuts{display:flex}.shortcut{flex:1;text-align:center;font-size:13px;font-weight:600}.count{background:#ec5269;color:white;border-radius:8px;padding:2px 6px;font-size:10px}.top{display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.who{font-size:12px;color:#8792a6}.header-actions{display:flex;gap:10px;align-items:center}.icon-btn{border:0;background:#f1f4fb;border-radius:10px;min-width:38px;min-height:38px}.picker input{width:100%;padding:11px 13px}.cand{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.cand button{border:0;border-radius:8px}.cand span{min-width:0}.cand small{display:block}.room-filter{margin:0 0 18px}</style>
 </head>
 <body class="field-app field-messages chat-messenger">
@@ -126,6 +126,6 @@
         </main>
     </div>
     @include('partials.chat-install')
-    <script src="{{ asset('js/chat-messenger.js') }}?v={{ filemtime(public_path('js/chat-messenger.js')) }}" defer></script>
+    <script src="{{ asset('js/chat-messenger.js') }}?v={{ hash_file('sha256', public_path('js/chat-messenger.js')) }}" defer></script>
 </body>
 </html>

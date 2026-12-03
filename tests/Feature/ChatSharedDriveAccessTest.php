@@ -36,6 +36,16 @@ class ChatSharedDriveAccessTest extends TestCase
             'status' => 'active', 'granted_scopes' => 'Files.ReadWrite', 'selected_folders' => ['inbox'], 'sync_cursor' => 'existing-cursor']);
     }
 
+    public function test_drive_settings_render_content_versioned_assets(): void
+    {
+        // Cloud assets share a normalized 1980 mtime and are cached immutable for
+        // a year. A timestamp URL left the new form running the previous script.
+        $response = $this->actingAsPersonalAppUser($this->owner)->get(route('communication.drive'))->assertOk();
+        foreach (['js/chat-drive.js', 'css/chat-messenger.css'] as $asset) {
+            $response->assertSee($asset.'?v='.hash_file('sha256', public_path($asset)), false);
+        }
+    }
+
     private function connect(): string
     {
         $response = $this->actingAsPersonalAppUser($this->owner)->get('/email-ai/microsoft/connect?shared_drive=1&connection_id='.$this->connection->id)->assertRedirect();

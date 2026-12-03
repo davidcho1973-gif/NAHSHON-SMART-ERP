@@ -81,6 +81,6 @@
         </div>
         <noscript><p class="noscript">{{ __('미리보기를 사용하려면 JavaScript를 켜거나 파일을 다운로드해 주세요.') }}</p></noscript>
     </main>
-    <script type="module" src="{{ asset('js/chat-file-preview.js') }}?v={{ filemtime(public_path('js/chat-file-preview.js')) }}"></script>
+    <script type="module" src="{{ asset('js/chat-file-preview.js') }}?v={{ hash_file('sha256', public_path('js/chat-file-preview.js')) }}"></script>
 </body>
 </html>
