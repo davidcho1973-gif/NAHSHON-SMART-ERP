@@ -6,7 +6,7 @@
             @php($navLabel = $roomLabels[$navRoom->id] ?? $navRoom->name)
             <a class="sidebar-room {{ $navRoom->id === $room->id ? 'selected' : '' }}" data-room-label="{{ $navLabel }}" href="{{ route('communication.show', $navRoom) }}" @if($navRoom->id === $room->id) aria-current="page" @endif>
                 <span class="room-avatar">{{ mb_substr($navLabel, 0, 2) }}</span>
-                <span><strong>{{ $navLabel }}</strong><small>{{ $navRoom->latestMessage?->removed_at ? __('삭제된 메시지') : ($navRoom->latestMessage?->body ?: __('대화를 시작해 보세요')) }}</small></span>
+                <span><strong>{{ $navLabel }}</strong><small>{{ $navRoom->latestConversationMessage?->removed_at ? __('삭제된 메시지') : ($navRoom->latestConversationMessage?->body ?: __('대화를 시작해 보세요')) }}</small></span>
                 @if(($unreadCounts[$navRoom->id] ?? 0) > 0)<b class="chat-count">{{ min(99, $unreadCounts[$navRoom->id]) }}</b>@endif
             </a>
         @endforeach

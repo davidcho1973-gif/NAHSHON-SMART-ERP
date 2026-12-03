@@ -233,7 +233,7 @@ class CommunicationService
         // 방금 대화가 오간 방이 맨 위 — 카카오톡·슬랙과 같은 규칙. PostgreSQL 은 내림차순에서
         // 빈 값(글이 한 번도 없는 방)을 맨 앞에 두므로, 빈 값은 뒤로 보낸다고 적어 둔다.
         return $this->visibleRoomQueryForUser($user)
-            ->with(['site', 'team', 'latestMessage'])
+            ->with(['site', 'team', 'latestConversationMessage'])
             ->orderByRaw('last_message_at desc nulls last')
             ->orderBy('name')
             ->get();
@@ -242,7 +242,7 @@ class CommunicationService
     /** List visibility is personal; it must never change access, membership or notifications. */
     public function visibleRoomQueryForUser(User $user): Builder
     {
-        return $this->roomQueryForUser($user)->whereDoesntHave('listPreferences', function (Builder $preferences) use ($user): void {
+        return $this->roomQueryForUser($user)->where('type', '!=', CommunicationRoom::TYPE_ASSISTANT)->whereDoesntHave('listPreferences', function (Builder $preferences) use ($user): void {
             $preferences->where('user_id', $user->id)->whereNotExists(function ($messages): void {
                 $messages->selectRaw('1')->from('communication_messages')
                     ->whereColumn('communication_messages.communication_room_id', 'communication_room_list_preferences.communication_room_id')
@@ -765,6 +765,7 @@ class CommunicationService
             ->active()
             ->whereNull('removed_at')
             ->where('is_pinned', true)
+            ->when($room->type !== CommunicationRoom::TYPE_ASSISTANT, fn ($q) => $q->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]))
             ->orderByDesc('id')
             ->limit(50)
             ->get()
@@ -966,18 +967,6 @@ class CommunicationService
             ->sortByDesc('online')
             ->values()
             ->all();
-
-        // AI 도 이 방의 참여자다 — 참여자 목록에 없으면 아무도 부를 수 있는 줄 모른다.
-        // 열쇠가 없는 배포에서는 넣지 않는다(불러도 답이 없는 이름이 가장 나쁘다).
-        if (app(ChatAssistant::class)->available()) {
-            array_unshift($people, [
-                'name' => ChatAssistant::DISPLAY_NAME,
-                'role' => 'assistant',
-                'online' => true,
-                'lastSeen' => ChatAssistant::HANDLE.' 로 부르면 답합니다',
-                'bot' => true,
-            ]);
-        }
 
         return $people;
     }
@@ -1551,6 +1540,7 @@ class CommunicationService
         return CommunicationMessage::query()
             ->where('communication_room_id', $room->id)
             ->active()
+            ->when($room->type !== CommunicationRoom::TYPE_ASSISTANT, fn ($q) => $q->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]))
             ->where('id', '>', (int) ($membership?->last_read_message_id ?? 0))
             ->when($user->employee_id, fn (Builder $query): Builder => $query->where(function (Builder $query) use ($user): void {
                 $query->whereNull('sender_employee_id')

@@ -6,13 +6,13 @@ use App\Models\CommunicationRoom;
 use App\Models\User;
 use App\Services\Communication\CommunicationService;
 use App\Support\AiAssistantBudget;
-use Illuminate\Http\RedirectResponse;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 final class ChatPersonalAssistantController extends Controller
 {
-    public function __invoke(Request $request, CommunicationService $communication, AiAssistantBudget $budget): RedirectResponse
+    public function __invoke(Request $request, CommunicationService $communication, AiAssistantBudget $budget): View
     {
         $room = DB::transaction(function () use ($request, $communication, $budget): CommunicationRoom {
             // Concurrent icon taps serialize on the owner, with dm_key as the database uniqueness guard.
@@ -38,6 +38,6 @@ final class ChatPersonalAssistantController extends Controller
             return $room;
         });
 
-        return redirect()->route('communication.show', ['room' => $room]);
+        return app(CommunicationController::class)->show($request, $room);
     }
 }

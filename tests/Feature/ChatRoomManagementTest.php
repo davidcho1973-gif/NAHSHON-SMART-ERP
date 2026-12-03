@@ -241,11 +241,16 @@ class ChatRoomManagementTest extends TestCase
         $service->addMember($personal, $manager, 'owner');
         $this->actingAsPersonalAppUser($manager);
         foreach ([$direct, $personal] as $protected) {
-            $this->get(route('communication.index'))->assertOk()
-                ->assertSee('data-room-hide="'.$protected->id.'"', false)
+            $index = $this->get(route('communication.index'))->assertOk()
                 ->assertDontSee('data-room-delete="'.$protected->id.'"', false);
-            $this->get(route('communication.show', $protected))->assertOk()
-                ->assertDontSee('data-room-delete="'.$protected->id.'"', false);
+            if ($protected->type === CommunicationRoom::TYPE_ASSISTANT) {
+                $index->assertDontSee('data-room-hide="'.$protected->id.'"', false);
+                $this->get(route('communication.show', $protected))->assertRedirect();
+            } else {
+                $index->assertSee('data-room-hide="'.$protected->id.'"', false);
+                $this->get(route('communication.show', $protected))->assertOk()
+                    ->assertDontSee('data-room-delete="'.$protected->id.'"', false);
+            }
             $this->delete(route('communication.room.destroy', $protected))->assertForbidden();
             $this->assertSame('active', $protected->fresh()->status);
         }
@@ -297,8 +302,13 @@ class ChatRoomManagementTest extends TestCase
                 $this->assertTrue($service->roomsForUser($other)->contains('id', $room->id));
             }
             // Search/direct/AI entry can explicitly reopen the same history, without making a new room.
-            $this->get(route('communication.show', $room))->assertOk();
-            $this->assertTrue($service->roomsForUser($me)->contains('id', $room->id));
+            if ($room->type === CommunicationRoom::TYPE_ASSISTANT) {
+                $this->get(route('communication.show', $room))->assertRedirect(route('communication.assistant', ['focus' => 0]));
+                $this->assertFalse($service->roomsForUser($me)->contains('id', $room->id));
+            } else {
+                $this->get(route('communication.show', $room))->assertOk();
+                $this->assertTrue($service->roomsForUser($me)->contains('id', $room->id));
+            }
         }
     }
 

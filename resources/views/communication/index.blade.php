@@ -23,7 +23,7 @@
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif
             <div class="chat-dashboard"><section>
                 <div class="shortcuts">
-                    <a class="shortcut" id="link-assistant" href="{{ route('communication.assistant') }}">✦ {{ __('나손 AI') }}</a>
+                    <a class="shortcut" id="link-assistant" href="{{ route('communication.assistant') }}">✦ {{ __('통합 물어보기') }}</a>
                     <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">{{ __('활동') }} @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
                     <a class="shortcut" id="link-search" href="{{ route('communication.search') }}">{{ __('메시지 · 파일 검색') }}</a>
                     <a class="shortcut" id="link-browse" href="{{ route('communication.browse') }}">{{ __('방 찾기') }}</a>
@@ -57,7 +57,7 @@
                 @endphp
                 @forelse($rooms as $room)
                     @php
-                        $latest = $room->latestMessage;
+                        $latest = $room->latestConversationMessage;
                         $unread = $unreadCounts[$room->id] ?? 0;
                         $calledMe = $personalUnread[$room->id] ?? 0;
                         $quiet = ($notifyLevels[$room->id] ?? 'all') !== 'all';

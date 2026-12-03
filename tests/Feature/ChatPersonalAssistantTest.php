@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\AnswerChatQuestionJob;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
@@ -11,8 +12,10 @@ use App\Models\Employee;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
+use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\CommunicationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -51,7 +54,7 @@ class ChatPersonalAssistantTest extends TestCase
         $response = $this->actingAsPersonalAppUser($user)->get(route('communication.assistant'));
         $room = CommunicationRoom::query()->where('type', CommunicationRoom::TYPE_ASSISTANT)->where('created_by_id', $user->id)
             ->where('company_id', $user->allowed_company_id)->firstOrFail();
-        $response->assertRedirect(route('communication.show', $room));
+        $response->assertOk()->assertSee('통합 물어보기')->assertSee('unified-ai')->assertDontSee('class="chat-sidebar"', false);
 
         return $room;
     }
@@ -60,7 +63,7 @@ class ChatPersonalAssistantTest extends TestCase
     {
         $room = $this->open($this->owner);
         $this->get('/attendance-app/ai?company_id=999&created_by_id=999&site_id=999')
-            ->assertRedirect(route('communication.show', $room));
+            ->assertOk();
         $this->assertSame(1, CommunicationRoom::query()->where('type', CommunicationRoom::TYPE_ASSISTANT)->count());
         $this->assertSame(1, $room->members()->count());
         $this->assertSame('assistant:'.$this->company->id.':'.$this->owner->id, $room->dm_key);
@@ -197,5 +200,62 @@ class ChatPersonalAssistantTest extends TestCase
         $room = $this->open($admin);
         $this->assertDatabaseHas('communication_room_members', ['communication_room_id' => $room->id,
             'user_id' => $admin->id, 'employee_id' => null, 'role' => 'owner']);
+    }
+
+    public function test_unified_workspace_is_separate_and_legacy_links_preserve_the_question_focus(): void
+    {
+        $room = $this->open($this->owner);
+        $this->get(route('communication.index'))->assertOk()
+            ->assertSee('통합 물어보기')->assertDontSee('data-room-hide="'.$room->id.'"', false);
+        $this->get(route('communication.show', ['room' => $room, 'focus' => 123]))
+            ->assertRedirect(route('communication.assistant', ['focus' => 123]));
+        $this->get(route('communication.assistant'))->assertOk()
+            ->assertDontSee('id="btn-ai"', false)->assertSee('무엇이 궁금하세요?');
+        $this->assertFalse(app(CommunicationService::class)->roomsForUser($this->owner)->contains('id', $room->id));
+        $this->assertTrue(app(CommunicationService::class)->canAccessRoom($this->owner, $room));
+    }
+
+    public function test_shared_messages_never_schedule_ai_and_queued_legacy_jobs_are_inert(): void
+    {
+        Bus::fake([AnswerChatQuestionJob::class]);
+        $room = CommunicationRoom::create(['type' => CommunicationRoom::TYPE_GROUP,
+            'company_id' => $this->company->id, 'name' => 'Staff only', 'status' => 'active']);
+        $chat = app(CommunicationService::class);
+        $chat->addMember($room, $this->owner, 'owner');
+        $question = $chat->postMessage($this->owner, $room, '@AI legacy client question');
+        Bus::assertNotDispatchedAfterResponse(AnswerChatQuestionJob::class);
+        $assistant = \Mockery::mock(ChatAssistant::class);
+        $assistant->shouldNotReceive('answer');
+        (new AnswerChatQuestionJob($question->id))->handle($assistant);
+        $this->actingAsPersonalAppUser($this->owner)->get(route('communication.show', $room))
+            ->assertOk()->assertDontSee('id="btn-ai"', false)->assertSee('통합 물어보기');
+        $this->assertNotContains(true, array_column($chat->presence($room), 'bot'));
+        $private = $this->open($this->owner);
+        $chat->postMessage($this->owner, $private, 'Find my documents');
+        Bus::assertDispatchedAfterResponse(AnswerChatQuestionJob::class);
+        Http::assertNothingSent();
+    }
+
+    public function test_old_shared_ai_cards_do_not_replace_human_list_previews_or_unread_counts(): void
+    {
+        $this->actingAsPersonalAppUser($this->owner);
+        $room = CommunicationRoom::create(['type' => CommunicationRoom::TYPE_GROUP,
+            'company_id' => $this->company->id, 'name' => 'Visible staff room', 'status' => 'active']);
+        $chat = app(CommunicationService::class);
+        $chat->addMember($room, $this->owner, 'owner');
+        $human = CommunicationMessage::withoutEvents(fn () => CommunicationMessage::create([
+            'communication_room_id' => $room->id, 'sender_user_id' => $this->owner->id,
+            'sender_employee_id' => $this->owner->employee_id, 'body' => 'HUMAN-PREVIEW',
+            'kind' => 'message', 'status' => 'active', 'sent_at' => now()->subMinute()]));
+        $bot = CommunicationMessage::withoutEvents(fn () => CommunicationMessage::create([
+            'communication_room_id' => $room->id, 'parent_id' => $human->id,
+            'body' => 'OLD-AI-PREVIEW', 'kind' => 'system', 'status' => 'active', 'sent_at' => now(),
+            'payload' => ['bot' => 'chat_ask']]));
+        $this->get(route('communication.index'))->assertOk()->assertSee('HUMAN-PREVIEW')->assertDontSee('OLD-AI-PREVIEW');
+        $this->assertSame(0, $chat->unreadCountInRoom($this->owner, $room));
+        $stream = $this->getJson(route('communication.stream', $room))->assertOk()->json('messages');
+        $this->assertTrue(collect($stream)->firstWhere('id', $bot->id)['assistantAnswer']);
+        $this->assertSame(0, collect($stream)->firstWhere('id', $human->id)['replyCount']);
+        $this->assertDatabaseHas('communication_messages', ['id' => $bot->id, 'body' => 'OLD-AI-PREVIEW']);
     }
 }

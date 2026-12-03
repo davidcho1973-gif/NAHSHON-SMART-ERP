@@ -6,9 +6,9 @@ const vm = require('node:vm');
 const show = fs.readFileSync('resources/views/communication/show.blade.php', 'utf8');
 const source = show.slice(show.indexOf('    function folded(m)'), show.indexOf('    function render(m)'));
 
-function renderer() {
+function renderer(unifiedAi = false) {
     const context = {
-        t: value => value, EVERYONE: [], REACTIONS: [], pickingId: null, byId: {},
+        unifiedAi, t: value => value, EVERYONE: [], REACTIONS: [], pickingId: null, byId: {},
         document: { createElement() { return {
             textContent: '',
             get innerHTML() { return String(this.textContent).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
@@ -67,4 +67,20 @@ test('an open source list survives a message refresh without opening other detai
     assert.equal(actions.open, false);
     render.document.getElementById = () => null;
     assert.doesNotThrow(() => render.restoreDetails(states));
+});
+
+
+test('employee rooms hide legacy AI cards while unified questions show readable answers', () => {
+    const answer = {id: 9, kind: 'system', assistantAnswer: true, body: '검토 결과 <script>unsafe</script>', parentId: 8};
+    const chat = renderer();
+    assert.equal(chat.htmlFor(answer), '');
+    assert.equal(chat.folded(answer), true);
+    const ai = renderer(true);
+    assert.equal(ai.folded(answer), false);
+    assert.match(ai.htmlFor(answer), /class="unified-answer"/);
+    assert.match(ai.htmlFor(answer), /검토 결과 &lt;script&gt;/);
+    assert.doesNotMatch(ai.htmlFor(answer), /<script>|ai-answer-closed|Chat.reply|Chat.pick/);
+    assert.equal(ai.repliesHtml({replyCount: 1}), '');
+    assert.equal(ai.toolsHtml({id:8,canEdit:true,canRemove:true}), '');
+    assert.match(chat.htmlFor({id:10,kind:'attendance_alert',body:'출근 공지'}), /출근 공지/);
 });
