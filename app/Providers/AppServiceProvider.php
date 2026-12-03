@@ -15,6 +15,7 @@ use App\Models\ProcurementItem;
 use App\Models\ProjectContractDocument;
 use App\Models\Scopes\JobDataScope;
 use App\Models\User;
+use App\Observers\ChatDocumentArchiveObserver;
 use App\Observers\EmployeeOffboardingObserver;
 use App\Observers\EmployeePayrollProfileObserver;
 use App\Observers\EmployeeTimesheetPolicyObserver;
@@ -71,6 +72,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        IntelligentDocument::observe(ChatDocumentArchiveObserver::class);
         // One actor boundary protects lists, record lookups and direct file routes. Console jobs retain their trusted scope.
         $jobScope = new JobDataScope;
         foreach (glob(app_path('Models/*.php')) as $file) {

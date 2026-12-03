@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationMessageReaction;
@@ -282,6 +283,8 @@ class CommunicationController extends Controller
             // 열쇠가 없는 배포에서는 [AI] 버튼을 아예 만들지 않는다 —
             // 눌러도 아무 일 없는 버튼이 가장 나쁘다.
             'aiAvailable' => app(ChatAssistant::class)->available(),
+            'driveFolderName' => ChatAttachmentService::shouldFileToHub($room)
+                ? ChatDriveDestination::where('company_id', $room->company_id)->where('enabled', true)->latest('id')->value('folder_name') : null,
         ]);
     }
 

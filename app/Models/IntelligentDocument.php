@@ -17,6 +17,11 @@ class IntelligentDocument extends Model
 {
     use HasFactory;
 
+    public function isChatIntake(): bool
+    {
+        return $this->source === 'chat' || ($this->exists && CommunicationMessageFile::where('intelligent_document_id', $this->id)->exists());
+    }
+
     // PostgreSQL analyzed_at/received_at/reviewed_at are timestamptz, unlike created_at.
     // Include the offset so a Phoenix application and UTC database preserve the same instant.
     protected $dateFormat = 'Y-m-d H:i:sP';

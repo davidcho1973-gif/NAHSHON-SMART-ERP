@@ -33,13 +33,14 @@ class DocumentIntake
 {
     /**
      * @param  array{company_id?: int|null, site_id?: int|null, project_id?: int|null}  $scope
-     * @param  array{uploaded_by?: int|null, source?: string}  $meta
+     * @param  array{uploaded_by?: int|null, source?: string, defer_analysis?: bool}  $meta
      * @return array{status: string, document: IntelligentDocument|null, reason: string|null, requeued: bool}
      */
     public function ingest(UploadedFile $file, array $scope = [], array $meta = []): array
     {
         $fieldUpload = FieldClaimAccess::restricted() && ($meta['source'] ?? null) === 'evidence_batch';
         $batchEvidence = ($meta['source'] ?? null) === 'evidence_batch';
+        $deferAnalysis = (bool) ($meta['defer_analysis'] ?? false);
         $evidence = $batchEvidence || ($meta['source'] ?? null) === 'claim_evidence';
         $originalName = $file->getClientOriginalName();
         $extension = strtolower((string) $file->getClientOriginalExtension());
@@ -71,7 +72,7 @@ class DocumentIntake
                 return $this->reuseEvidenceDuplicate($duplicate, $file, $safeName, $diskName, $fieldUpload);
             }
 
-            return $this->handleDuplicate($duplicate, $file, $safeName, $diskName);
+            return $this->handleDuplicate($duplicate, $file, $safeName, $diskName, $deferAnalysis);
         }
 
         $uuid = (string) Str::uuid();
@@ -111,11 +112,11 @@ class DocumentIntake
 
             return $evidence
                 ? $this->reuseEvidenceDuplicate($duplicate, $file, $safeName, $diskName, $fieldUpload)
-                : $this->handleDuplicate($duplicate, $file, $safeName, $diskName);
+                : $this->handleDuplicate($duplicate, $file, $safeName, $diskName, $deferAnalysis);
         }
 
-        if (! $batchEvidence) {
-            AnalyzeIntelligentDocumentJob::dispatch($document->id)->afterCommit();
+        if (! $batchEvidence && ! $deferAnalysis) {
+            AnalyzeIntelligentDocumentJob::dispatchDocument($document);
         }
 
         return $this->result('created', $document);
@@ -144,16 +145,16 @@ class DocumentIntake
     /**
      * @return array{status: string, document: IntelligentDocument|null, reason: string|null, requeued: bool}
      */
-    private function handleDuplicate(IntelligentDocument $duplicate, UploadedFile $file, string $safeName, string $diskName): array
+    private function handleDuplicate(IntelligentDocument $duplicate, UploadedFile $file, string $safeName, string $diskName, bool $deferAnalysis = false): array
     {
-        return DB::transaction(function () use ($duplicate, $file, $safeName, $diskName): array {
+        return DB::transaction(function () use ($duplicate, $file, $safeName, $diskName, $deferAnalysis): array {
             $duplicate = IntelligentDocument::query()->lockForUpdate()->findOrFail($duplicate->id);
 
-            return $this->restoreOrReuse($duplicate, $file, $safeName, $diskName);
+            return $this->restoreOrReuse($duplicate, $file, $safeName, $diskName, $deferAnalysis);
         });
     }
 
-    private function restoreOrReuse(IntelligentDocument $duplicate, UploadedFile $file, string $safeName, string $diskName): array
+    private function restoreOrReuse(IntelligentDocument $duplicate, UploadedFile $file, string $safeName, string $diskName, bool $deferAnalysis = false): array
     {
         // 원본이 유실된 기록(배포로 로컬 디스크가 초기화된 경우)은 "중복" 으로 거부하면
         // 안 된다 — 같은 파일을 다시 올릴 유일한 길을 막아 버린다.
@@ -176,7 +177,9 @@ class DocumentIntake
                 'ai_status' => 'queued',
                 'ai_error' => null,
             ]);
-            AnalyzeIntelligentDocumentJob::dispatch($duplicate->id)->afterCommit();
+            if (! $deferAnalysis) {
+                AnalyzeIntelligentDocumentJob::dispatchDocument($duplicate);
+            }
 
             return $this->result('restored', $duplicate->fresh());
         }
@@ -188,7 +191,9 @@ class DocumentIntake
         $requeued = false;
         if (in_array((string) $duplicate->ai_status, ['failed'], true)) {
             $duplicate->update(['ai_status' => 'queued', 'ai_error' => null]);
-            AnalyzeIntelligentDocumentJob::dispatch($duplicate->id)->afterCommit();
+            if (! $deferAnalysis) {
+                AnalyzeIntelligentDocumentJob::dispatchDocument($duplicate);
+            }
             $requeued = true;
         }
 

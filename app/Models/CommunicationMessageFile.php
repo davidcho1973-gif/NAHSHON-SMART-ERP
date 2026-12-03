@@ -27,11 +27,23 @@ class CommunicationMessageFile extends Model
         'extension',
         'file_size',
         'kind',
+        'chat_drive_destination_id',
+        'processing_status',
+        'cloud_archive',
     ];
 
     protected function casts(): array
     {
-        return ['file_size' => 'integer'];
+        return ['file_size' => 'integer', 'cloud_archive' => 'array'];
+    }
+
+    protected static function booted(): void
+    {
+        static::updated(function (self $file): void {
+            if ($file->wasChanged(['processing_status', 'cloud_archive'])) {
+                $file->message?->touch();
+            }
+        });
     }
 
     public function message(): BelongsTo
@@ -42,6 +54,11 @@ class CommunicationMessageFile extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(IntelligentDocument::class, 'intelligent_document_id');
+    }
+
+    public function driveDestination(): BelongsTo
+    {
+        return $this->belongsTo(ChatDriveDestination::class, 'chat_drive_destination_id');
     }
 
     public function isImage(): bool

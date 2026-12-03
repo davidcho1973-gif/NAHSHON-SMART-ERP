@@ -2,13 +2,13 @@
 
 namespace App\Services\Communication;
 
+use App\Jobs\ProcessChatAttachmentJob;
+use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\User;
-use App\Services\Documents\DocumentIntake;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -34,8 +34,6 @@ use Throwable;
 class ChatAttachmentService
 {
     private const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'];
-
-    public function __construct(private readonly DocumentIntake $intake) {}
 
     /**
      * @param  array<int, UploadedFile>  $files
@@ -76,7 +74,7 @@ class ChatAttachmentService
         try {
             $disk = Storage::disk($diskName);
             $path = $disk->putFileAs('chat-attachments/'.$room->id, $file, (string) Str::uuid(), ['visibility' => 'private']);
-            if (! $path || ! $disk->exists($path) || $disk->size($path) !== $file->getSize()) {
+            if (! $path || $disk->size($path) !== $file->getSize()) {
                 throw new \RuntimeException('Chat attachment storage verification failed.');
             }
             $attachment = CommunicationMessageFile::query()->create([
@@ -90,6 +88,10 @@ class ChatAttachmentService
                 'kind' => in_array($extension, self::IMAGE_EXTENSIONS, true)
                     ? CommunicationMessageFile::KIND_IMAGE
                     : CommunicationMessageFile::KIND_DOCUMENT,
+                'processing_status' => self::shouldFileToHub($room) ? 'queued' : null,
+                // Snapshot the explicitly configured destination; setup never shares old private files.
+                'chat_drive_destination_id' => self::shouldFileToHub($room)
+                    ? ChatDriveDestination::where('company_id', $room->company_id)->where('enabled', true)->latest('id')->value('id') : null,
             ]);
         } catch (Throwable $e) {
             if ($path) {
@@ -101,19 +103,10 @@ class ChatAttachmentService
 
         // The original is available independently of document analysis. A rejected or
         // compressed hub copy must never replace the private, byte-for-byte attachment.
-        if ($this->shouldFileToHub($room)) {
-            DB::afterCommit(function () use ($attachment, $file, $room, $user): void {
-                try {
-                    $result = $this->intake->ingest($file, [
-                        'company_id' => $room->company_id, 'site_id' => $room->site_id,
-                    ], ['uploaded_by' => $user->id, 'source' => 'chat']);
-                    if ($document = $result['document'] ?? null) {
-                        $attachment->update(['intelligent_document_id' => $document->id]);
-                    }
-                } catch (Throwable $e) {
-                    report($e);
-                }
-            });
+        if (self::shouldFileToHub($room)) {
+            // afterCommit previously still copied/decoded files inside the send request.
+            // Queue only the permanent id so delivery never waits for document intake.
+            ProcessChatAttachmentJob::dispatch($attachment->id)->afterCommit();
         }
 
         return $attachment;
@@ -125,7 +118,7 @@ class ChatAttachmentService
      * 비공개 그룹방도 같다: "명단에 있는 사람만" 이라고 약속한 방의 파일이 문서함에서
      * 다른 사람에게 보이면 그 약속이 깨진다.
      */
-    private function shouldFileToHub(?CommunicationRoom $room): bool
+    public static function shouldFileToHub(?CommunicationRoom $room): bool
     {
         return $room !== null && ! in_array($room->type, CommunicationRoom::MEMBERS_ONLY, true);
     }

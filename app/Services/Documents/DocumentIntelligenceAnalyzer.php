@@ -3,8 +3,11 @@
 namespace App\Services\Documents;
 
 use App\Models\IntelligentDocument;
+use App\Services\Mail\MailAiModelPolicy;
 use App\Services\Ocr\OcrEngine;
+use App\Services\Ocr\OpenAiOcrEngine;
 use App\Support\EvidenceImage;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Str;
 
 class DocumentIntelligenceAnalyzer
@@ -130,10 +133,11 @@ class DocumentIntelligenceAnalyzer
 
     private function engineFor(IntelligentDocument $document, bool $resolveModel = true): OcrEngine
     {
-        // Owner-selected provider for the mail intake workflow; never silently retry private mail with another provider.
-        return in_array($document->source, ['email', 'email_attachment'], true)
-            ? new \App\Services\Ocr\OpenAiOcrEngine(app(\Illuminate\Http\Client\Factory::class),
-                $resolveModel ? app(\App\Services\Mail\MailAiModelPolicy::class)->model() : null) : $this->engine;
+        // Chat receipts use the same verified OpenAI provider as mail intake. Do not
+        // route new chat documents through the retired/credit-exhausted default engine.
+        return (in_array($document->source, ['email', 'email_attachment'], true) || $document->isChatIntake())
+            ? new OpenAiOcrEngine(app(Factory::class),
+                $resolveModel ? app(MailAiModelPolicy::class)->model() : null) : $this->engine;
     }
 
     private function supportsNativeVision(IntelligentDocument $document): bool

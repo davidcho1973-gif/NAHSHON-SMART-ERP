@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessChatAttachmentJob;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationNotification;
 use App\Models\CommunicationRoom;
@@ -84,6 +85,13 @@ class ChatProductionSafetyTest extends TestCase
         ])->assertOk();
 
         $file = CommunicationMessageFile::firstOrFail();
+        // Intake now runs from durable storage after the successful send response.
+        try {
+            (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
+            $this->fail('The worker should surface the hub failure for retry.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Hub unavailable', $e->getMessage());
+        }
         $this->assertSame('original evidence', Storage::disk($file->disk)->get($file->path));
         $this->assertNull($file->intelligent_document_id);
     }
@@ -130,7 +138,7 @@ class ChatProductionSafetyTest extends TestCase
         $disk->shouldReceive('putFileAs')->twice()->andReturnUsing(function (...$arguments) use ($realDisk, &$writes) {
             return ++$writes === 1 ? $realDisk->putFileAs(...$arguments) : false;
         });
-        $disk->shouldReceive('exists')->once()->andReturnUsing(fn ($path) => $realDisk->exists($path));
+        // size() verifies presence and length in one remote metadata request.
         $disk->shouldReceive('size')->once()->andReturnUsing(fn ($path) => $realDisk->size($path));
         $disk->shouldReceive('delete')->once()->andReturnUsing(fn ($path) => $realDisk->delete($path));
         Storage::shouldReceive('disk')->with('local')->andReturn($disk);
