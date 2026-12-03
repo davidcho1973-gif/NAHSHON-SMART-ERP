@@ -7,8 +7,8 @@ use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationMessageReaction;
 use App\Models\CommunicationNotification;
 use App\Models\CommunicationRoom;
+use App\Models\CommunicationRoomMember;
 use App\Models\Employee;
-use App\Models\Site;
 use App\Services\Admin\CommunicationAdminService;
 use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\ChatAttachmentService;
@@ -18,10 +18,12 @@ use App\Services\Communication\RoomStreamService;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -58,7 +60,7 @@ class CommunicationController extends Controller
             'peopleSearch' => (string) $request->query('people', ''),
             // 방을 만들 수 있는 사람에게만 [+] 를 보여준다 — 눌러도 막히는 버튼은 안 만든다.
             'canManageRooms' => app(CommunicationAdminService::class)->canManage($user),
-            'siteOptions' => Site::query()->where('status', 'active')->orderBy('code')->get(['id', 'code', 'name']),
+            'siteOptions' => $this->communicationService->sitesForUser($user)->where('status', 'active')->orderBy('code')->get(['id', 'code', 'name']),
         ]);
     }
 
@@ -77,7 +79,7 @@ class CommunicationController extends Controller
             ->findOrFail((int) $data['employee_id']);
 
         abort_if((int) $target->id === (int) $user->employee_id, 422);
-        abort_unless($this->communicationService->directCandidatesForUser($user)->contains('id', $target->id), 403);
+        abort_unless($this->communicationService->reachablePeopleQuery($user)->whereKey($target->id)->exists(), 403);
 
         $room = $this->communicationService->directRoomFor($user->employee, $target);
 
@@ -254,15 +256,20 @@ class CommunicationController extends Controller
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
         $room->load(['site', 'team']);
+        $rooms = $this->communicationService->roomsForUser($user);
+        $roomLabels = $rooms->mapWithKeys(fn (CommunicationRoom $item): array => [$item->id => $this->roomLabel($item, $user)])->all();
 
         return view('communication.show', [
             'user' => $user,
             'employee' => $user->employee,
             'room' => $room,
+            'rooms' => $rooms,
+            'roomLabels' => $roomLabels,
+            'unreadCounts' => $this->communicationService->unreadCountsForUser($user),
             'roomLabel' => $this->roomLabel($room, $user),
             'membersCount' => $room->activeMembers()->count(),
             'canPostTopLevel' => $this->communicationService->canPost($user, $room),
-            'canManageRoom' => app(CommunicationAdminService::class)->canManage($user),
+            'canManageRoom' => $this->communicationService->canManageRoom($user, $room),
             'notifyLevel' => $this->communicationService->notifyLevelFor($user, $room),
             'canCallEveryone' => $this->communicationService->canCallEveryone($user),
             'canPostUrgent' => $this->communicationService->canPostUrgent($user),
@@ -313,6 +320,7 @@ class CommunicationController extends Controller
         // 사진 한 장만 보내는 것도 메시지다 — 글이 없어도 첨부가 있으면 받는다.
         $data = $request->validate([
             'body' => ['required_without:files', 'nullable', 'string', 'max:4000'],
+            'client_message_id' => ['nullable', 'uuid'],
             'title' => ['nullable', 'string', 'max:255'],
             'parent_id' => ['nullable', 'integer'],
             'urgent' => ['nullable', 'boolean'],
@@ -320,7 +328,7 @@ class CommunicationController extends Controller
             'attendance_event' => ['nullable', 'in:none,both,clock_in,clock_out'],
             'attendance_required' => ['nullable', 'boolean'],
             'attendance_expires' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:today'],
-            'files' => ['nullable', 'array', 'max:10'],
+            'files' => ['nullable', 'array', 'min:1', 'max:10'],
             'files.*' => ['file', 'max:'.config('document-intelligence.max_upload_kb', 51200)],
         ]);
 
@@ -351,26 +359,44 @@ class CommunicationController extends Controller
             default => 'normal',
         };
 
-        $message = $this->communicationService->postMessage($user, $room, (string) ($data['body'] ?? ''), [
-            'parent_id' => $parent?->id,
-            'kind' => $kind,
-            'title' => $parent ? null : ($data['title'] ?? null),
-            'priority' => $priority,
-            'is_pinned' => $kind === CommunicationMessage::KIND_ANNOUNCEMENT,
-            // 답글을 방에도 보인다(슬랙의 "채널에도 보내기") — 모두가 알아야 할 결론일 때.
-            'payload' => $kind === CommunicationMessage::KIND_ANNOUNCEMENT && ($data['attendance_event'] ?? 'none') !== 'none'
-                ? ['attendance_notice' => [
-                    'event' => $data['attendance_event'],
-                    'required' => (bool) ($data['attendance_required'] ?? false),
-                    'expires_at' => Carbon::parse($data['attendance_expires'] ?? now()->addDays(14)->toDateString(), $room->site?->timezone ?: config('app.timezone'))->endOfDay()->utc()->toIso8601String(),
-                ]]
-                : ($parent && ($data['broadcast'] ?? false) ? ['broadcast' => true] : null),
-        ]);
+        $clientId = $data['client_message_id'] ?? null;
+        $existing = fn () => $clientId ? CommunicationMessage::query()->where('communication_room_id', $room->id)
+            ->where('sender_user_id', $user->id)->where('client_message_id', $clientId)->first() : null;
+        $message = $existing();
+        if (! $message) {
+            try {
+                $message = DB::transaction(function () use ($user, $room, $data, $parent, $kind, $priority, $request, $clientId) {
+                    $message = $this->communicationService->postMessage($user, $room, (string) ($data['body'] ?? ''), [
+                        'client_message_id' => $clientId,
+                        'parent_id' => $parent?->id,
+                        'kind' => $kind,
+                        'title' => $parent ? null : ($data['title'] ?? null),
+                        'priority' => $priority,
+                        'is_pinned' => $kind === CommunicationMessage::KIND_ANNOUNCEMENT,
+                        // 답글을 방에도 보인다(슬랙의 "채널에도 보내기") — 모두가 알아야 할 결론일 때.
+                        'payload' => $kind === CommunicationMessage::KIND_ANNOUNCEMENT && ($data['attendance_event'] ?? 'none') !== 'none'
+                            ? ['attendance_notice' => [
+                                'event' => $data['attendance_event'],
+                                'required' => (bool) ($data['attendance_required'] ?? false),
+                                'expires_at' => Carbon::parse($data['attendance_expires'] ?? now()->addDays(14)->toDateString(), $room->site?->timezone ?: config('app.timezone'))->endOfDay()->utc()->toIso8601String(),
+                            ]]
+                            : ($parent && ($data['broadcast'] ?? false) ? ['broadcast' => true] : null),
+                    ]);
 
-        // 첨부는 메시지에 붙는 동시에 문서함으로도 들어가 분석·모듈 배달을 탄다.
-        $files = $request->file('files', []);
-        if ($files !== []) {
-            $this->attachments->attachAll($message, is_array($files) ? $files : [$files], $user);
+                    // 첨부는 메시지에 붙는 동시에 문서함으로도 들어가 분석·모듈 배달을 탄다.
+                    $files = $request->file('files', []);
+                    if ($files !== []) {
+                        $this->attachments->attachAll($message, is_array($files) ? $files : [$files], $user);
+                    }
+
+                    return $message;
+                });
+            } catch (UniqueConstraintViolationException $e) {
+                $message = $existing();
+                if (! $message) {
+                    throw $e;
+                }
+            }
         }
 
         // 스레드 창은 제자리에서 보낸다 — 방 화면 전체를 다시 불러오면 보던 스레드가 닫힌다.
@@ -443,11 +469,16 @@ class CommunicationController extends Controller
     public function about(Request $request, CommunicationRoom $room): JsonResponse
     {
         abort_unless($this->communicationService->canAccessRoom($request->user(), $room), 403);
-        $data = $request->validate(['description' => ['nullable', 'string', 'max:500']]);
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
 
-        abort_unless($this->communicationService->updateAbout($request->user(), $room, $data['description'] ?? null), 403);
+        abort_unless($this->communicationService->updateAbout($request->user(), $room,
+            array_key_exists('description', $data) ? $data['description'] : $room->description,
+            $data['name'] ?? null), 403);
 
-        return response()->json(['success' => true, 'description' => $room->fresh()->description]);
+        return response()->json(['success' => true, 'name' => $room->fresh()->name, 'description' => $room->description]);
     }
 
     /** 잘못 쓴 글 고치기 — 본인만. 고친 흔적((수정됨))은 남는다. */
@@ -486,13 +517,17 @@ class CommunicationController extends Controller
      */
     public function storeRoom(Request $request, CommunicationAdminService $admin): RedirectResponse
     {
+        abort_unless($admin->canManage($request->user()), 403);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'type' => ['required', 'string'],
+            'type' => ['required', 'string', 'in:'.implode(',', CommunicationRoom::SELF_SERVE)],
             'site_id' => ['nullable', 'integer'],
             'description' => ['nullable', 'string', 'max:500'],
         ]);
 
+        if (! empty($data['site_id'])) {
+            abort_unless($this->communicationService->sitesForUser($request->user())->whereKey($data['site_id'])->exists(), 403);
+        }
         $result = $admin->saveRoom($data);
 
         if (! ($result['success'] ?? false)) {
@@ -518,21 +553,10 @@ class CommunicationController extends Controller
      */
     public function destroyRoom(Request $request, CommunicationRoom $room, CommunicationAdminService $admin): RedirectResponse
     {
-        $result = $admin->deleteRoom($room->id);
+        abort_unless($this->communicationService->canManageRoom($request->user(), $room), 403);
+        $room->update(['status' => 'archived']);
 
-        if ($result['success'] ?? false) {
-            return redirect()->route('communication.index')->with('success', '방을 삭제했습니다.');
-        }
-
-        // 메시지가 있어 지울 수 없는 방은 보관으로 내린다(목록에서만 사라지고 기록은 남는다).
-        if ($admin->canManage($request->user()) && $room->messages()->exists()) {
-            $room->update(['status' => 'archived']);
-
-            return redirect()->route('communication.index')
-                ->with('success', '대화가 오간 방이라 삭제 대신 보관했습니다. 기록은 그대로 남습니다.');
-        }
-
-        return back()->with('error', $result['error'] ?? '방을 정리할 권한이 없습니다.');
+        return redirect()->route('communication.index')->with('success', __('방을 보관했습니다. 기존 대화와 파일은 보존됩니다.'));
     }
 
     /** 이 방에 누가 있는지 — 그리고 지금 보고 있는지. */
@@ -540,7 +564,22 @@ class CommunicationController extends Controller
     {
         abort_unless($this->communicationService->canAccessRoom($request->user(), $room), 403);
 
-        return response()->json(['members' => $this->communicationService->presence($room)]);
+        $members = $room->activeMembers()->get()->keyBy('id');
+        $people = array_map(function (array $person) use ($members, $request, $room): array {
+            $member = $members->get($person['id'] ?? 0);
+            $person['canRemove'] = $member && $this->communicationService->canRemoveMember($request->user(), $room, $member);
+
+            return $person;
+        }, $this->communicationService->presence($room));
+
+        return response()->json(['members' => $people]);
+    }
+
+    public function removeMember(Request $request, CommunicationRoom $room, CommunicationRoomMember $member): JsonResponse
+    {
+        abort_unless($this->communicationService->removeMember($request->user(), $room, $member), 403);
+
+        return response()->json(['success' => true]);
     }
 
     /**
@@ -553,14 +592,19 @@ class CommunicationController extends Controller
     {
         abort_unless($this->communicationService->canAccessRoom($request->user(), $room), 403);
         abort_unless((int) $file->message?->communication_room_id === (int) $room->id, 404);
+        abort_if($file->message->isRemoved(), 404);
         abort_if(blank($file->disk) || blank($file->path), 404);
 
         $disk = Storage::disk((string) $file->disk);
         abort_unless($disk->exists((string) $file->path), 404);
 
+        $inline = in_array($file->mime_type, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true);
+
         return $disk->response((string) $file->path, $file->original_name, [
-            'Content-Type' => $file->mime_type ?: 'application/octet-stream',
-            'Cache-Control' => 'private, max-age=300',
-        ]);
+            'Content-Type' => $inline ? $file->mime_type : 'application/octet-stream',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "sandbox; default-src 'none'",
+        ], $inline ? 'inline' : 'attachment');
     }
 }

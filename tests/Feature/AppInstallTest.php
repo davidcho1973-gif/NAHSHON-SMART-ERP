@@ -163,6 +163,27 @@ class AppInstallTest extends TestCase
         $this->assertNull(parse_url($worker['start_url'], PHP_URL_QUERY));
     }
 
+    public function test_chat_installation_uses_a_permanent_authenticated_entry_and_distinct_icons(): void
+    {
+        $manifest = $this->get(route('chat-app.manifest'))->assertOk()
+            ->assertHeader('Content-Type', 'application/manifest+json')->json();
+
+        $this->assertSame('chat-app', $manifest['id']);
+        $this->assertSame(route('communication.index'), $manifest['start_url']);
+        $this->assertSame(url('/'), $manifest['scope']);
+        $this->assertSame('standalone', $manifest['display']);
+        $this->assertSame('#4a5cf0', $manifest['theme_color']);
+        $this->assertNull(parse_url($manifest['start_url'], PHP_URL_QUERY));
+        foreach ($manifest['icons'] as $icon) {
+            $file = public_path('images/'.basename($icon['src']));
+            $this->assertStringContainsString('/images/chat-icon-', $icon['src']);
+            [$width, $height] = getimagesize($file);
+            $this->assertSame("{$width}x{$height}", $icon['sizes']);
+        }
+        // A public manifest carries no access grant: launching it still requires login.
+        $this->get($manifest['start_url'])->assertRedirect();
+    }
+
     public function test_the_worker_app_screen_points_at_its_manifest(): void
     {
         $employee = Employee::create([

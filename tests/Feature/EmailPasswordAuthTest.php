@@ -12,6 +12,7 @@ use App\Services\Auth\PersonalAppAccessService;
 use App\Support\PurchaseAccess;
 use App\Support\WorkerDeviceSession;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -92,6 +93,73 @@ class EmailPasswordAuthTest extends TestCase
         $this->signIn('MySite2026')->assertRedirect('/')
             ->assertSessionMissing(EmailPasswordAuthService::APP_LOGIN_SESSION)
             ->assertSessionMissing(EmailPasswordAuthService::ERP_LOGIN_SESSION);
+    }
+
+    public function test_chat_icon_reauthentication_returns_to_the_original_room_without_changing_roles(): void
+    {
+        $user = $this->employeeUser('foreman');
+        $user->forceFill(['password' => Hash::make('MySite2026'), 'password_set_at' => now()])->save();
+        $this->get('/attendance-app/messages')->assertRedirect(route('login', ['app' => 1]));
+        $this->get('/login?app=1')->assertOk();
+        $this->signIn('MySite2026')->assertRedirect('/attendance-app/messages')
+            ->assertSessionMissing('url.intended');
+        $this->assertSame('foreman', $user->fresh()->access_role);
+
+        // A remembered but weak app session is required to reauthenticate, with the same destination.
+        $this->withSession([EmailPasswordAuthService::STRONG_AUTH_SESSION => null, WorkerDeviceSession::FLAG => true]);
+        $this->get('/attendance-app/messages/123?focus=456')->assertRedirect(route('login', ['app' => 1]))
+            ->assertSessionHas('url.intended', '/attendance-app/messages/123?focus=456');
+        $this->get('/login?app=1')->assertOk();
+        $this->signIn('MySite2026')->assertRedirect('/attendance-app/messages/123?focus=456');
+    }
+
+    public function test_chat_return_path_rejects_external_and_nonchat_destinations(): void
+    {
+        config(['app.url' => 'https://erp.example.com']);
+        $request = Request::create('https://erp.example.com/login?app=1');
+        foreach (['https://external.example/attendance-app/messages', '//external.example/attendance-app/messages',
+            'https://erp.example.com:444/attendance-app/messages', 'https://user@erp.example.com/attendance-app/messages',
+            '/attendance-app/messages/1/files/2', '/attendance-app/messages/1/../2', '/attendance-app/messages%2f1',
+            '/manager-invitation/used', '/attendance-app/messages\\evil', "/attendance-app/messages\n"] as $destination) {
+            $this->assertNull(EmailPasswordAuthService::chatDestination($request, $destination), $destination);
+        }
+        $this->assertSame('/attendance-app/messages/123?focus=456', EmailPasswordAuthService::chatDestination($request,
+            'https://erp.example.com/attendance-app/messages/123?focus=456&return_to=https://external.example'));
+        $this->assertSame('/attendance-app/messages', EmailPasswordAuthService::chatDestination($request,
+            '/attendance-app/messages?focus[]=1'));
+    }
+
+    public function test_guest_chat_screens_open_staff_login_without_changing_worker_or_api_entry(): void
+    {
+        foreach (['/attendance-app/messages', '/attendance-app/messages/123?focus=456',
+            '/attendance-app/messages/activity', '/attendance-app/messages/browse',
+            '/attendance-app/messages/search?q=material'] as $path) {
+            $this->get($path)->assertRedirect(route('login', ['app' => 1]));
+            $this->assertGuest();
+        }
+
+        foreach (['/attendance-app', '/attendance-app?tab=home',
+            '/attendance-app/messages/123/files/456'] as $path) {
+            $this->get($path)->assertRedirect(route('worker-app.entry'));
+        }
+
+        foreach (['/attendance-app/messages', '/attendance-app/messages/123/stream',
+            '/attendance-app/messages/123/files/456'] as $path) {
+            $this->getJson($path)->assertUnauthorized();
+        }
+        $this->postJson('/attendance-app/messages/123', ['body' => 'Guest cannot send'])
+            ->assertUnauthorized();
+        $this->assertGuest();
+    }
+
+    public function test_worker_cannot_gain_personal_app_access_from_a_chat_return_path(): void
+    {
+        $user = $this->employeeUser();
+        $user->forceFill(['password' => Hash::make('MySite2026'), 'password_set_at' => now()])->save();
+        $this->withSession(['url.intended' => '/attendance-app/messages'])
+            ->post('/auth/password/login', ['email' => $user->email, 'password' => 'MySite2026', 'app' => '1']);
+        $this->get('/attendance-app/messages')->assertRedirect(route('worker-app.entry'));
+        $this->assertSame('worker', $user->fresh()->access_role);
     }
 
     public function test_personal_app_request_does_not_upgrade_a_remembered_admin_session(): void

@@ -577,6 +577,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/attendance-app/messages/{room}/stream', [CommunicationController::class, 'stream'])->name('communication.stream');
         // 이 방에 누가 있는지 · 잘못 쓴 글 고치기·지우기(본인)
         Route::get('/attendance-app/messages/{room}/members', [CommunicationController::class, 'members'])->name('communication.members');
+        Route::delete('/attendance-app/messages/{room}/members/{member}', [CommunicationController::class, 'removeMember'])->name('communication.members.remove');
         // 이 방에서 언제 내 폰을 울릴지 — 모든 글 / 부를 때만 / 끄기
         Route::post('/attendance-app/messages/{room}/notify', [CommunicationController::class, 'notifyLevel'])->name('communication.notify');
         // 방 위에 꽂아 둔 글 · ✅ 확인 같은 반응 · 꽂기/빼기
@@ -721,6 +722,7 @@ Route::post('/worker-profile/{employee}/{registration}', [WorkerProfileCompletio
 // 설치가 조용히 실패한다 — 안에는 아이콘 주소와 화면 이름뿐이라 감출 것이 없다.
 Route::get('/gate/{site}/manifest.webmanifest', [WebManifestController::class, 'gate'])->name('gate.manifest');
 Route::get('/worker-app.webmanifest', [WebManifestController::class, 'worker'])->name('worker-app.manifest');
+Route::get('/chat-app.webmanifest', [WebManifestController::class, 'chat'])->name('chat-app.manifest');
 Route::get('/expense-app.webmanifest', [WebManifestController::class, 'expense'])->name('expense-app.manifest');
 Route::get('/erp.webmanifest', [WebManifestController::class, 'erp'])->name('erp.manifest');
 

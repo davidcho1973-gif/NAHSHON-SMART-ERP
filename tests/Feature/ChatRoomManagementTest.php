@@ -58,7 +58,7 @@ class ChatRoomManagementTest extends TestCase
 
         $this->actingAsPersonalAppUser($manager)->post(route('communication.room.store'), [
             'name' => '3층 배관팀',
-            'type' => CommunicationRoom::TYPE_TEAM,
+            'type' => CommunicationRoom::TYPE_GROUP,
             'site_id' => $this->site->id,
         ])->assertRedirect();
 
@@ -74,24 +74,25 @@ class ChatRoomManagementTest extends TestCase
         // 아무나 방을 만들면 난립한다 — 목록이 쓰레기가 되면 아무도 안 본다.
         $this->actingAsPersonalAppUser($this->user('foreman'))->post(route('communication.room.store'), [
             'name' => '내 마음대로 방', 'type' => CommunicationRoom::TYPE_TEAM,
-        ])->assertRedirect();
+        ])->assertForbidden();
 
         $this->assertNull(CommunicationRoom::query()->where('name', '내 마음대로 방')->first());
     }
 
-    public function test_an_empty_room_is_deleted_outright(): void
+    public function test_an_empty_room_is_archived_and_preserves_its_identity(): void
     {
         $manager = $this->user('site_manager');
         $room = CommunicationRoom::query()->create([
             'company_id' => $this->company->id, 'site_id' => $this->site->id,
             'type' => CommunicationRoom::TYPE_TEAM, 'name' => '빈 방', 'status' => 'active',
         ]);
+        app(CommunicationService::class)->addMember($room, $manager, 'owner');
 
         $this->actingAsPersonalAppUser($manager)
             ->delete(route('communication.room.destroy', ['room' => $room]))
             ->assertRedirect(route('communication.index'));
 
-        $this->assertNull(CommunicationRoom::query()->find($room->id));
+        $this->assertSame('archived', $room->fresh()->status);
     }
 
     public function test_a_room_with_history_is_archived_not_erased(): void
@@ -122,7 +123,7 @@ class ChatRoomManagementTest extends TestCase
 
         $this->actingAsPersonalAppUser($this->user('foreman'))
             ->delete(route('communication.room.destroy', ['room' => $room]))
-            ->assertRedirect();
+            ->assertForbidden();
 
         $this->assertNotNull(CommunicationRoom::query()->find($room->id));
         $this->assertSame('active', $room->fresh()->status);

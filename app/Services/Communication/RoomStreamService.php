@@ -6,6 +6,8 @@ use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\User;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * "내가 마지막으로 본 뒤로 새로 온 것" 만 돌려준다.
@@ -28,10 +30,10 @@ use App\Models\User;
 class RoomStreamService
 {
     /** 대화가 방금 오간 방 — 빠르게 본다. */
-    private const HOT_SECONDS = 3;
+    private const HOT_SECONDS = 8;
 
     /** 조용한 방 — 천천히 본다. 조용할수록 더 천천히. */
-    private const WARM_SECONDS = 10;
+    private const WARM_SECONDS = 30;
 
     private const COLD_SECONDS = 30;
 
@@ -205,7 +207,7 @@ class RoomStreamService
     /**
      * 여러 글을 한 번에 — 방 권한(고정할 수 있나)은 글마다 묻지 않고 한 번만 구한다.
      *
-     * @param  \Illuminate\Support\Collection<int, CommunicationMessage>  $messages
+     * @param  Collection<int, CommunicationMessage>  $messages
      * @return list<array<string, mixed>>
      */
     private function rows($messages, CommunicationRoom $room, User $user): array
@@ -225,7 +227,7 @@ class RoomStreamService
             ->active();
     }
 
-    private function parseCursor(?string $cursor): ?\Illuminate\Support\Carbon
+    private function parseCursor(?string $cursor): ?Carbon
     {
         if (blank($cursor)) {
             return null;
@@ -233,7 +235,7 @@ class RoomStreamService
 
         try {
             // 표의 시각은 앱 시간대로 저장된다 — 같은 시간대로 맞춰 비교한다.
-            return \Illuminate\Support\Carbon::parse($cursor)->setTimezone(config('app.timezone'));
+            return Carbon::parse($cursor)->setTimezone(config('app.timezone'));
         } catch (\Throwable) {
             return null;
         }

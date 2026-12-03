@@ -4,9 +4,11 @@ namespace App\Services\Push;
 
 use App\Models\PushSubscription;
 use App\Models\User;
+use GuzzleHttp\Client;
 use Illuminate\Support\Collection;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
+use Psr\Http\Client\ClientInterface;
 use Throwable;
 
 /**
@@ -23,6 +25,8 @@ use Throwable;
  */
 class WebPushSender
 {
+    public function __construct(private readonly ?ClientInterface $http = null) {}
+
     public function available(): bool
     {
         return trim((string) config('services.webpush.public_key')) !== ''
@@ -53,6 +57,9 @@ class WebPushSender
      */
     public function send(Collection $subscriptions, array $payload): int
     {
+        // Revalidate legacy records too; a saved endpoint must never become an SSRF target.
+        $subscriptions = $subscriptions->filter(fn (PushSubscription $row): bool => PushEndpoint::isAllowed((string) $row->endpoint));
+
         if ($subscriptions->isEmpty() || ! $this->available()) {
             return 0;
         }
@@ -62,7 +69,7 @@ class WebPushSender
                 'subject' => (string) config('services.webpush.subject'),
                 'publicKey' => (string) config('services.webpush.public_key'),
                 'privateKey' => (string) config('services.webpush.private_key'),
-            ]]);
+            ]], client: $this->http ?? new Client(['connect_timeout' => 3, 'timeout' => 10, 'allow_redirects' => false]));
             $webPush->setReuseVAPIDHeaders(true);
         } catch (Throwable $e) {
             report($e); // 키 형식이 잘못된 경우 — 알림만 포기하고 나머지는 계속 간다.
@@ -88,6 +95,7 @@ class WebPushSender
         }
 
         $sent = 0;
+        $delivered = [];
         $expired = [];
 
         try {
@@ -96,6 +104,9 @@ class WebPushSender
 
                 if ($report->isSuccess()) {
                     $sent++;
+                    if (isset($byEndpoint[$endpoint])) {
+                        $delivered[] = $byEndpoint[$endpoint]->id;
+                    }
 
                     continue;
                 }
@@ -113,9 +124,9 @@ class WebPushSender
             PushSubscription::query()->whereIn('id', $expired)->delete();
         }
 
-        if ($sent > 0) {
+        if ($delivered !== []) {
             PushSubscription::query()
-                ->whereIn('endpoint_hash', $subscriptions->pluck('endpoint_hash')->all())
+                ->whereIn('id', $delivered)
                 ->update(['last_used_at' => now()]);
         }
 

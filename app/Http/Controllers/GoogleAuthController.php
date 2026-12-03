@@ -63,7 +63,7 @@ class GoogleAuthController extends Controller
             ?? $this->safeDestinationPath($request->session()->get('url.intended'), $request->getSchemeAndHttpHost())
             ?? $this->safeDestinationPath($request->session()->get('url.intended'), $this->originFor((string) config('app.url')));
         if ($appLogin) {
-            $intended = null;
+            $intended = EmailPasswordAuthService::chatDestination($request, $intended);
             $request->session()->forget('url.intended');
         }
 

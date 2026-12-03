@@ -25,6 +25,7 @@
     <button type="button" id="push-strip-go" style="border:0;background:rgba(0,0,0,.85);color:#fff;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:800;cursor:pointer">켜기</button>
     <button type="button" id="push-strip-x" aria-label="닫기" style="border:0;background:none;color:#767676;font-size:16px;cursor:pointer;line-height:1;padding:2px 4px">×</button>
 </div>
+<style>#push-strip[hidden]{display:none!important}</style>
 
 <script>
 (function () {
@@ -36,6 +37,7 @@
     var csrf = meta ? meta.getAttribute('content') : '';
     var DISMISS_KEY = 'push-strip-dismissed';
     var publicKey = null;
+    var busy = false;
 
     function post(url, body) {
         return fetch(url, {
@@ -43,6 +45,12 @@
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrf },
             body: JSON.stringify(body || {})
+        }).then(function (response) {
+            if (!response.ok) throw new Error('서버 등록 실패 (HTTP ' + response.status + ')');
+            return response.json();
+        }).then(function (result) {
+            if (!result || result.success !== true) throw new Error('서버가 알림 등록을 확인하지 못했습니다.');
+            return result;
         });
     }
 
@@ -63,19 +71,30 @@
 
     /** 종의 얼굴을 지금 상태에 맞춘다 — 보면 바로 알 수 있게. */
     function paint(on) {
-        if (!bell) return;
-        bell.hidden = false;
-        bell.textContent = on ? '🔔' : '🔕';
-        bell.title = on ? '알림 켜짐 — 누르면 끕니다' : '알림 꺼짐 — 누르면 켭니다';
-        bell.setAttribute('aria-label', bell.title);
-        bell.style.opacity = on ? '1' : '.45';
+        if (bell) {
+            bell.hidden = false;
+            bell.textContent = on ? '🔔' : '🔕';
+            bell.title = on ? '알림 켜짐 — 누르면 끕니다' : '알림 꺼짐 — 누르면 켭니다';
+            bell.setAttribute('aria-label', bell.title);
+            bell.setAttribute('aria-pressed', on ? 'true' : 'false');
+            bell.style.opacity = on ? '1' : '.55';
+        }
         if (strip) strip.hidden = on || remembered();
     }
 
-    var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    function pending(value) {
+        busy = value;
+        if (bell) bell.disabled = value;
+        if (stripGo) stripGo.disabled = value;
+    }
 
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    if (stripX) stripX.addEventListener('click', function () { remember(); strip.hidden = true; });
+
+    var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
         // 아이폰은 홈 화면에 설치하기 전에는 알림 자체가 불가능하다 — 그 사실만 짧게.
         if (isIOS && !standalone && strip && !remembered()) {
             strip.hidden = false;
@@ -128,13 +147,16 @@
             if (!sub) return;
             var endpoint = sub.endpoint;
 
-            return sub.unsubscribe().then(function () {
+            return sub.unsubscribe().then(function (removed) {
+                if (!removed) throw new Error('이 기기의 알림을 해지하지 못했습니다.');
+                paint(false);
                 return post('{{ route('push.unsubscribe') }}', { endpoint: endpoint });
             });
         });
     }
 
     function turnOn() {
+        if (busy) return;
         // ERP 화면 안에 끼워진 창(iframe)에서는 브라우저가 알림 권한 요청을 조용히
         // 막는 경우가 많다 — 버튼이 고장난 것처럼 보인다. 그때는 이 화면을 제 창으로
         // 새로 열어 거기서 켜게 한다.
@@ -149,7 +171,11 @@
             return;
         }
 
-        Notification.requestPermission().then(function (permission) {
+        pending(true);
+        // Keep permission prompt in the user gesture; never request permission on page load.
+        var permission = Notification.permission === 'granted'
+            ? Promise.resolve('granted') : Notification.requestPermission();
+        permission.then(function (permission) {
             if (permission === 'default') {
                 // 사용자가 창을 닫았거나, 브라우저가 요청 자체를 보여주지 않았다.
                 alert('알림 허용 창이 닫혔습니다.\n다시 누르거나, 주소창 왼쪽 자물쇠 → 알림에서 직접 허용해 주세요.');
@@ -157,18 +183,26 @@
                 return;
             }
             if (permission !== 'granted') { paint(false); return; }
-            subscribe().then(function () { paint(true); }).catch(function (e) {
-                alert('알림을 켜지 못했습니다.\n(' + ((e && e.message) || '알 수 없는 오류') + ')\n잠시 후 다시 시도해 주세요.');
-            });
-        });
+            return subscribe().then(function () { paint(true); });
+        }).catch(function (e) {
+            paint(false);
+            alert('알림을 켜지 못했습니다.\n(' + ((e && e.message) || '알 수 없는 오류') + ')\n잠시 후 다시 시도해 주세요.');
+        }).finally(function () { pending(false); });
     }
 
     function turnOff() {
-        unsubscribe().then(function () { paint(false); }).catch(function () { paint(false); });
+        if (busy) return;
+        pending(true);
+        unsubscribe().then(function () { paint(false); }).catch(function () {
+            alert('알림 해지를 완료하지 못했습니다. 연결을 확인하고 다시 눌러 주세요.');
+        }).finally(function () { pending(false); });
     }
 
     fetch('{{ route('push.key') }}', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+            if (!r.ok) throw new Error('알림 설정을 불러오지 못했습니다.');
+            return r.json();
+        })
         .then(function (info) {
             if (!info || !info.available) return;  // 이 배포에는 알림이 설정돼 있지 않다 — 종을 감춘다.
             publicKey = info.publicKey;
@@ -182,22 +216,20 @@
                 });
             }
             if (stripGo) stripGo.addEventListener('click', turnOn);
-            if (stripX) stripX.addEventListener('click', function () { remember(); strip.hidden = true; });
-
+            pending(true);
             return swReady().then(function (reg) {
                 return reg.pushManager.getSubscription();
             }).then(function (sub) {
-                var on = Notification.permission === 'granted' && !!sub;
-                paint(on);
-
-                // 이미 허락은 했는데 이 기기 등록이 없다면 조용히 등록해 둔다
-                // (기기를 바꾸거나 브라우저 데이터를 지우면 구독이 죽는다).
-                if (Notification.permission === 'granted' && !sub) {
-                    subscribe().then(function () { paint(true); }).catch(function () {});
+                // A browser subscription belongs to this origin, not the logged-in account.
+                // Rebind it to this user before displaying success after an account switch.
+                // No subscription means the user may have deliberately turned notifications off.
+                if (Notification.permission === 'granted' && sub) {
+                    return subscribe().then(function () { paint(true); });
                 }
+                paint(false);
             }).catch(function () {
                 paint(false);   // 준비가 안 됐어도 종과 안내는 보인다 — 누르면 이유를 말한다.
-            });
+            }).finally(function () { pending(false); });
         })
         .catch(function () {});
 })();

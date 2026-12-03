@@ -8,6 +8,10 @@ use App\Models\CommunicationRoom;
 use App\Models\User;
 use App\Services\Documents\DocumentIntake;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -41,56 +45,78 @@ class ChatAttachmentService
     {
         $attached = [];
 
-        foreach ($files as $file) {
-            if (! $file instanceof UploadedFile) {
-                continue;
+        try {
+            foreach ($files as $file) {
+                if ($file instanceof UploadedFile) {
+                    $attached[] = $this->attach($message, $file, $user);
+                }
             }
-
-            $one = $this->attach($message, $file, $user);
-            if ($one !== null) {
-                $attached[] = $one;
+        } catch (Throwable $e) {
+            foreach ($attached as $attachment) {
+                Storage::disk($attachment->disk)->delete($attachment->path);
             }
+            throw $e;
         }
 
         return $attached;
     }
 
-    public function attach(CommunicationMessage $message, UploadedFile $file, User $user): ?CommunicationMessageFile
+    public function attach(CommunicationMessage $message, UploadedFile $file, User $user): CommunicationMessageFile
     {
         $room = $message->room;
         $extension = strtolower((string) $file->getClientOriginalExtension());
 
-        $document = null;
-        if ($this->shouldFileToHub($room)) {
-            try {
-                $result = $this->intake->ingest($file, [
-                    'company_id' => $room?->company_id,
-                    'site_id' => $room?->site_id,
-                ], [
-                    'uploaded_by' => $user->id,
-                    'source' => 'chat',
-                ]);
-
-                $document = $result['document'];
-            } catch (Throwable $e) {
-                // 문서함이 막혀도 대화는 계속돼야 한다 — 첨부만이라도 남긴다.
-                report($e);
+        $diskName = (string) config('document-intelligence.disk', 'local');
+        // Private chat must never use public storage or an ephemeral production disk.
+        if ($diskName === 'public' || config("filesystems.disks.{$diskName}.visibility") === 'public'
+            || (app()->environment('production') && config("filesystems.disks.{$diskName}.driver") === 'local')) {
+            throw ValidationException::withMessages(['files' => __('비공개 영구 파일 저장소 설정이 필요합니다. 파일은 전송되지 않았습니다.')]);
+        }
+        $path = null;
+        try {
+            $disk = Storage::disk($diskName);
+            $path = $disk->putFileAs('chat-attachments/'.$room->id, $file, (string) Str::uuid(), ['visibility' => 'private']);
+            if (! $path || ! $disk->exists($path) || $disk->size($path) !== $file->getSize()) {
+                throw new \RuntimeException('Chat attachment storage verification failed.');
             }
+            $attachment = CommunicationMessageFile::query()->create([
+                'communication_message_id' => $message->id,
+                'disk' => $diskName,
+                'path' => $path,
+                'original_name' => $file->getClientOriginalName(),
+                'mime_type' => $file->getMimeType() ?: $file->getClientMimeType(),
+                'extension' => $extension,
+                'file_size' => $file->getSize() ?: 0,
+                'kind' => in_array($extension, self::IMAGE_EXTENSIONS, true)
+                    ? CommunicationMessageFile::KIND_IMAGE
+                    : CommunicationMessageFile::KIND_DOCUMENT,
+            ]);
+        } catch (Throwable $e) {
+            if ($path) {
+                Storage::disk($diskName)->delete($path);
+            }
+            report($e);
+            throw ValidationException::withMessages(['files' => __('파일 저장에 실패했습니다. 전송을 다시 시도해 주세요.')]);
         }
 
-        return CommunicationMessageFile::query()->create([
-            'communication_message_id' => $message->id,
-            'intelligent_document_id' => $document?->id,
-            'disk' => $document?->disk,
-            'path' => $document?->file_path,
-            'original_name' => $file->getClientOriginalName(),
-            'mime_type' => $file->getMimeType() ?: $file->getClientMimeType(),
-            'extension' => $extension,
-            'file_size' => $file->getSize() ?: 0,
-            'kind' => in_array($extension, self::IMAGE_EXTENSIONS, true)
-                ? CommunicationMessageFile::KIND_IMAGE
-                : CommunicationMessageFile::KIND_DOCUMENT,
-        ]);
+        // The original is available independently of document analysis. A rejected or
+        // compressed hub copy must never replace the private, byte-for-byte attachment.
+        if ($this->shouldFileToHub($room)) {
+            DB::afterCommit(function () use ($attachment, $file, $room, $user): void {
+                try {
+                    $result = $this->intake->ingest($file, [
+                        'company_id' => $room->company_id, 'site_id' => $room->site_id,
+                    ], ['uploaded_by' => $user->id, 'source' => 'chat']);
+                    if ($document = $result['document'] ?? null) {
+                        $attachment->update(['intelligent_document_id' => $document->id]);
+                    }
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            });
+        }
+
+        return $attachment;
     }
 
     /**

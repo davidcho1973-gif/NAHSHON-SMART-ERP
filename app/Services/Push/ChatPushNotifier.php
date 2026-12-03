@@ -6,6 +6,8 @@ use App\Models\CommunicationMessage;
 use App\Models\CommunicationRoom;
 use App\Models\CommunicationRoomMember;
 use App\Models\User;
+use App\Services\Communication\CommunicationService;
+use App\Support\PersonalAppAccess;
 use Illuminate\Support\Str;
 
 /**
@@ -124,10 +126,16 @@ class ChatPushNotifier
                     ->orWhereIn('id', $byUser->keys()->all() ?: [0]);
             })
             ->when($message->sender_user_id, fn ($q) => $q->where('id', '!=', $message->sender_user_id))
-            ->get(['id', 'employee_id']);
+            ->with('employee')
+            ->get();
 
         $ids = [];
+        $access = app(CommunicationService::class);
         foreach ($users as $user) {
+            // Old room membership is not a lasting permission to receive private message previews.
+            if (! PersonalAppAccess::eligible($user) || ! $access->canAccessRoom($user, $room)) {
+                continue;
+            }
             $member = ($user->employee_id ? $byEmployee->get($user->employee_id) : null) ?? $byUser->get($user->id);
             $isTargeted = in_array((int) $user->id, $targeted, true);
 

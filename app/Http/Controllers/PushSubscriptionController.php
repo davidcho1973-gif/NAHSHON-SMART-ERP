@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\PushSubscription;
+use App\Services\Push\PushEndpoint;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -29,7 +31,11 @@ class PushSubscriptionController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'endpoint' => ['required', 'string', 'max:1000'],
+            'endpoint' => ['required', 'string', 'max:1000', function (string $attribute, mixed $value, Closure $fail): void {
+                if (! is_string($value) || ! PushEndpoint::isAllowed($value)) {
+                    $fail('Unsupported browser push endpoint.');
+                }
+            }],
             'keys.p256dh' => ['required', 'string', 'max:255'],
             'keys.auth' => ['required', 'string', 'max:255'],
             'contentEncoding' => ['nullable', 'string', 'max:40'],
