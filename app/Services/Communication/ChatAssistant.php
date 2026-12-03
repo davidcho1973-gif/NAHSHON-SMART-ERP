@@ -178,7 +178,7 @@ class ChatAssistant
         }
 
         if (! ($context['scope']['financial_available'] ?? false) && AiInformationAccess::financial((string) $text) && preg_match('/(?:[$€£₩]\\s*\\d|\\d[\\d,.]*\\s*(?:USD|KRW|달러|원|dollars?))/iu', $text)) {
-            return $this->reply($message, '금전 정보가 포함된 답변은 개인 물어보기 화면에서 확인해 주세요: /attendance-app/ask');
+            return $this->reply($message, '금전 정보가 포함된 답변은 본인 권한으로 나손 AI 개인대화에서 확인해 주세요: /attendance-app/ai');
         }
 
         return blank($text) ? null : $this->reply($message, $text, $this->knowledge->sources(), $context['audience'] ?? null, $context['reader_access'] ?? []);
