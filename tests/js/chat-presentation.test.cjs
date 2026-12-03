@@ -1,0 +1,70 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const show = fs.readFileSync('resources/views/communication/show.blade.php', 'utf8');
+const source = show.slice(show.indexOf('    function folded(m)'), show.indexOf('    function render(m)'));
+
+function renderer() {
+    const context = {
+        t: value => value, EVERYONE: [], REACTIONS: [], pickingId: null, byId: {},
+        document: { createElement() { return {
+            textContent: '',
+            get innerHTML() { return String(this.textContent).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
+        }; } },
+    };
+    vm.createContext(context);
+    vm.runInContext(source, context);
+    return context;
+}
+
+test('AI replies are collapsed by default while their full answer and evidence remain available', () => {
+    const render = renderer();
+    render.byId[1] = { sender: '동료', body: '원래 질문 <script>bad()</script>' };
+    const html = render.htmlFor({ id: 2, kind: 'system', title: '🤖 AI 도우미', body: '답변 본문', parentId: 1 });
+    assert.match(html, /<details class="ai-answer" data-chat-details="answer"><summary>/);
+    assert.match(html, /ai-answer-closed">AI 답변 보기/);
+    assert.match(html, /ai-answer-open">AI 답변 접기/);
+    assert.match(html, /<div class="message-body">답변 본문<\/div>/);
+    assert.match(html, /<details class="message-context" data-chat-details="question"><summary>질문 보기<\/summary>/);
+    assert.match(html, /원래 질문 &lt;script&gt;bad\(\)&lt;\/script&gt;/);
+    assert.doesNotMatch(html, /AI 도우미|<script>|<details[^>]*\bopen\b/);
+});
+
+test('message actions remain available and keep the server permission boundaries', () => {
+    const render = renderer();
+    const restricted = render.toolsHtml({ id: 3 });
+    assert.match(restricted, /<summary aria-label="메시지 메뉴"/);
+    assert.match(restricted, /Chat\.reply\(3\)/);
+    assert.match(restricted, /Chat\.pick\(3\)/);
+    assert.doesNotMatch(restricted, /Chat\.(edit|remove|pin)\(/);
+    const allowed = render.toolsHtml({ id: 3, canEdit: true, canRemove: true, canPin: true });
+    for (const action of ['edit', 'remove', 'pin']) assert.ok(allowed.includes(`Chat.${action}(3)`));
+    assert.equal(render.toolsHtml({ id: 3, removed: true, canRemove: true }), '');
+});
+
+test('important notice labels, urgency and human reply context are preserved', () => {
+    const render = renderer();
+    render.byId[1] = { sender: '현장 담당자', body: '작업 중지' };
+    const html = render.htmlFor({ id: 2, kind: 'announcement', title: '안전 공지', priority: 'urgent', parentId: 1, body: '현장을 확인하세요.' });
+    assert.match(html, /안전 공지/);
+    assert.match(html, /urgent-tag/);
+    assert.match(html, /<div class="quote">↩ 현장 담당자: 작업 중지<\/div>/);
+    assert.doesNotMatch(html, /class="message-context"/);
+    assert.match(render.htmlFor({ id: 3, kind: 'system', title: '🤖 처리 결과', body: '완료' }), /ai-answer-closed">처리 결과/);
+});
+
+test('an open source list survives a message refresh without opening other details', () => {
+    const render = renderer();
+    const oldSource = { closest: () => ({ id: 'message-2' }), getAttribute: () => 'sources' };
+    const states = render.openDetails({ querySelectorAll: () => [oldSource] });
+    const sources = { open: false, getAttribute: () => 'sources' };
+    const actions = { open: false, getAttribute: () => 'actions' };
+    render.document.getElementById = id => id === 'message-2' ? { querySelectorAll: () => [sources, actions] } : null;
+    render.restoreDetails(states);
+    assert.equal(sources.open, true);
+    assert.equal(actions.open, false);
+    render.document.getElementById = () => null;
+    assert.doesNotThrow(() => render.restoreDetails(states));
+});

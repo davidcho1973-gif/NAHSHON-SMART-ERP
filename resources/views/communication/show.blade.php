@@ -215,9 +215,8 @@
                 <a class="back field-back" href="{{ route('communication.index') }}" aria-label="목록">‹</a>
                 <div>
                     <h1>{{ $roomLabel ?? $room->name }}</h1>
-                    <div class="sub">
+                    <div class="sub" @if($room->type === 'assistant') hidden @endif>
                         <span id="online-dot" class="dot" hidden></span>
-                        @if($room->type === 'assistant')<span>{{ __('내 권한의 문서 · 대화 · 업무를 연결합니다') }}</span>@endif
                         <span id="sub-text" @if($room->type === 'assistant') hidden @endif>{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>
                     </div>
                 </div>
@@ -271,7 +270,7 @@
                             <button class="aibtn" type="button" id="btn-ai" aria-label="AI 에게 묻기" title="AI 에게 묻기" @if($room->type === 'assistant') hidden @endif>AI</button>
                         @endif
                         <textarea name="body" id="body" maxlength="4000" rows="1"
-                                  placeholder="{{ $room->type === 'assistant' ? __('자료를 찾거나 업무에 대해 물어보세요') : ($room->type === 'site_announcement' ? '공지 내용' : '메시지 입력') }}"></textarea>
+                                  placeholder="{{ $room->type === 'site_announcement' ? __('공지 내용') : __('메시지 입력') }}" aria-label="{{ __('메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
@@ -280,12 +279,6 @@
                     <div class="picked" id="picked"></div>
                     <div class="send-status" id="send-status" role="status" hidden></div>
                     <div class="hint" data-mic-status role="status" hidden></div>
-                    @if(! in_array($room->type, \App\Models\CommunicationRoom::MEMBERS_ONLY, true))
-                        <div class="hint">{{ __('사진·도면·문서를 이 대화에 첨부할 수 있습니다.') }}</div>
-                    @endif
-                    @if($aiAvailable)
-                        <div class="hint">{{ __('AI 답변은 참고용입니다. 원문과 확인해 주세요.') }}</div>
-                    @endif
                 </form>
             @else
                 {{-- 공지 전용 방 — 새 글 칸 대신 길을 알려 준다. 답글은 각 공지의 [답글] 이 연다
@@ -449,13 +442,15 @@
         var alts = names.map(function (n) { return escRe(esc('@' + n)); })
             .sort(function (a, b) { return b.length - a.length; });
         if (alts.length) html = html.replace(new RegExp('(' + alts.join('|') + ')', 'gi'), '<span class="mention">$1</span>');
-        var sources = (m.sources || []).slice(0, 30).map(function (s) {
+        var evidence = (m.sources || []).slice(0, 30);
+        var sources = evidence.map(function (s) {
             var label = esc('[' + s.id + '] ' + s.title);
             // Only server-generated same-origin citation routes become links.
             var valid = typeof s.url === 'string' && /^\/(?:document-hub\/documents\/\d+\/preview|attendance-app\/messages\/\d+(?:\/files\/\d+|\?focus=\d+)?)$/.test(s.url);
             return valid ? '<a class="ai-source" href="' + esc(s.url).replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">' + label + ' ↗</a>' : '<span class="ai-source">' + label + '</span>';
         }).join('');
-        return html + (sources ? '<div class="ai-sources">' + sources + '</div>' : '');
+        // Keep evidence available without making every answer repeat a document list.
+        return html + (sources ? '<details class="ai-evidence" data-chat-details="sources"><summary>' + esc(t('출처')) + ' <span>' + evidence.length + '</span></summary><div class="ai-sources">' + sources + '</div></details>' : '');
     }
     function urgentTag(m) { return m.priority === 'urgent' && !m.removed ? '<span class="urgent-tag">' + t('🚨 긴급') + '</span>' : ''; }
     function initials(name) {
@@ -488,13 +483,13 @@
     /** 글 아래 손잡이 — 답글 · 반응 · 고정 · 수정 · 삭제. 할 수 있는 것만 보인다. */
     function toolsHtml(m, style) {
         if (m.removed) return '';
-        return '<div class="tools"' + (style ? ' style="' + style + '"' : '') + '>' +
+        return '<details class="message-actions" data-chat-details="actions"' + (style ? ' style="' + style + '"' : '') + '><summary aria-label="' + esc(t('메시지 메뉴')) + '" title="' + esc(t('메시지 메뉴')) + '">···</summary><div class="tools">' +
             '<button type="button" onclick="window.Chat.reply(' + m.id + t(')">답글</button>') +
             '<button type="button" onclick="window.Chat.pick(' + m.id + ')" aria-label="' + t('반응') + '">☺</button>' +
             (m.canPin ? '<button type="button" onclick="window.Chat.pin(' + m.id + ')">' + (m.pinned ? t('고정 해제') : t('고정')) + '</button>' : '') +
             (m.canEdit ? '<button type="button" onclick="window.Chat.edit(' + m.id + t(')">수정</button>') : '') +
             (m.canRemove ? '<button type="button" onclick="window.Chat.remove(' + m.id + t(')">삭제</button>') : '') +
-            '</div>';
+            '</div></details>';
     }
 
     /**
@@ -522,10 +517,15 @@
 
     function noticeHtml(m) {
         var ai = m.kind === 'system';
+        var label = m.title || (ai ? 'AI' : t('공지'));
+        if (ai) label = label.replace(/^🤖\s*/, '').replace(/^AI 도우미$/, 'AI');
+        var content = '<div class="message-body">' + bodyHtml(m) + '</div>' + (ai ? quoteHtml(m) : '') + filesHtml(m.files) +
+            reactionsHtml(m, true) + repliesHtml(m) + toolsHtml(m, 'margin-top:8px');
         return '<div class="notice-card ' + (ai ? 'ai' : '') + (m.priority === 'urgent' ? ' urgent' : '') + '" id="message-' + m.id + '">' +
-            '<b>' + (m.pinned ? '📌 ' : '') + esc(m.title || (ai ? '🤖 AI' : t('공지'))) + '</b>' +
-            urgentTag(m) + quoteHtml(m) + bodyHtml(m) + filesHtml(m.files) +
-            reactionsHtml(m, true) + repliesHtml(m) + toolsHtml(m, 'margin-top:8px') +
+            (ai ? urgentTag(m) + '<details class="ai-answer" data-chat-details="answer"><summary>' + (m.pinned ? '📌 ' : '') +
+                '<span class="ai-answer-closed">' + esc(label === 'AI' ? t('AI 답변 보기') : label) + '</span>' +
+                '<span class="ai-answer-open">' + esc(label === 'AI' ? t('AI 답변 접기') : label) + '</span></summary><div class="ai-answer-content">' + content + '</div></details>' :
+                '<b class="message-label">' + (m.pinned ? '📌 ' : '') + esc(label) + '</b>' + urgentTag(m) + quoteHtml(m) + content) +
             '</div>';
     }
 
@@ -535,7 +535,8 @@
         var parent = byId[m.parentId];
         var who = parent ? parent.sender : '';
         var text = parent ? (parent.body || '') : t('(원본 메시지)');
-        return '<div class="quote">↩ ' + esc(who ? who + ': ' : '') + esc(text.slice(0, 60)) + '</div>';
+        var quote = '<div class="quote">↩ ' + esc(who ? who + ': ' : '') + esc(text.slice(0, 60)) + '</div>';
+        return m.kind === 'system' ? '<details class="message-context" data-chat-details="question"><summary>' + esc(t('질문 보기')) + '</summary>' + quote + '</details>' : quote;
     }
 
     function bubbleHtml(m) {
@@ -572,12 +573,30 @@
         return hasOlder ? '<div class="older" id="older"><button type="button" onclick="window.Chat.older()">' + t('이전 대화 더 보기') + '</button></div>' : '';
     }
 
+    function openDetails(container) {
+        return Array.prototype.map.call(container.querySelectorAll('details[data-chat-details][open]'), function (detail) {
+            return { message: detail.closest('[id]').id, kind: detail.getAttribute('data-chat-details') };
+        });
+    }
+
+    function restoreDetails(states) {
+        states.forEach(function (state) {
+            var message = document.getElementById(state.message);
+            if (!message) return;
+            Array.prototype.forEach.call(message.querySelectorAll('details[data-chat-details]'), function (detail) {
+                if (detail.getAttribute('data-chat-details') === state.kind) detail.open = true;
+            });
+        });
+    }
+
     function render(m) {
         byId[m.id] = m;
         var existing = document.getElementById('message-' + m.id);
 
         if (existing) {                       // 고쳐지거나 지워진 글 — 제자리에서 바꾼다
+            var expanded = openDetails(existing);
             existing.outerHTML = htmlFor(m);
+            restoreDetails(expanded);
             return;
         }
 
@@ -595,8 +614,10 @@
     /** 과거를 위에 붙일 때 — 날짜 줄이 어긋나지 않게 통째로 다시 그리고, 보던 자리는 지킨다. */
     function rebuild() {
         var fromBottom = document.body.scrollHeight - window.scrollY;
+        var expanded = openDetails(thread);
         lastDay = '';
         thread.innerHTML = olderHtml() + order.map(function (id) { return dayHtml(byId[id]) + htmlFor(byId[id]); }).join('');
+        restoreDetails(expanded);
         window.scrollTo(0, document.body.scrollHeight - fromBottom);
     }
 
@@ -704,9 +725,11 @@
                 if (d.parent) byId[d.parent.id] = Object.assign(byId[d.parent.id] || {}, d.parent);
                 (d.replies || []).forEach(function (m) { byId[m.id] = m; });
                 var list = document.getElementById('thread-body-list');
+                var expanded = openDetails(list);
                 list.innerHTML = (d.parent ? threadItemHtml(d.parent, true) : '') +
                     '<div class="t-count">' + (d.replies || []).length + t('개의 답글') + '</div>' +
                     (d.replies || []).map(function (m) { return threadItemHtml(m, false); }).join('');
+                restoreDetails(expanded);
                 var target = highlightId ? document.getElementById('thread-message-' + highlightId) : null;
                 if (target) { target.scrollIntoView({ block: 'center' }); target.classList.add('flash'); }
                 else list.scrollTop = list.scrollHeight;

@@ -747,17 +747,7 @@ class DocumentIntelligenceController extends Controller
             }
         }
 
-        $previewTypes = [
-            'pdf' => 'application/pdf',
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-            'webp' => 'image/webp',
-            'tif' => 'image/tiff',
-            'tiff' => 'image/tiff',
-            'txt' => 'text/plain; charset=UTF-8',
-            'csv' => 'text/csv; charset=UTF-8',
-        ];
+        $previewTypes = \App\Support\DocumentPreview::MIME_TYPES;
         // 확장자 칸을 믿을 수 없다 — 일괄 임포트로 들어온 문서는 이 칸이 비어 있어
         // PDF 인데도 415 로 막혔다(703K 도면·시방 전부가 그랬다). 그래서 파일 이름과
         // MIME 까지 함께 본다. 셋 중 하나라도 알아보면 열어 준다.
