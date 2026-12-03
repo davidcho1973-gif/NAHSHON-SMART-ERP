@@ -18,6 +18,7 @@ use App\Services\Admin\CommunicationAdminService;
 use App\Services\Push\ChatPushNotifier;
 use App\Support\AccessPolicy;
 use App\Support\AiAssistantBudget;
+use App\Support\JobAccess;
 use App\Support\PersonalAppAccess;
 use App\Support\SiteClock;
 use Illuminate\Database\Eloquent\Builder;
@@ -106,7 +107,10 @@ class CommunicationService
     {
         $this->ensureEmployeeSiteRooms($employee);
 
-        if ($employee->company_id) {
+        // Site-assigned job accounts cannot provision a company-wide room outside
+        // their data scope merely by opening their own chat/AI workspace.
+        if ($employee->company_id && (! JobAccess::managed(auth()->user())
+            || auth()->user()->access_role === 'super_admin' || auth()->user()->access_scope === 'company')) {
             $this->ensureCompanyRoom($employee->company()->firstOrFail());
         }
 
@@ -276,6 +280,11 @@ class CommunicationService
     public function roomQueryForUser(User $user): Builder
     {
         $query = CommunicationRoom::query()->active();
+        // Membership is not a site grant. Reassignment must revoke every read path,
+        // including lists, search, streams, files and notifications.
+        $query->where(fn (Builder $q) => $q->whereNull('site_id')
+            ->orWhere(fn (Builder $s) => $s->whereIn('site_id', $this->sitesForUser($user)->select('sites.id'))
+                ->whereHas('site', fn (Builder $site) => $site->whereColumn('sites.company_id', 'communication_rooms.company_id'))));
         // Membership rows alone must never expose another person's private AI history.
         $companyId = app(AiAssistantBudget::class)->companyId($user);
         $query->where(fn (Builder $rooms) => $rooms->where('type', '!=', CommunicationRoom::TYPE_ASSISTANT)
@@ -326,11 +335,16 @@ class CommunicationService
             return false;
         }
 
+        if ($room->site_id && ! $this->sitesForUser($user)->whereKey($room->site_id)
+            ->where('company_id', $room->company_id)->exists()) {
+            return false;
+        }
+
         // This is a private account workspace, not a room that role/membership can grant access to.
         if ($room->type === CommunicationRoom::TYPE_ASSISTANT) {
             return (int) $room->created_by_id === (int) $user->id
                 && (int) $room->company_id > 0
-                && app(AiAssistantBudget::class)->companyId($user) === (int) $room->company_id;
+                && app(AiAssistantBudget::class)->companyId($user, $room->site_id ? (int) $room->company_id : null) === (int) $room->company_id;
         }
 
         // 1:1 · 그룹방은 역할·범위를 보지 않는다 — 명단에 있는 사람만 들어간다.
@@ -1067,6 +1081,9 @@ class CommunicationService
     {
         $query = Site::query();
         AccessPolicy::applyCompanyLock($query, $user);
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            return $query->whereIn('id', JobAccess::siteIds($user));
+        }
         if ($this->hasAllSiteAccess($user)) {
             return $query;
         }
@@ -1105,6 +1122,9 @@ class CommunicationService
         return CommunicationRoom::query()
             ->active()
             ->where('type', CommunicationRoom::TYPE_TOPIC)
+            ->where(fn (Builder $q) => $q->whereNull('site_id')
+                ->orWhere(fn (Builder $s) => $s->whereIn('site_id', $this->sitesForUser($user)->select('sites.id'))
+                    ->whereHas('site', fn (Builder $site) => $site->whereColumn('sites.company_id', 'communication_rooms.company_id'))))
             ->whereDoesntHave('members', fn (Builder $m) => $this->applyMemberIdentity($m, $user))
             ->when(! $this->hasAllSiteAccess($user), fn (Builder $q) => $q->where('company_id', $companyId))
             ->withCount('activeMembers')
@@ -1157,7 +1177,8 @@ class CommunicationService
     public function invite(User $inviter, CommunicationRoom $room, Employee $target): bool
     {
         if (! $this->canInvite($inviter, $room)
-            || ! $this->reachablePeopleQuery($inviter)->whereKey($target->id)->exists()) {
+            || ! $this->reachablePeopleQuery($inviter)->whereKey($target->id)->exists()
+            || ($room->site_id && (! $target->user || ! $this->sitesForUser($target->user)->whereKey($room->site_id)->exists()))) {
             return false;
         }
 
@@ -1197,7 +1218,9 @@ class CommunicationService
             ->when(filled($search), fn (Builder $q) => $q->where('name', 'ilike', '%'.trim((string) $search).'%'))
             ->orderBy('name')
             ->limit(20)
-            ->get(['id', 'name']);
+            ->get(['id', 'name'])
+            ->filter(fn (Employee $person) => ! $room->site_id || ($person->user && $this->sitesForUser($person->user)->whereKey($room->site_id)->exists()))
+            ->values();
     }
 
     /** 방 설명(무슨 이야기를 하는 방인지)은 방을 만든 사람과 방을 이끄는 사람이 고친다. */

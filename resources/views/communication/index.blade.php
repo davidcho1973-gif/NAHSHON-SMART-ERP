@@ -18,15 +18,16 @@
             <div class="header-actions">@include('communication.partials.personal-menu', ['mobilePersonal' => true])<button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
         </div></header>
         <main class="field-content">
+            <div class="chat-card"><a href="{{ route('site-workspaces.index') }}">{{ __('현장 선택') }}</a> · <strong>{{ $selectedSite ? $selectedSite->code.' · '.$selectedSite->name : __('권한 내 모든 대화') }}</strong>@if($selectedSite)<a href="{{ route('site-workspaces.show', $selectedSite) }}"> · {{ __('현장 업무') }}</a>@endif</div>
             <div class="pad">@include('partials.push-optin')</div>
             @if($errors->any())<div class="chat-error" role="alert">{{ $errors->first() }}</div>@endif
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif
             <div class="chat-dashboard"><section>
                 <div class="shortcuts">
-                    <a class="shortcut" id="link-assistant" href="{{ route('communication.assistant') }}">✦ {{ __('통합 물어보기') }}</a>
+                    <a class="shortcut" id="link-assistant" href="{{ $selectedSite ? route('communication.assistant.site', $selectedSite) : route('communication.assistant') }}">✦ {{ __('통합 물어보기') }}</a>
                     <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">{{ __('활동') }} @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
-                    <a class="shortcut" id="link-search" href="{{ route('communication.search') }}">{{ __('메시지 · 파일 검색') }}</a>
-                    <a class="shortcut" id="link-browse" href="{{ route('communication.browse') }}">{{ __('방 찾기') }}</a>
+                    <a class="shortcut" id="link-search" href="{{ route('communication.search', ['site_id'=>$selectedSite?->id]) }}">{{ __('메시지 · 파일 검색') }}</a>
+                    <a class="shortcut" id="link-browse" href="{{ route('communication.browse', ['site_id'=>$selectedSite?->id]) }}">{{ __('방 찾기') }}</a>
                 </div>
                 @if($canManageRooms)
                     <div id="new-room" class="chat-card" hidden><h2>{{ __('새 대화방') }}</h2>
@@ -34,7 +35,7 @@
                             <label>{{ __('방 이름') }}<input name="name" maxlength="255" value="{{ old('name') }}" placeholder="{{ __('예: 자재 구매 · 입고') }}" required></label>
                             <label>{{ __('방 목적') }}<select name="work_purpose">@foreach(\App\Models\CommunicationRoom::WORK_PURPOSES as $key => $label)<option value="{{ $key }}" @selected(old('work_purpose') === $key)>{{ __($label) }}</option>@endforeach</select></label>
                             <label>{{ __('공개 범위') }}<select name="type"><option value="group">{{ __('비공개 · 초대한 사람만') }}</option><option value="topic">{{ __('주제방 · 같은 회사에서 참여') }}</option></select></label>
-                            @if($siteOptions->isNotEmpty())<label>{{ __('현장') }}<select name="site_id"><option value="">{{ __('현장 지정 안 함') }}</option>@foreach($siteOptions as $option)<option value="{{ $option->id }}">{{ $option->code }} · {{ $option->name }}</option>@endforeach</select></label>@endif
+                            @if($siteOptions->isNotEmpty())<label>{{ __('현장') }}<select name="site_id"><option value="">{{ __('회사 공통') }}</option>@foreach($siteOptions as $option)<option value="{{ $option->id }}" @selected((int)old('site_id', $selectedSite?->id) === $option->id)>{{ $option->code }} · {{ $option->name }}</option>@endforeach</select></label>@endif
                             <label>{{ __('설명') }}<input name="description" maxlength="500" placeholder="{{ __('이 방에서 나눌 이야기 (선택)') }}"></label>
                             <div class="chat-form-actions"><button type="button" id="new-room-cancel" class="chat-secondary">{{ __('취소') }}</button><button type="submit" class="chat-primary">{{ __('만들기') }}</button></div>
                         </form>

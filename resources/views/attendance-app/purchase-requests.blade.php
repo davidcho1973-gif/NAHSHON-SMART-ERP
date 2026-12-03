@@ -66,7 +66,7 @@
     </main>
     @unless($embedded ?? false)@include('partials.field-app-nav')@endunless
 </div>
-<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null)};</script>
+<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null), siteId: @json($selectedSite->id ?? null)};</script>
 <script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-image-marker.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-image-marker.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-requests-mobile.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16) }}" defer></script>
