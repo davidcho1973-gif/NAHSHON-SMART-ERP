@@ -17,6 +17,10 @@ class IntelligentDocument extends Model
 {
     use HasFactory;
 
+    // PostgreSQL analyzed_at/received_at/reviewed_at are timestamptz, unlike created_at.
+    // Include the offset so a Phoenix application and UTC database preserve the same instant.
+    protected $dateFormat = 'Y-m-d H:i:sP';
+
     public const CATEGORY_OPTIONS = [
         'contract' => '계약·상업 (Contract)',
         'correspondence' => '공문·서신 (Correspondence)',

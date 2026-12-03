@@ -8,11 +8,13 @@ use App\Services\Alerts\UnifiedAlertService;
 use App\Services\Documents\DocumentAnalysisFailure;
 use App\Services\Documents\DocumentEvidenceBatchService;
 use App\Services\Documents\DocumentIntelligenceService;
+use App\Services\Documents\StuckAnalysisReaper;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Queue\TimeoutExceededException;
 use Illuminate\Support\Facades\Auth;
@@ -169,6 +171,12 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
 
     public function failed(\Throwable $e): void
     {
+        // An expired reservation can reach failed() before the periodic reaper.
+        // Share its single retry budget so a killed mail worker is not an AI failure.
+        if ($e instanceof MaxAttemptsExceededException && ($token = $this->runToken())
+            && app(StuckAnalysisReaper::class)->recoverInterruptedMail($this->documentId, $token)) {
+            return;
+        }
         if ($this->markFailed($e)) {
             $this->recoverBatchContext();
             if ($this->evidenceBatchId && $this->batchRunToken) {
@@ -233,6 +241,9 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
 
     private function errorMessage(\Throwable $e): string
     {
+        if ($e instanceof MaxAttemptsExceededException) {
+            return '[WORKER_INTERRUPTED] 분석 실행이 중간에 종료되어 복구 시도도 마치지 못했습니다. 원본은 보존했습니다. 서버 처리 상태를 확인한 뒤 재분석해 주세요.';
+        }
         // Full provider/SQL errors are reported to server logs, never copied into documents/alerts.
         if ($e instanceof QueryException) {
             return (string) $e->getCode() === '23505'
