@@ -91,7 +91,7 @@ class EmailPasswordAuthService
             }
         }
         $path = $parts['path'] ?? '';
-        if (! preg_match('~^/attendance-app/messages(?:/[1-9][0-9]*|/(?:activity|browse|search))?$~D', $path)) {
+        if (! preg_match('~^/attendance-app/(?:ai|messages(?:/[1-9][0-9]*|/(?:activity|browse|search))?)$~D', $path)) {
             return null;
         }
         // Keep only a validated message focus, never return_to or arbitrary query data.
@@ -99,7 +99,7 @@ class EmailPasswordAuthService
         parse_str($parts['query'] ?? '', $query);
         $focus = $query['focus'] ?? null;
 
-        return $path.(is_string($focus) && preg_match('/^[1-9][0-9]*$/D', $focus) ? '?focus='.$focus : '');
+        return $path.($path !== '/attendance-app/ai' && is_string($focus) && preg_match('/^[1-9][0-9]*$/D', $focus) ? '?focus='.$focus : '');
     }
 
     /** Staff app login requires a chosen password; legacy phone digits never grant staff access. */

@@ -126,14 +126,15 @@ class ChatPushNotifier
                     ->orWhereIn('id', $byUser->keys()->all() ?: [0]);
             })
             ->when($message->sender_user_id, fn ($q) => $q->where('id', '!=', $message->sender_user_id))
-            ->with('employee')
+            ->with(['employee' => fn ($employee) => $employee->withoutGlobalScopes()])
             ->get();
 
         $ids = [];
         $access = app(CommunicationService::class);
         foreach ($users as $user) {
             // Old room membership is not a lasting permission to receive private message previews.
-            if (! PersonalAppAccess::eligible($user) || ! $access->canAccessRoom($user, $room)) {
+            if (! PersonalAppAccess::eligible($user) || ! $access->canAccessRoom($user, $room)
+                || ! $message->canReadAssistant($user)) {
                 continue;
             }
             $member = ($user->employee_id ? $byEmployee->get($user->employee_id) : null) ?? $byUser->get($user->id);

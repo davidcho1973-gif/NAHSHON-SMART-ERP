@@ -119,8 +119,8 @@ class LegacyBoundaryTest extends TestCase
 
     public function test_boundary_shared_ai_answer_does_not_expose_admin_financial_facts(): void
     {
-        config(['services.anthropic.api_key' => 'audit-fake-key']);
-        Http::fake(['*' => Http::response(['content' => [['type' => 'text', 'text' => 'AUDIT finance answer 12345 USD']], 'stop_reason' => 'end_turn'])]);
+        config(['services.openai.api_key' => 'synthetic-chat-key']);
+        Http::fake();
         $c = Company::create(['code' => 'AUD-CHAT', 'name' => 'Audit', 'status' => 'active']);
         $s = Site::create(['company_id' => $c->id, 'code' => 'AUD-CHAT', 'name' => 'Audit', 'status' => 'active']);
         $room = CommunicationRoom::create(['company_id' => $c->id, 'site_id' => $s->id, 'type' => 'site_chat', 'name' => 'Audit shared', 'status' => 'active']);
@@ -137,6 +137,7 @@ class LegacyBoundaryTest extends TestCase
         $this->assertTrue($svc->canAccessRoom($u, $room));
         $rows = app(RoomStreamService::class)->since($room, $u, 0);
         $this->assertNotContains('AUDIT finance answer 12345 USD', array_column($rows['messages'], 'body'));
+        Http::assertNothingSent();
     }
 
     public function test_boundary_worker_cannot_apply_another_site_wbs_proposal(): void
