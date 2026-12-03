@@ -186,7 +186,10 @@ class ChatDriveArchiveTest extends TestCase
     {
         $file = $this->file();
         $other = Company::create(['name' => 'Reassigned', 'code' => 'REASSIGNED']);
-        $this->owner->update(['access_role' => 'admin', 'access_scope' => 'company', 'allowed_company_id' => $other->id]);
+        $this->owner->forceFill(['access_role' => 'admin', 'job_role' => 'office', 'job_permissions' => ['system' => ['edit']],
+            'access_scope' => 'company', 'allowed_company_id' => $other->id])->save();
+        $this->assertTrue(\App\Support\AccessPolicy::canManageSystem($this->owner->fresh()));
+        $this->assertFalse($this->owner->fresh()->canAccessCompany($this->company->id));
         try {
             app(ChatDriveArchive::class)->store($file);
             $this->fail('Expected revoked company access to stop the upload');
