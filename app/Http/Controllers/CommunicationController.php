@@ -251,8 +251,6 @@ class CommunicationController extends Controller
         $user = $request->user();
         abort_unless($this->communicationService->canAccessRoom($user, $room), 403);
 
-        $this->communicationService->markRoomRead($user, $room);
-
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
         $room->load(['site', 'team']);

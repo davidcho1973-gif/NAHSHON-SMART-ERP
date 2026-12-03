@@ -377,7 +377,7 @@ class ChatMentionsAndNotifyTest extends TestCase
         $this->assertNull($notification->fresh()->read_at);
     }
 
-    public function test_opening_the_room_clears_the_calls_waiting_there(): void
+    public function test_receiving_the_room_messages_clears_the_calls_waiting_there(): void
     {
         $boss = $this->person('박반장', 'site_manager');
         $lee = $this->person('이영희');
@@ -386,6 +386,8 @@ class ChatMentionsAndNotifyTest extends TestCase
         $this->assertSame([$this->room->id => 1], $this->chat->personalUnreadByRoom($lee));
 
         $this->actingAsPersonalAppUser($lee)->get(route('communication.show', ['room' => $this->room]))->assertOk();
+        $this->assertSame([$this->room->id => 1], $this->chat->personalUnreadByRoom($lee), 'The page shell has not delivered any messages yet.');
+        $this->getJson(route('communication.stream', ['room' => $this->room, 'after' => 0]))->assertOk();
 
         $this->assertSame([], $this->chat->personalUnreadByRoom($lee), '방을 열어 봤는데 활동함에 안 읽음으로 남았습니다.');
     }
