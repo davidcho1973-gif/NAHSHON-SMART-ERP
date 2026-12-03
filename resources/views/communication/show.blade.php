@@ -221,13 +221,15 @@
                         <span id="sub-text" @if($room->type === 'assistant') hidden @endif>{{ $typeLabel }} · {{ __(':n명', ['n' => $membersCount]) }}</span>
                     </div>
                 </div>
-                <div style="display:flex;gap:6px;align-items:center">
+                <div class="chat-room-header-actions" style="display:flex;gap:6px;align-items:center">
                     <button type="button" id="push-bell" class="peo" hidden aria-label="기기 알림 설정">🔕</button>
                     <a class="peo" href="{{ route('communication.search', ['room' => $room]) }}" aria-label="{{ __('이 방에서 찾기') }}" style="text-decoration:none">🔍</a>
                     {{-- 이 방 알림 — 🔔 모든 글 / @ 부를 때만 / 🔕 끄기. 누르면 고르는 시트가 뜬다. --}}
                     <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ ['all' => '🔔', 'mentions' => '@', 'none' => '🔕'][$notifyLevel] ?? '🔔' }}</button>
                     <button class="peo" type="button" id="btn-members" @if($room->type === 'assistant') hidden @endif>{{ __('참여자') }}</button>
-
+                    @if($canManageRoom)
+                        @include('communication.partials.delete-room')
+                    @endif
                 </div>
             </div>
             {{-- 꽂아 둔 글이 있으면 머리띠 아래에 한 줄 — 누르면 전부 본다. --}}
@@ -312,15 +314,9 @@
             </div>
         @endif
         <div id="sheet-list"></div>
-                    @if($canManageRoom)
-                        {{-- 대화가 오간 방은 지워지지 않고 보관으로 내려간다 — 기록이 증거이기 때문이다. --}}
-                        <form method="POST" action="{{ route('communication.room.destroy', ['room' => $room]) }}"
-                              onsubmit="return confirm('이 방을 정리할까요?\n대화가 오간 방은 삭제되지 않고 보관으로 내려갑니다(기록은 남습니다).')">
-                            @csrf
-                            @method('DELETE')
-                            <button class="peo" type="submit" style="color:#b91c1c">{{ __('방 정리') }}</button>
-                        </form>
-                    @endif
+        @if($canManageRoom)
+            @include('communication.partials.delete-room')
+        @endif
         @if($canLeave)
             <form method="POST" action="{{ route('communication.leave', ['room' => $room]) }}"
                   onsubmit="return confirm(t('이 방에서 나갈까요? 다시 들어오려면 방 찾기나 초대가 필요합니다.'))" style="margin-top:14px">

@@ -71,12 +71,14 @@
                             ? __('삭제된 메시지입니다.')
                             : ($latest?->body ? \Illuminate\Support\Str::limit($latest->body, 40) : ($room->description ?: __('새 메시지가 없습니다.')));
                     @endphp
-                    <a class="room" data-room-label="{{ $label }}" href="{{ route('communication.show', ['room' => $room]) }}">
-                        <div class="{{ $faceClass }}">{{ $initial }}</div>
-                        <div class="mid">
-                            <div class="nm">{{ $label }} <small>{{ $typeLabels[$room->type] ?? '' }}</small></div>
-                            <div class="last">{{ $preview }}</div>
-                        </div>
+                    <div class="room room-with-actions" data-room-label="{{ $label }}">
+                        <a class="room-open" href="{{ route('communication.show', ['room' => $room]) }}">
+                            <div class="{{ $faceClass }}">{{ $initial }}</div>
+                            <div class="mid">
+                                <div class="nm">{{ $label }} <small>{{ $typeLabels[$room->type] ?? '' }}</small></div>
+                                <div class="last">{{ $preview }}</div>
+                            </div>
+                        </a>
                         <div class="right">
                             <span class="time">
                                 @if(($notifyLevels[$room->id] ?? 'all') === 'none')<span class="quiet-mark">🔕</span>@endif
@@ -91,8 +93,11 @@
                                     <span class="badge {{ $quiet ? 'quiet' : '' }}">{{ $unread > 99 ? '99+' : $unread }}</span>
                                 @endif
                             </span>
+                            @if($manageableRooms[$room->id] ?? false)
+                                @include('communication.partials.delete-room', ['room' => $room, 'roomLabel' => $label])
+                            @endif
                         </div>
-                    </a>
+                    </div>
                 @empty
                     <div class="empty">{{ __('참여 중인 채팅방이 아직 없습니다.') }}<br>{{ __('관리자에게 방 참여를 요청해 주세요.') }}</div>
                 @endforelse
