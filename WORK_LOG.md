@@ -1,3 +1,8 @@
+## CODEX — 2026-12-03 Chat workspace integration verification
+- Integrated staging receipt capture/OneDrive draft work without replacing its canonical records. Both automatic drafts and uploader-confirmed generic receipts now share chart-account selection; invalid accounts remain Needs Review. Upload entry delegates to the existing composer button.
+- Actual isolated local browser rehearsal confirmed a synthetic receipt amount corrected from $23 to $24.50, personal payment, one pending expense with source proof, and private expense/purchase/receiving/report forms. At 390px there was no horizontal overflow or console error. No production transaction or external AI request was used for this rehearsal.
+- Final combined-code focused PHP, JS and Linux CI results are recorded in PR #272; release requires staging/main CI and verified NAHSHON deployment.
+
 ## CODEX — 2026-12-03 Chat receipt inbox and ERP drafts
 - Full Linux regression exposed missing English/Spanish receipt labels. Added both dictionaries for the composer and canonical status strings; retained the locale completeness test unchanged.
 - User confirmed OneDrive shared receipt intake (not Dropbox) and automatic ERP drafts followed by human confirmation. Reuse DocumentIntake/DocumentExpenseConnector and the existing company archive, with a small receipt camera/PDF picker in chat. Explicit receipt submissions require an enabled shared destination and supported proof files; private conversations cannot publish receipts.

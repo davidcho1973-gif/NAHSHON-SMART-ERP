@@ -113,7 +113,7 @@ class ChatWorkTest extends TestCase
             'first_name' => 'Receipt', 'last_name' => 'Tester', 'employment_status' => 'active']);
         $this->viewer->update(['employee_id' => $employee->id, 'access_role' => 'foreman']);
         $this->document->update(['ai_status' => 'ready', 'ai_payload' => ['money' => ['flow' => 'out', 'amount' => 23,
-            'currency' => 'USD', 'category_hint' => 'materials', 'payee' => 'Test Store', 'paid_on' => '2026-12-03']]]);
+            'currency' => 'USD', 'category_hint' => 'unmapped', 'accounting_account' => '5201 Job Materials', 'payee' => 'Test Store', 'paid_on' => '2026-12-03']]]);
         app(DocumentExpenseConnector::class)->sync($this->document);
         $this->assertDatabaseCount('mobile_expenses', 0);
         $url = route('communication.work.receipt', ['room' => $this->room, 'file' => $this->file]);

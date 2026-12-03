@@ -83,16 +83,9 @@ class DocumentExpenseConnector
             return;
         }
 
-        $hint = strtolower(trim((string) ($money['category_hint'] ?? '')));
         $payee = trim((string) ($money['payee'] ?? '')) ?: trim((string) $document->sender);
         $purpose = trim((string) ($money['purpose'] ?? ''));
-
-        // 힌트가 표에 없으면 수취인·용도 문맥으로 정본의 추론 규칙에 맡긴다.
-        // 그래도 모르면 9999 검토 대기 — 틀린 계정에 앉는 것보다 낫다.
-        $selectedAccount = trim((string) ($money['accounting_account'] ?? ''));
-        $account = $selectedAccount !== ''
-            ? (in_array($selectedAccount, FinanceChartOfAccounts::accounts(), true) ? $selectedAccount : FinanceChartOfAccounts::FALLBACK_ACCOUNT)
-            : (self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title));
+        $account = $this->accountFor($document, $money, $payee);
         $paidOn = (string) ($money['paid_on'] ?? '');
         $currency = strtoupper(trim((string) ($money['currency'] ?? '')));
         $reviewReasons = array_values(array_filter((array) ($money['review_reasons'] ?? []), 'is_string'));
@@ -135,7 +128,7 @@ class DocumentExpenseConnector
                 'document_id' => $document->id,
                 'document_uuid' => $document->uuid,
                 'document_type' => $document->document_type,
-                'category_hint' => $hint,
+                'category_hint' => strtolower(trim((string) ($money['category_hint'] ?? ''))),
                 // Retain extracted proof for the reviewer; classification is a draft, never approval.
                 'receipt_analysis' => array_intersect_key($money, array_flip(['amount', 'currency', 'paid_on', 'payee', 'purpose', 'accounting_account', 'tax', 'subtotal', 'items', 'payment_type', 'review_reasons'])),
                 'requires_review' => true,
@@ -207,8 +200,7 @@ class DocumentExpenseConnector
             $money = (array) ($document->ai_payload['money'] ?? []);
             abort_unless(in_array(strtoupper(trim((string) ($money['currency'] ?? ''))), ['', 'USD'], true), 422, '외화 영수증은 환산금액을 정산 담당자에게 확인해 주세요.');
             $payee = trim((string) ($money['payee'] ?? $document->sender));
-            $hint = strtolower(trim((string) ($money['category_hint'] ?? '')));
-            $account = self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$document->title);
+            $account = $this->accountFor($document, $money, $payee);
             $vendorId = Vendor::matchByName($payee);
             $sentry = app(DuplicateExpenseSentry::class);
             $suspect = $sentry->findSuspect((float) $data['amount'], $data['expense_date'], $vendorId, $payee);
@@ -226,6 +218,21 @@ class DocumentExpenseConnector
                 ...$copy,
             ]);
         });
+    }
+
+    // Automatic drafts and human-confirmed chat receipts use the same chart rules.
+    private function accountFor(IntelligentDocument $document, array $money, string $payee): string
+    {
+        $selected = trim((string) ($money['accounting_account'] ?? ''));
+        if ($selected !== '') {
+            return in_array($selected, FinanceChartOfAccounts::accounts(), true)
+                ? $selected : FinanceChartOfAccounts::FALLBACK_ACCOUNT;
+        }
+
+        $hint = strtolower(trim((string) ($money['category_hint'] ?? '')));
+        $purpose = trim((string) ($money['purpose'] ?? ''));
+
+        return self::CATEGORY_MAP[$hint] ?? FinanceChartOfAccounts::normalize($hint, $payee.' '.$purpose.' '.(string) $document->title);
     }
 
     private function receiptCopy(IntelligentDocument $document): array

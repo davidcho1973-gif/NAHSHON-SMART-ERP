@@ -48,7 +48,7 @@
     panel.addEventListener('close', () => clearInterval(timer));
     document.getElementById('work-refresh').addEventListener('click', () => load());
     more.addEventListener('click', () => load(true));
-    document.getElementById('chat-work-upload')?.addEventListener('click', () => document.getElementById('files')?.click());
+    document.getElementById('chat-work-upload')?.addEventListener('click', () => document.getElementById('btn-file')?.click());
     document.getElementById('work-purchase')?.addEventListener('click', () => { panel.close(); document.getElementById('chat-purchase-new')?.click(); });
     document.addEventListener('click', event => {
         const button = event.target.closest('[data-work-screen]');
