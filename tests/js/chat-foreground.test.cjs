@@ -8,7 +8,7 @@ function harness(shared = new Map()) {
   const events = {}, timers = [], nodes = [], requests = [], replies = [];
   const storage = map => ({getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value)});
   const element = () => ({dataset:{}, children:[], setAttribute(){}, addEventListener(name, fn){this[name]=fn;}, append(...items){this.children.push(...items);}, remove(){this.removed=true;}, contains(){return false;}});
-  const config = {url:'/poll',user:'7',sound:'/audio/nahshon-notification-03.wav',soundOn:'on',soundOff:'off',close:'close'};
+  const config = {url:'/poll',user:'7',sound:'/audio/chat-notification-03.wav',soundOn:'on',soundOff:'off',close:'close'};
   const soundButton = element(); let rings = 0;
   const document = {hidden:false, body:{append:node=>nodes.push(node)}, createElement:element,
     getElementById:id=>id==='chat-foreground-config'?{textContent:JSON.stringify(config)}:soundButton,
@@ -30,7 +30,7 @@ test('baselines silently; delivers new events with approved audio and safe text;
   await h.events.pointerdown();h.reply([item]);await h.poll();
   assert.equal(h.nodes.length,1);assert.equal(h.rings(),1);
   assert.equal(h.nodes[0].children[0].children[1].textContent,item.body);
-  assert.match(h.requests[0],/nahshon-notification-03.wav/);
+  assert.match(h.requests[0],/chat-notification-03.wav/);
   h.reply([item]);await h.poll();assert.equal(h.nodes.length,1);assert.equal(h.rings(),1);
 });
 test('multiple tabs claim one notice; mute keeps banner and suppresses audio',async()=>{

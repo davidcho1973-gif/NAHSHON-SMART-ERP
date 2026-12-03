@@ -144,7 +144,7 @@ class CommunicationMessengerTest extends TestCase
             ->assertOk()->assertJsonPath('items', []);
         $this->getJson(route('communication.show', $room))->assertOk()
             ->assertSee('data-chat-camera-input', false)->assertSee('capture="environment"', false)
-            ->assertSee('nahshon-notification-03.wav', false);
+            ->assertSee('chat-notification-03.wav', false);
     }
 
     public function test_worker_cannot_read_or_post_messages_even_with_a_verified_login(): void
