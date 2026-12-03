@@ -280,6 +280,7 @@ class RoomStreamService
             'kind' => (string) $message->kind,
             'title' => $removed ? null : $message->title,
             'body' => $message->visibleBody(),
+            'sources' => $removed ? [] : $this->assistantSources($message),
             'priority' => (string) $message->priority,
             'sender' => $message->senderEmployee?->name
                 ?? $message->senderUser?->name
@@ -314,5 +315,24 @@ class RoomStreamService
                     : null,
             ])->all(),
         ];
+    }
+
+    private function assistantSources(CommunicationMessage $message): array
+    {
+        if (($message->payload['bot'] ?? null) !== ChatAssistant::BOT_MARKER
+            || ($message->payload['assistant_provider'] ?? null) !== 'openai') {
+            return [];
+        }
+
+        return collect($message->payload['sources'] ?? [])->filter(fn ($source): bool => is_array($source)
+            && is_string($source['id'] ?? null)
+            && preg_match('/^(doc|file|message|erp):[1-9][0-9]*$/', $source['id'])
+            && is_string($source['title'] ?? null))->take(30)->map(function (array $source): array {
+                $url = $source['url'] ?? null;
+                $safe = is_string($url) && preg_match('~^/(?:document-hub/documents/[1-9][0-9]*/preview|attendance-app/messages/[1-9][0-9]*(?:/files/[1-9][0-9]*|\?focus=[1-9][0-9]*)?)$~', $url);
+
+                return ['id' => $source['id'], 'title' => mb_substr($source['title'], 0, 240),
+                    'url' => $safe && ($source['can_open'] ?? false) ? $url : null];
+            })->values()->all();
     }
 }

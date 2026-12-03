@@ -4,6 +4,7 @@ use App\Http\Controllers\AdminUploadController;
 use App\Http\Controllers\AttendanceAppController;
 use App\Http\Controllers\AttendanceGeoController;
 use App\Http\Controllers\AttendanceNoticeController;
+use App\Http\Controllers\ChatPersonalAssistantController;
 use App\Http\Controllers\ClaimSubmissionController;
 use App\Http\Controllers\CommunicationController;
 use App\Http\Controllers\CompanySwitchController;
@@ -558,6 +559,7 @@ Route::middleware('auth')->group(function (): void {
     // 방의 글은 남의 것이다. 폰을 빌려주거나 잃어버렸을 때 출퇴근 화면이 열리는 것과
     // 현장 대화가 통째로 읽히는 것은 무게가 다르다 — 이쪽만 PIN 을 한 번 받는다.
     Route::group([], function (): void {
+        Route::get('/attendance-app/ai', ChatPersonalAssistantController::class)->name('communication.assistant');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
         Route::post('/attendance-app/messages/direct', [CommunicationController::class, 'startDirect'])->name('communication.direct.start');
         Route::post('/attendance-app/messages/notifications/read', [CommunicationController::class, 'readNotifications'])->name('communication.notifications.read');

@@ -23,6 +23,7 @@
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif
             <div class="chat-dashboard"><section>
                 <div class="shortcuts">
+                    <a class="shortcut" id="link-assistant" href="{{ route('communication.assistant') }}">✦ {{ __('나손 AI') }}</a>
                     <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">{{ __('활동') }} @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
                     <a class="shortcut" id="link-search" href="{{ route('communication.search') }}">{{ __('메시지 · 파일 검색') }}</a>
                     <a class="shortcut" id="link-browse" href="{{ route('communication.browse') }}">{{ __('방 찾기') }}</a>
@@ -51,6 +52,7 @@
                         'topic' => __('주제'),
                         'group' => __('비공개'),
                         'direct' => '1:1',
+                        'assistant' => 'AI',
                     ];
                 @endphp
                 @forelse($rooms as $room)

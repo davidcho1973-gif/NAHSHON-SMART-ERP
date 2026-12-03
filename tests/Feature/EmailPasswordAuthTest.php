@@ -127,11 +127,25 @@ class EmailPasswordAuthTest extends TestCase
             'https://erp.example.com/attendance-app/messages/123?focus=456&return_to=https://external.example'));
         $this->assertSame('/attendance-app/messages', EmailPasswordAuthService::chatDestination($request,
             '/attendance-app/messages?focus[]=1'));
+        $this->assertSame('/attendance-app/ai', EmailPasswordAuthService::chatDestination($request,
+            '/attendance-app/ai?company_id=99&focus=42&return_to=https://external.example'));
+        $this->assertNull(EmailPasswordAuthService::chatDestination($request, 'https://external.example/attendance-app/ai'));
+        $this->assertNull(EmailPasswordAuthService::chatDestination($request, '/attendance-app/ai/1'));
+    }
+
+    public function test_personal_ai_icon_returns_to_its_safe_entry_after_staff_login(): void
+    {
+        $user = $this->employeeUser('foreman');
+        $user->forceFill(['password' => Hash::make('MySite2026'), 'password_set_at' => now()])->save();
+        $this->get('/attendance-app/ai?company_id=999')->assertRedirect(route('login', ['app' => 1]));
+        $this->get('/login?app=1')->assertOk();
+        $this->signIn('MySite2026')->assertRedirect('/attendance-app/ai')->assertSessionMissing('url.intended');
+        $this->assertSame('foreman', $user->fresh()->access_role);
     }
 
     public function test_guest_chat_screens_open_staff_login_without_changing_worker_or_api_entry(): void
     {
-        foreach (['/attendance-app/messages', '/attendance-app/messages/123?focus=456',
+        foreach (['/attendance-app/ai', '/attendance-app/messages', '/attendance-app/messages/123?focus=456',
             '/attendance-app/messages/activity', '/attendance-app/messages/browse',
             '/attendance-app/messages/search?q=material'] as $path) {
             $this->get($path)->assertRedirect(route('login', ['app' => 1]));
@@ -143,7 +157,7 @@ class EmailPasswordAuthTest extends TestCase
             $this->get($path)->assertRedirect(route('worker-app.entry'));
         }
 
-        foreach (['/attendance-app/messages', '/attendance-app/messages/123/stream',
+        foreach (['/attendance-app/ai', '/attendance-app/messages', '/attendance-app/messages/123/stream',
             '/attendance-app/messages/123/files/456'] as $path) {
             $this->getJson($path)->assertUnauthorized();
         }

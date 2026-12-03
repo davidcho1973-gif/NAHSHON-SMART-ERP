@@ -43,7 +43,8 @@ class AiAssistantBudgetTest extends TestCase
             'ai_assistant.company_monthly_requests' => 3000, 'ai_assistant.user_daily_requests' => 20,
             'ai_assistant.user_monthly_requests' => 300, 'ai_assistant.max_input_bytes' => 64000,
             'ai_assistant.max_output_tokens' => 1200, 'ai_assistant.companies' => [],
-            'services.anthropic.api_key' => 'synthetic-test-key']);
+            'services.anthropic.api_key' => 'synthetic-test-key',
+            'services.openai.api_key' => 'synthetic-chat-key']);
         Http::preventStrayRequests();
         $this->company = Company::create(['code' => 'BUDGET', 'name' => 'Budget Co', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'BUDGET-SITE', 'name' => 'Budget Site', 'status' => 'active']);
@@ -70,6 +71,15 @@ class AiAssistantBudgetTest extends TestCase
     private function fakeAnswer(string $text = '{"answer":"시공 확인","found":false,"sources":[]}'): void
     {
         Http::fake(['*api.anthropic.com*' => Http::response(['content' => [['type' => 'text', 'text' => $text]]])]);
+    }
+
+    private function fakeChatAnswer(string $text): void
+    {
+        Http::fake(['*api.openai.com/v1/responses' => Http::response([
+            'id' => 'resp_budget_fixture', 'status' => 'completed',
+            'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'output_text', 'text' => $text]]]],
+        ])]);
     }
 
     private function question(string $body = '@AI 공정 진행률 알려줘'): CommunicationMessage
@@ -218,7 +228,7 @@ class AiAssistantBudgetTest extends TestCase
         $otherCompany = Company::create(['code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
         $other = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active', 'allowed_company_id' => $otherCompany->id]);
         $this->actingAs($other);
-        $this->fakeAnswer('시공 순서를 확인하세요.');
+        $this->fakeChatAnswer('시공 순서를 확인하세요.');
         $this->assertNotNull(app(ChatAssistant::class)->answer($this->question()));
         $this->assertDatabaseHas('ai_assistant_requests', ['company_id' => $this->company->id, 'user_id' => $this->actor->id, 'feature' => 'chat_ask']);
         $this->assertDatabaseMissing('ai_assistant_requests', ['user_id' => $other->id]);
@@ -294,7 +304,7 @@ class AiAssistantBudgetTest extends TestCase
         $engine->shouldReceive('simulate')->once()->with('BUDGET-P', '배관', 3)
             ->andReturn(['success' => true, 'wbsCode' => 'B.1', 'name' => '배관', 'delayDays' => 3]);
         $this->app->instance(CpmEngine::class, $engine);
-        $this->fakeAnswer('3일 지연 시뮬레이션입니다.');
+        $this->fakeChatAnswer('3일 지연 시뮬레이션입니다.');
         $before = DB::table('ops_intake_items')->count();
         $reply = app(ChatAssistant::class)->answer($this->question('@AI 배관 3일 밀리면?'));
         $this->assertStringContainsString('실제 공정표는 변경되지 않았습니다', $reply->body);

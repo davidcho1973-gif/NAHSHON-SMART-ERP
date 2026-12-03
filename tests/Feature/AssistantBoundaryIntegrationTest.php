@@ -36,7 +36,7 @@ class AssistantBoundaryIntegrationTest extends TestCase
         parent::setUp();
         Http::preventStrayRequests();
         config(['ai_assistant.enabled' => true, 'ai_assistant.mutations_enabled' => true, 'ai_assistant.checks_enabled' => false,
-            'services.anthropic.api_key' => 'review-synthetic-key']);
+            'services.anthropic.api_key' => 'review-synthetic-key', 'services.openai.api_key' => 'synthetic-chat-key']);
         $this->company = Company::create(['code' => 'REV-C', 'name' => 'Review synthetic company', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'REV-S', 'name' => 'Review synthetic site', 'status' => 'active']);
         $this->owner = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active', 'allowed_company_id' => $this->company->id]);
@@ -137,16 +137,23 @@ class AssistantBoundaryIntegrationTest extends TestCase
         $facts = app(ChatFactFinder::class)->gatherFor('Synthetic drawing', $this->site, $this->owner->fresh(), true);
         $this->assertStringContainsString('REVIEW_PRIVATE_SENTINEL', json_encode($facts));
         $prompt = '';
-        Http::fake(['*api.anthropic.com*' => function ($request) use (&$prompt) {
-            $prompt = json_encode($request->data(), JSON_UNESCAPED_UNICODE);
+        $calls = 0;
+        Http::fake(['*api.openai.com/v1/responses' => function ($request) use (&$prompt, &$calls) {
+            $prompt .= json_encode($request->data(), JSON_UNESCAPED_UNICODE);
+            if (++$calls === 1) {
+                return Http::response(['status' => 'completed', 'output' => [['type' => 'function_call',
+                    'call_id' => 'call_private_document', 'name' => 'document_search', 'arguments' => '{"query":"Synthetic drawing"}']]]);
+            }
 
-            return Http::response(['content' => [['type' => 'text', 'text' => str_contains($prompt, 'REVIEW_PRIVATE_SENTINEL') ? 'REVIEW_PRIVATE_SENTINEL 418' : 'No private facts']]]);
+            return Http::response(['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'output_text', 'text' => str_contains($prompt, 'REVIEW_PRIVATE_SENTINEL') ? 'REVIEW_PRIVATE_SENTINEL 418' : 'No private facts']]]]]);
         }]);
         $answer = app(ChatAssistant::class)->answer($question);
         $this->assertNotNull($answer);
         $this->assertTrue(str_contains($answer->body, '개인') || str_contains($answer->body, 'No private facts'), 'Unexpected response: '.$answer->body);
         $this->assertStringNotContainsString('REVIEW_PRIVATE_SENTINEL', $prompt, 'Private source must never enter the shared-answer provider prompt.');
         $this->assertStringNotContainsString('REVIEW_PRIVATE_SENTINEL', $answer?->body ?? '');
+        Http::assertSentCount(2);
     }
 
     public function test_nested_private_inspection_action_cannot_enter_shared_answer(): void
@@ -161,15 +168,23 @@ class AssistantBoundaryIntegrationTest extends TestCase
         $facts = app(ChatFactFinder::class)->gatherFor('검사 일정', $this->site, $this->owner->fresh(), true);
         $this->assertStringContainsString('REVIEW_PRIVATE_ACTION_SENTINEL', json_encode($facts));
         $prompt = '';
-        Http::fake(['*api.anthropic.com*' => function ($request) use (&$prompt) {
-            $prompt = json_encode($request->data(), JSON_UNESCAPED_UNICODE);
+        $calls = 0;
+        Http::fake(['*api.openai.com/v1/responses' => function ($request) use (&$prompt, &$calls) {
+            $prompt .= json_encode($request->data(), JSON_UNESCAPED_UNICODE);
+            if (++$calls === 1) {
+                return Http::response(['status' => 'completed', 'output' => [['type' => 'function_call',
+                    'call_id' => 'call_private_inspection', 'name' => 'erp_lookup',
+                    'arguments' => json_encode(['question' => '검사 일정 알려줘'], JSON_UNESCAPED_UNICODE)]]]);
+            }
 
-            return Http::response(['content' => [['type' => 'text', 'text' => str_contains($prompt, 'REVIEW_PRIVATE_ACTION_SENTINEL') ? 'REVIEW_PRIVATE_ACTION_SENTINEL 418' : 'No private facts']]]);
+            return Http::response(['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'output_text', 'text' => str_contains($prompt, 'REVIEW_PRIVATE_ACTION_SENTINEL') ? 'REVIEW_PRIVATE_ACTION_SENTINEL 418' : 'No private facts']]]]]);
         }]);
         $answer = app(ChatAssistant::class)->answer($question);
         $this->assertNotNull($answer);
         $this->assertTrue(str_contains($answer->body, '개인') || str_contains($answer->body, 'No private facts'), 'Unexpected response: '.$answer->body);
         $this->assertStringNotContainsString('REVIEW_PRIVATE_ACTION_SENTINEL', $prompt, 'Private source must never enter the shared-answer provider prompt.');
         $this->assertStringNotContainsString('REVIEW_PRIVATE_ACTION_SENTINEL', $answer?->body ?? '');
+        Http::assertSentCount(2);
     }
 }

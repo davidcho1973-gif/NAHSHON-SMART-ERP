@@ -35,6 +35,7 @@ class CpmWhatIfTest extends TestCase
     {
         parent::setUp();
         config()->set('services.anthropic.api_key', 'test-key');
+        config()->set('services.openai.api_key', 'synthetic-chat-key');
         $this->site = Site::create(['code' => 'S1', 'name' => '현장', 'status' => 'active']);
 
         $stage = WbsItem::create(['project_code' => self::P, 'level' => 'stage', 'wbs_code' => self::P.'-S-1', 'name' => 'S', 'sort_order' => 0, 'site_id' => $this->site->id]);
@@ -79,9 +80,9 @@ class CpmWhatIfTest extends TestCase
 
     public function test_chat_what_if_only_simulates_without_creating_a_write_proposal(): void
     {
-        Http::fake(['*api.anthropic.com*' => Http::response([
-            'content' => [['type' => 'text', 'text' => 'A100 이 3일 밀리면 검사·마감이 밀려 준공이 1/17 이 됩니다.']],
-            'stop_reason' => 'end_turn',
+        Http::fake(['*api.openai.com/v1/responses' => Http::response([
+            'status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'output_text', 'text' => 'A100 이 3일 밀리면 검사·마감이 밀려 준공이 1/17 이 됩니다.']]]],
         ])]);
 
         $company = Company::create(['code' => 'C1', 'name' => '자사', 'status' => 'active', 'company_type' => Company::TYPE_OWN]);
@@ -101,7 +102,8 @@ class CpmWhatIfTest extends TestCase
         $this->assertDatabaseCount('ops_intake_items', 0);
         $this->assertSame('2026-01-09', WbsItem::query()->where('activity_id', 'A100')->first()->planned_end->toDateString());
         Http::assertSentCount(1);
-        Http::assertSent(fn ($request) => str_contains($request['messages'][0]['content'], '"projectedEndAfter": "2026-01-17"'));
+        Http::assertSent(fn ($request) => str_contains($request->body(), 'projectedEndAfter')
+            && str_contains($request->body(), '2026-01-17'));
     }
 
     public function test_약속을_자주_못_지킨_공종은_새_공정표에서_경고된다(): void

@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
 use App\Services\Push\ChatPushNotifier;
 use App\Support\AccessPolicy;
+use App\Support\AiAssistantBudget;
 use App\Support\PersonalAppAccess;
 use App\Support\SiteClock;
 use Illuminate\Database\Eloquent\Builder;
@@ -180,6 +181,9 @@ class CommunicationService
             ->active()
             ->get();
 
+        // A personal assistant never inherits a site's participants, even when passed explicitly.
+        $rooms = $rooms->reject(fn (CommunicationRoom $room): bool => $room->type === CommunicationRoom::TYPE_ASSISTANT);
+
         if ($rooms->isEmpty()) {
             return;
         }
@@ -199,6 +203,9 @@ class CommunicationService
     public function ensureRoomMember(CommunicationRoom $room, Employee $employee, string $role = 'member'): CommunicationRoomMember
     {
         $employee->loadMissing('user');
+        if ($room->type === CommunicationRoom::TYPE_ASSISTANT) {
+            abort_unless($employee->user && $this->canAccessRoom($employee->user, $room), 403);
+        }
 
         return CommunicationRoomMember::query()->updateOrCreate(
             [
@@ -235,6 +242,11 @@ class CommunicationService
     public function roomQueryForUser(User $user): Builder
     {
         $query = CommunicationRoom::query()->active();
+        // Membership rows alone must never expose another person's private AI history.
+        $companyId = app(AiAssistantBudget::class)->companyId($user);
+        $query->where(fn (Builder $rooms) => $rooms->where('type', '!=', CommunicationRoom::TYPE_ASSISTANT)
+            ->orWhere(fn (Builder $personal) => $personal->where('type', CommunicationRoom::TYPE_ASSISTANT)
+                ->where('created_by_id', $user->id)->where('company_id', $companyId ?: 0)));
 
         // 1:1 · 그룹방 · 주제방은 명단에 있어야 목록에 보인다 — 관리자라도 같다.
         // (1:1 · 그룹방은 비공개라서, 주제방은 "골라 들어가는 방" 이라서.)
@@ -278,6 +290,13 @@ class CommunicationService
             || ($user->employee_id && (! $user->employee || $user->employee->employment_status !== 'active'))
             || ! AccessPolicy::canSeeCompany($user, $room->company_id)) {
             return false;
+        }
+
+        // This is a private account workspace, not a room that role/membership can grant access to.
+        if ($room->type === CommunicationRoom::TYPE_ASSISTANT) {
+            return (int) $room->created_by_id === (int) $user->id
+                && (int) $room->company_id > 0
+                && app(AiAssistantBudget::class)->companyId($user) === (int) $room->company_id;
         }
 
         // 1:1 · 그룹방은 역할·범위를 보지 않는다 — 명단에 있는 사람만 들어간다.
@@ -1142,6 +1161,9 @@ class CommunicationService
      */
     public function inviteCandidates(User $inviter, CommunicationRoom $room, ?string $search = null): Collection
     {
+        if (! $this->canInvite($inviter, $room)) {
+            return collect();
+        }
         $inside = $room->activeMembers()->whereNotNull('employee_id')->pluck('employee_id');
 
         return $this->reachablePeopleQuery($inviter)
@@ -1160,7 +1182,8 @@ class CommunicationService
 
     public function canManageRoom(?User $user, CommunicationRoom $room): bool
     {
-        if (! $user || $room->type === CommunicationRoom::TYPE_DIRECT || ! $this->canAccessRoom($user, $room)) {
+        if (! $user || in_array($room->type, [CommunicationRoom::TYPE_DIRECT, CommunicationRoom::TYPE_ASSISTANT], true)
+            || ! $this->canAccessRoom($user, $room)) {
             return false;
         }
 
@@ -1205,6 +1228,10 @@ class CommunicationService
     /** 방 명단에 넣는다 — 직원이면 직원으로, 직원 기록이 없는 관리자 계정이면 계정으로. */
     public function addMember(CommunicationRoom $room, User $user, string $role = 'member'): CommunicationRoomMember
     {
+        if ($room->type === CommunicationRoom::TYPE_ASSISTANT) {
+            abort_unless($this->canAccessRoom($user, $room), 403);
+        }
+
         return $user->employee
             ? $this->ensureRoomMember($room, $user->employee, $role)
             : CommunicationRoomMember::query()->updateOrCreate(
