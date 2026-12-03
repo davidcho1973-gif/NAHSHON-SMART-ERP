@@ -1429,7 +1429,7 @@ class CommunicationService
             ->update(['read_at' => Carbon::now()]);
 
         $membership = $this->membershipForUser($room, $user)->first();
-        if ($membership) {
+        if ($membership && $latestMessageId !== null) {
             // A delayed older-window response must never rewind another tab's
             // read position. Keep the comparison and write atomic in the DB.
             $this->membershipForUser($room, $user)
@@ -1438,7 +1438,7 @@ class CommunicationService
                     'last_read_message_id' => $latestMessageId,
                     'last_read_at' => Carbon::now(),
                 ]);
-        } elseif ($user->employee_id) {
+        } elseif (! $membership && $user->employee_id) {
             CommunicationRoomMember::query()->updateOrCreate(
                 [
                     'communication_room_id' => $room->id,

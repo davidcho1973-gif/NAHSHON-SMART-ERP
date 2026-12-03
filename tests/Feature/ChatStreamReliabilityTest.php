@@ -198,4 +198,22 @@ class ChatStreamReliabilityTest extends TestCase
             $this->assertContains($latest->id, array_column($next['messages'], 'id'));
         }
     }
+
+    public function test_entering_an_empty_room_clears_its_invitation_after_the_stream_loads(): void
+    {
+        $invite = CommunicationNotification::create(['user_id' => $this->viewer->id, 'employee_id' => $this->viewer->employee_id,
+            'communication_room_id' => $this->room->id, 'type' => 'invite', 'title' => 'Invitation']);
+        $this->get(route('communication.show', ['room' => $this->room]))->assertOk();
+        $this->assertNull($invite->fresh()->read_at);
+        $this->assertSame([], $this->poll()['messages']);
+        $this->assertNotNull($invite->fresh()->read_at);
+        $this->assertNull($this->room->members()->first()->last_read_message_id);
+    }
+
+    public function test_marking_an_empty_room_read_is_a_valid_no_message_operation(): void
+    {
+        app(CommunicationService::class)->markRoomRead($this->viewer, $this->room);
+        $this->assertNull($this->room->members()->first()->last_read_message_id);
+        $this->assertDatabaseCount('communication_message_reads', 0);
+    }
 }

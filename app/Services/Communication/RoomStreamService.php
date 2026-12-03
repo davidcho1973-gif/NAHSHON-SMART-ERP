@@ -99,7 +99,7 @@ class RoomStreamService
 
         // 받아 간 순간 읽은 것으로 친다 — 화면에 떠 있는데 안 읽음으로 남으면
         // 미읽음 숫자가 영원히 줄지 않는다.
-        if ($messages->isNotEmpty()) {
+        if ($messages->isNotEmpty() || $afterId <= 0) {
             $this->communication->markRoomRead($user, $room, (int) $messages->max('id'));
         }
 
