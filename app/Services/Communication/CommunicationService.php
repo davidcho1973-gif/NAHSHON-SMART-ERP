@@ -242,12 +242,11 @@ class CommunicationService
     /** List visibility is personal; it must never change access, membership or notifications. */
     public function visibleRoomQueryForUser(User $user): Builder
     {
-        return $this->roomQueryForUser($user)->whereDoesntHave('members', function (Builder $members) use ($user): void {
-            $this->applyMemberIdentity($members, $user);
-            $members->whereNotNull('hidden_through_message_id')->whereNotExists(function ($messages): void {
+        return $this->roomQueryForUser($user)->whereDoesntHave('listPreferences', function (Builder $preferences) use ($user): void {
+            $preferences->where('user_id', $user->id)->whereNotExists(function ($messages): void {
                 $messages->selectRaw('1')->from('communication_messages')
-                    ->whereColumn('communication_messages.communication_room_id', 'communication_room_members.communication_room_id')
-                    ->whereColumn('communication_messages.id', '>', 'communication_room_members.hidden_through_message_id')
+                    ->whereColumn('communication_messages.communication_room_id', 'communication_room_list_preferences.communication_room_id')
+                    ->whereColumn('communication_messages.id', '>', 'communication_room_list_preferences.hidden_through_message_id')
                     ->where('communication_messages.status', 'active');
             });
         });
@@ -259,14 +258,11 @@ class CommunicationService
             return false;
         }
 
-        if (! $this->membershipForUser($room, $user)->exists()) {
-            $this->addMember($room, $user);
-        }
-
         // Include removed messages in the watermark; a repeated delete remains idempotent.
-        $this->membershipForUser($room, $user)->update([
-            'hidden_through_message_id' => (int) ($room->messages()->max('id') ?? 0),
-        ]);
+        $room->listPreferences()->updateOrCreate(
+            ['user_id' => $user->id],
+            ['hidden_through_message_id' => (int) ($room->messages()->max('id') ?? 0)],
+        );
 
         return true;
     }
@@ -274,8 +270,7 @@ class CommunicationService
     public function restoreRoomForUser(User $user, CommunicationRoom $room): void
     {
         abort_unless($this->canAccessRoom($user, $room), 403);
-        $this->membershipForUser($room, $user)->whereNotNull('hidden_through_message_id')
-            ->update(['hidden_through_message_id' => null]);
+        $room->listPreferences()->where('user_id', $user->id)->delete();
     }
 
     public function roomQueryForUser(User $user): Builder

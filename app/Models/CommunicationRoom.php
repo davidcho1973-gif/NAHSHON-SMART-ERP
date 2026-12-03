@@ -146,6 +146,11 @@ class CommunicationRoom extends Model
         return $this->hasMany(CommunicationRoomMember::class);
     }
 
+    public function listPreferences(): HasMany
+    {
+        return $this->hasMany(CommunicationRoomListPreference::class);
+    }
+
     public function activeMembers(): HasMany
     {
         return $this->members()->where('status', 'active');

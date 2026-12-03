@@ -328,13 +328,33 @@ class ChatRoomManagementTest extends TestCase
                 'company_id' => $this->company->id, 'type' => $type, 'name' => 'Private',
                 'created_by_id' => $other->id, 'status' => 'active',
             ]);
-            $member = $service->addMember($room, $other, 'owner');
+            $service->addMember($room, $other, 'owner');
             $this->actingAsPersonalAppUser($me)->delete(route('communication.room.hide', $room), ['user_id' => $other->id])->assertForbidden();
-            $this->assertNull($member->fresh()->hidden_through_message_id);
+            $this->assertSame(0, $room->listPreferences()->count());
         }
         $room = $service->directRoomFor($me->employee, $other->employee);
         $this->delete(route('communication.room.hide', $room), ['user_id' => $other->id])->assertRedirect();
         $this->assertTrue($service->roomsForUser($other)->contains('id', $room->id));
+    }
+
+    public function test_hiding_a_scope_visible_room_does_not_create_membership_or_persist_access_after_scope_changes(): void
+    {
+        $manager = User::factory()->create([
+            'employee_id' => null, 'access_role' => 'site_manager', 'access_scope' => 'site',
+            'allowed_site_id' => $this->site->id, 'account_status' => 'active',
+        ]);
+        $room = CommunicationRoom::create([
+            'company_id' => $this->company->id, 'site_id' => $this->site->id,
+            'type' => CommunicationRoom::TYPE_SITE_CHAT, 'name' => 'Scope visible room', 'status' => 'active',
+        ]);
+        $service = app(CommunicationService::class);
+        $this->assertTrue($service->roomsForUser($manager)->contains('id', $room->id));
+        $this->actingAsPersonalAppUser($manager)->delete(route('communication.room.hide', $room))->assertRedirect();
+        $this->assertFalse($service->roomsForUser($manager)->contains('id', $room->id));
+        $this->assertSame(0, $room->members()->count(), 'List preference must never create a participant or notification recipient.');
+        $manager->update(['access_scope' => 'self', 'allowed_site_id' => null]);
+        $this->assertFalse($service->canAccessRoom($manager, $room));
+        $this->get(route('communication.show', $room))->assertForbidden();
     }
 
     public function test_a_manager_cannot_delete_another_companys_private_room(): void
