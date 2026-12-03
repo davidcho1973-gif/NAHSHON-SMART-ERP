@@ -47,3 +47,15 @@
 .chat-upload-quality input{width:auto;margin:0}
 .file-cloud{display:inline-block;font-size:11px;color:#64748b;padding:3px 5px}
 .file-retry{border:0;background:transparent;color:#8b3b16;font-size:11px;padding:6px;cursor:pointer}
+
+/* The private AI workspace is separate from employee chat, while reusing secure transport. */
+.chat-messenger.unified-ai .field-shell{margin-left:78px;width:calc(100% - 78px)}
+.chat-messenger.unified-ai .composer{left:78px;width:calc(100% - 78px)}
+.unified-ai .chat-room-header-actions,.unified-ai .pinbar{display:none!important}
+.unified-ai .unified-subtitle{font-size:12px;color:#7b8799;margin-top:5px}
+.unified-ai #thread{max-width:960px;margin:0 auto;width:100%;box-sizing:border-box}
+.unified-ai .unified-answer{padding:22px 0 30px;line-height:1.85;font-size:15px;overflow-wrap:anywhere}
+.unified-answer-label{font-size:12px;color:#5b63d9;font-weight:700;margin-bottom:10px}
+.unified-ai .composer form{max-width:876px;margin:0 auto}
+.unified-ai .row.mine .bubble{border-radius:18px;background:#eceeff;color:#23304d}
+@media(max-width:820px){.chat-messenger.unified-ai .field-shell{margin-left:0;width:100%}.chat-messenger.unified-ai .composer{left:0;width:100%}.unified-ai #thread{padding:22px 18px}.unified-ai .unified-answer{font-size:15px}}

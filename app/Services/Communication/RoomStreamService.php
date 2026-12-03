@@ -221,7 +221,8 @@ class RoomStreamService
         return CommunicationMessage::query()
             ->with(['senderEmployee', 'senderUser', 'files', 'room', 'reactions.employee:id,name', 'reactions.user:id,name'])
             // 원글 아래 "답글 N개" — 지운 답글은 세지 않는다.
-            ->withCount(['replies as reply_count' => fn ($q) => $q->where('status', 'active')->whereNull('removed_at')])
+            ->withCount(['replies as reply_count' => fn ($q) => $q->where('status', 'active')->whereNull('removed_at')
+                ->when($room->type !== CommunicationRoom::TYPE_ASSISTANT, fn ($q) => $q->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]))])
             ->where('communication_room_id', $room->id)
             ->active();
     }
@@ -336,6 +337,7 @@ class RoomStreamService
             'id' => (int) $message->id,
             'parentId' => $message->parent_id ? (int) $message->parent_id : null,
             'kind' => (string) $message->kind,
+            'assistantAnswer' => ($message->payload['bot'] ?? null) === ChatAssistant::BOT_MARKER,
             'title' => $removed ? null : $message->title,
             'body' => $message->visibleBody(),
             'sources' => $removed ? [] : $this->assistantSources($message),

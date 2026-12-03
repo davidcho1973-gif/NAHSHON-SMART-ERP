@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Communication\ChatAssistant;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -159,6 +160,13 @@ class CommunicationRoom extends Model
     public function messages(): HasMany
     {
         return $this->hasMany(CommunicationMessage::class)->orderBy('sent_at')->orderBy('id');
+    }
+
+    /** Employee list previews never surface legacy assistant cards. */
+    public function latestConversationMessage(): HasOne
+    {
+        return $this->hasOne(CommunicationMessage::class)->ofMany(['sent_at' => 'max', 'id' => 'max'],
+            fn ($query) => $query->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]));
     }
 
     public function latestMessage(): HasOne

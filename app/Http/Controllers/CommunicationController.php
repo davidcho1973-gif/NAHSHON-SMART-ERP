@@ -11,7 +11,6 @@ use App\Models\CommunicationRoom;
 use App\Models\CommunicationRoomMember;
 use App\Models\Employee;
 use App\Services\Admin\CommunicationAdminService;
-use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\CommunicationService;
 use App\Services\Communication\MessageSearch;
@@ -248,10 +247,14 @@ class CommunicationController extends Controller
         return $room->name;
     }
 
-    public function show(Request $request, CommunicationRoom $room): View
+    public function show(Request $request, CommunicationRoom $room): View|RedirectResponse
     {
         $user = $request->user();
         abort_unless($this->communicationService->canAccessRoom($user, $room), 403);
+        // Old AI-room links remain valid, but the canonical interface is the unified workspace.
+        if ($room->type === CommunicationRoom::TYPE_ASSISTANT && ! $request->routeIs('communication.assistant')) {
+            return redirect()->route('communication.assistant', ['focus' => max(0, $request->integer('focus'))]);
+        }
         $this->communicationService->restoreRoomForUser($user, $room);
 
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
@@ -267,7 +270,7 @@ class CommunicationController extends Controller
             'rooms' => $rooms,
             'roomLabels' => $roomLabels,
             'unreadCounts' => $this->communicationService->unreadCountsForUser($user),
-            'roomLabel' => $this->roomLabel($room, $user),
+            'roomLabel' => $room->type === CommunicationRoom::TYPE_ASSISTANT ? __('통합 물어보기') : $this->roomLabel($room, $user),
             'membersCount' => $room->activeMembers()->count(),
             'canPostTopLevel' => $this->communicationService->canPost($user, $room),
             'canManageRoom' => $this->communicationService->canManageRoom($user, $room),
@@ -280,9 +283,8 @@ class CommunicationController extends Controller
             'canEditAbout' => $this->communicationService->canEditAbout($user, $room),
             // 활동함에서 눌러 들어온 글 — 처음 그릴 때 그 글 주변을 보여 준다.
             'focusId' => max(0, (int) $request->integer('focus')),
-            // 열쇠가 없는 배포에서는 [AI] 버튼을 아예 만들지 않는다 —
-            // 눌러도 아무 일 없는 버튼이 가장 나쁘다.
-            'aiAvailable' => app(ChatAssistant::class)->available(),
+            // Reuse authenticated transport with a separate, uncluttered AI presentation.
+            'isUnifiedAi' => $room->type === CommunicationRoom::TYPE_ASSISTANT,
             'driveFolderName' => ChatAttachmentService::shouldFileToHub($room)
                 ? ChatDriveDestination::where('company_id', $room->company_id)->where('enabled', true)->latest('id')->value('folder_name') : null,
         ]);
