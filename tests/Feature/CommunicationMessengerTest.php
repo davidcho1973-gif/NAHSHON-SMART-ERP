@@ -83,6 +83,70 @@ class CommunicationMessengerTest extends TestCase
         $response->assertDontSee('TX-01', false);
     }
 
+    public function test_foreground_feed_baselines_history_and_delivers_new_invites_and_messages_once(): void
+    {
+        $room = $this->communicationService->ensureSiteRooms($this->site)['chat'];
+        $this->communicationService->addMember($room, $this->foremanUser);
+        $old = CommunicationMessage::query()->create(['communication_room_id' => $room->id,
+            'kind' => 'message', 'body' => 'Old history', 'status' => 'active', 'sent_at' => now()]);
+        $this->actingAsPersonalAppUser($this->foremanUser);
+        $baseline = $this->getJson(route('communication.notifications.poll'))->assertOk()
+            ->assertJsonPath('items', [])->json();
+        $this->assertSame($old->id, $baseline['messageCursor']);
+        auth()->logout();
+        $message = CommunicationMessage::query()->create(['communication_room_id' => $room->id,
+            'kind' => 'message', 'body' => 'New delivery', 'status' => 'active', 'sent_at' => now()]);
+        $invite = CommunicationNotification::query()->create(['employee_id' => $this->employee->id,
+            'communication_room_id' => $room->id, 'type' => 'invite', 'title' => 'Inviter', 'body' => $room->name]);
+        $this->actingAsPersonalAppUser($this->foremanUser);
+        $url = route('communication.notifications.poll', ['message' => $baseline['messageCursor'], 'invite' => $baseline['inviteCursor']]);
+        $next = $this->getJson($url)->assertOk()->assertJsonCount(2, 'items')
+            ->assertJsonPath('items.0.id', 'message:'.$message->id)
+            ->assertJsonPath('items.1.id', 'invite:'.$invite->id)->json();
+        $this->getJson(route('communication.notifications.poll', ['message' => $next['messageCursor'], 'invite' => $next['inviteCursor']]))
+            ->assertOk()->assertJsonPath('items', []);
+        $this->assertNull($invite->fresh()->read_at);
+    }
+
+    public function test_foreground_feed_respects_membership_room_mute_and_sender_identity(): void
+    {
+        $room = $this->communicationService->ensureSiteRooms($this->site)['chat'];
+        $member = $this->communicationService->addMember($room, $this->foremanUser);
+        $message = CommunicationMessage::query()->create(['communication_room_id' => $room->id,
+            'kind' => 'message', 'body' => 'Private delivery', 'status' => 'active', 'sent_at' => now()]);
+        $this->actingAsPersonalAppUser($this->foremanUser);
+        $url = route('communication.notifications.poll', ['message' => 0, 'invite' => 0]);
+        $this->getJson($url)->assertJsonCount(1, 'items');
+        $member->update(['notify_level' => 'none']);
+        $this->getJson($url)->assertJsonPath('items', []);
+        $member->update(['notify_level' => 'mentions']);
+        $this->getJson($url)->assertJsonPath('items', []);
+        CommunicationNotification::query()->create(['employee_id' => $this->employee->id,
+            'communication_room_id' => $room->id, 'communication_message_id' => $message->id, 'type' => 'mention', 'title' => 'Mention']);
+        $this->getJson($url)->assertJsonCount(1, 'items');
+        $message->update(['sender_employee_id' => $this->employee->id]);
+        $this->getJson($url)->assertJsonPath('items', []);
+        $message->update(['sender_employee_id' => null]);
+        $member->update(['status' => 'left']);
+        $this->getJson($url)->assertJsonPath('items', []);
+    }
+
+    public function test_foreground_feed_does_not_expose_other_users_invites_or_removed_messages(): void
+    {
+        $room = $this->communicationService->ensureSiteRooms($this->site)['chat'];
+        $this->communicationService->addMember($room, $this->foremanUser);
+        CommunicationMessage::query()->create(['communication_room_id' => $room->id,
+            'kind' => 'message', 'body' => 'Deleted secret', 'status' => 'active', 'removed_at' => now()]);
+        CommunicationNotification::query()->create(['user_id' => User::factory()->create()->id,
+            'communication_room_id' => $room->id, 'type' => 'invite', 'title' => 'Other invitation']);
+        $this->actingAsPersonalAppUser($this->foremanUser)
+            ->getJson(route('communication.notifications.poll', ['message' => 0, 'invite' => 0]))
+            ->assertOk()->assertJsonPath('items', []);
+        $this->getJson(route('communication.show', $room))->assertOk()
+            ->assertSee('data-chat-camera-input', false)->assertSee('capture="environment"', false)
+            ->assertSee('nahshon-notification-03.wav', false);
+    }
+
     public function test_worker_cannot_read_or_post_messages_even_with_a_verified_login(): void
     {
         $room = $this->communicationService->ensureSiteRooms($this->site)['chat'];

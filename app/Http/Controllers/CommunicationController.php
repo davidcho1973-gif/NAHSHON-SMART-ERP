@@ -87,6 +87,20 @@ class CommunicationController extends Controller
         return redirect()->route('communication.show', ['room' => $room]);
     }
 
+    /** Poll authorized foreground events without marking them read. */
+    public function foregroundNotifications(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'message' => ['nullable', 'integer', 'min:0'],
+            'invite' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        return response()->json($this->communicationService->foregroundNotifications(
+            $request->user(), isset($data['message']) ? (int) $data['message'] : null,
+            isset($data['invite']) ? (int) $data['invite'] : null,
+        ))->header('Cache-Control', 'no-store, private');
+    }
+
     /** Mark the whole notification feed read. */
     public function readNotifications(Request $request): RedirectResponse
     {
