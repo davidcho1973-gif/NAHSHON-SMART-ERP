@@ -61,7 +61,11 @@ test('camera capture appends to existing files, cancellation preserves queue, an
     addEventListener(name,fn){this[name]=fn;},setAttribute(){},append(...items){this.children.push(...items);},
     replaceChildren(){this.children=[];},querySelectorAll(){return [];},click(){this.clicked=true;}});
   const input=element(),camera=element(),button=element(),picked=element(),textInput=element(),form=element();
-  form.querySelector=selector=>selector==='[data-chat-camera-input]'?camera:button;
+  const receiptMode=element(),receiptCamera=element(),receiptFiles=element(),receiptMenu=element();receiptMode.value='0';
+  const controls={'[data-chat-camera-input]':camera,'[data-chat-camera]':button,'[data-receipt-mode]':receiptMode,
+    '[data-receipt-camera-input]':receiptCamera,'[data-receipt-files-input]':receiptFiles,
+    '[data-receipt-camera]':element(),'[data-receipt-files]':element(),'[data-receipt-menu]':receiptMenu};
+  form.querySelector=selector=>controls[selector]||null;
   class DataTransfer {constructor(){this.files=[];this.items={add:file=>this.files.push(file)};}}
   const window={ReceiptPhoto:{prepare:async f=>f},alert(){}};
   const document={createElement:element,createTextNode:text=>text,addEventListener(){}};
@@ -73,4 +77,7 @@ test('camera capture appends to existing files, cancellation preserves queue, an
   camera.files=[photo];camera.change();assert.equal(input.files.length,2);assert.equal(input.files[0],file);assert.equal(camera.value,'');
   camera.files=[];camera.change();assert.equal(input.files.length,2);
   state.lock(true);camera.files=[{...photo,name:'second.jpg'}];camera.change();assert.equal(input.files.length,2);
+  state.lock(false);receiptFiles.files=[];receiptFiles.change();assert.equal(receiptMode.value,'0');
+  receiptFiles.files=[{...photo,name:'receipt.jpg'}];receiptFiles.change();assert.equal(receiptMode.value,'1');assert.equal(input.files.length,3);
+  state.clear();assert.equal(receiptMode.value,'0');
 });

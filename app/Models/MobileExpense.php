@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Services\Finance\ClaimEvidenceService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Validation\ValidationException;
 
 class MobileExpense extends Model
 {
@@ -47,9 +49,15 @@ class MobileExpense extends Model
 
     protected static function booted(): void
     {
+        static::saved(function (MobileExpense $expense): void {
+            if ($expense->wasChanged('status') && preg_match('/^document:(\d+)$/', (string) $expense->source_ref, $match)) {
+                CommunicationMessage::whereIn('id', CommunicationMessageFile::where('intelligent_document_id', $match[1])
+                    ->select('communication_message_id'))->update(['updated_at' => now()]);
+            }
+        });
         static::deleting(function (MobileExpense $expense): void {
-            if (\App\Services\Finance\ClaimEvidenceService::sourceIsProtected('expense', $expense->id)) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['expense' => '기성 증빙으로 연결된 영수증은 삭제할 수 없습니다. 먼저 연결을 검토하세요.']);
+            if (ClaimEvidenceService::sourceIsProtected('expense', $expense->id)) {
+                throw ValidationException::withMessages(['expense' => '기성 증빙으로 연결된 영수증은 삭제할 수 없습니다. 먼저 연결을 검토하세요.']);
             }
         });
     }

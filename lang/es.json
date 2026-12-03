@@ -803,5 +803,20 @@
     "폴더 열기": "Abrir carpeta",
     "Microsoft 공용자료 연결이 취소되었습니다.": "Se canceló la conexión a los archivos compartidos de Microsoft.",
     "공용자료 연결을 완료했습니다. 보관할 폴더를 선택해 주세요.": "Archivos compartidos conectados. Seleccione una carpeta de archivo.",
-    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "No se pudo leer la carpeta. Compruebe la conexión, la ruta y los permisos de acceso."
+    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "No se pudo leer la carpeta. Compruebe la conexión, la ruta y los permisos de acceso.",
+    "영수증 등록": "Registrar recibo",
+    "영수증 촬영": "Fotografiar recibo",
+    "사진·PDF 선택": "Elegir fotos o PDF",
+    "전송하면 OneDrive에 보관하고 ERP 초안으로 등록합니다. 담당자가 확인 후 확정합니다.": "Al enviar, el recibo se guarda en OneDrive y se crea un borrador en ERP para revisión y confirmación.",
+    "검토": "Revisar",
+    "영수증 접수 · AI 분석 → ERP 초안 → 담당자 확인": "Recepción de recibos · Análisis de IA → Borrador ERP → Revisión",
+    "일반 첨부로 변경": "Cambiar a archivo adjunto normal",
+    "ERP 초안 등록 · 담당자 확인 대기": "Borrador ERP creado · Pendiente de revisión",
+    "ERP 승인 완료": "Aprobado en ERP",
+    "ERP 지급 완료": "Pago completado en ERP",
+    "ERP 반려 · 담당자 확인 필요": "Rechazado en ERP · Requiere revisión",
+    "ERP 등록됨": "Registrado en ERP",
+    "영수증 분석 실패 · 담당자 확인 필요": "Error al analizar el recibo · Requiere revisión",
+    "영수증 확인 필요 · 자동 등록 보류": "Se requiere revisar el recibo · Registro automático en espera",
+    "영수증 AI 분석 중": "La IA está analizando el recibo"
 }

@@ -266,6 +266,19 @@
                             <a href="{{ route('communication.attendance-report', $room) }}">확인 현황 / Confirmations</a>
                         </details>
                     @endif
+                    @if(\App\Services\Communication\ChatAttachmentService::shouldFileToHub($room) && $driveFolderName)
+                        <details class="chat-receipt-menu" data-receipt-menu>
+                            <summary>{{ __('영수증 등록') }}</summary>
+                            <div class="chat-receipt-options">
+                                <button type="button" data-receipt-camera>{{ __('영수증 촬영') }}</button>
+                                <button type="button" data-receipt-files>{{ __('사진·PDF 선택') }}</button>
+                                <small>{{ __('전송하면 OneDrive에 보관하고 ERP 초안으로 등록합니다. 담당자가 확인 후 확정합니다.') }}</small>
+                            </div>
+                        </details>
+                        <input type="hidden" name="receipt_intake" value="0" data-receipt-mode>
+                        <input type="file" accept="image/*" capture="environment" hidden data-receipt-camera-input>
+                        <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" multiple hidden data-receipt-files-input>
+                    @endif
                     @if($canPostUrgent)
                         {{-- 긴급은 알림을 꺼 둔 사람에게도 울린다. 그래서 켤 때마다 그 사실을 보여준다. --}}
                         <input type="hidden" name="urgent" id="urgent" value="0">
@@ -491,6 +504,11 @@
         return '<div class="files">' + files.map(function (f) {
             var labels = {verified:'OneDrive 저장됨', queued:'OneDrive 보관 대기', saving:'OneDrive 저장 중', failed:'OneDrive 저장 재시도 필요', paused:'OneDrive 보관 중지'};
             var cloud = f.archiveStatus ? '<span class="file-cloud" role="status" title="' + esc(t(labels[f.archiveStatus] || 'OneDrive 보관 대기')) + '">' + (f.archiveStatus === 'verified' ? '☁ ✓' : f.archiveStatus === 'failed' ? '☁ !' : '☁ …') + '</span>' : '';
+            if (f.receipt) {
+                cloud += '<div class="chat-receipt-status" role="status">' + esc(f.receipt.label) +
+                    (typeof f.receipt.reviewUrl === 'string' && /^\/mobile-expense\/\d+\/edit$/.test(f.receipt.reviewUrl)
+                        ? ' <a href="' + esc(f.receipt.reviewUrl) + '" target="_blank" rel="noopener">' + esc(t('검토')) + ' ↗</a>' : '') + '</div>';
+            }
             var retry = typeof f.retryUrl === 'string' && /^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(f.retryUrl)
                 ? '<button type="button" class="file-retry" data-file-retry="' + esc(f.retryUrl) + '">' + esc(t('다시 시도')) + '</button>' : '';
             if (f.isImage && f.url) {
@@ -571,6 +589,10 @@
         var bubble = '<div class="bubble' + (m.removed ? ' gone' : '') + (m.priority === 'urgent' ? ' urgent' : '') + '">' +
             urgentTag(m) + quoteHtml(m) + bodyHtml(m) + '</div>';
         var body = m.removed ? bubble : bubble + filesHtml(m.files);
+        if (!m.removed && m.files && m.files.length) {
+            // Text and attachments form one column; sibling flex items squeezed text to one letter on phones.
+            body = '<div class="message-content">' + (m.body || m.parentId || m.priority === 'urgent' ? bubble : '') + filesHtml(m.files) + '</div>';
+        }
         var rx = reactionsHtml(m, false) + repliesHtml(m);
 
         if (m.mine) {
@@ -1107,7 +1129,7 @@
                 status.textContent = '인터넷 연결이 없습니다. 작성 내용은 남아 있습니다. 연결 후 다시 전송해 주세요.';
                 status.hidden = false; return;
             }
-            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
+            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=receipt_intake]')?.value, form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
             if (signature !== pendingSignature) { pendingId = crypto.randomUUID(); pendingSignature = signature; }
             var payload = new FormData(form);
             payload.set('client_message_id', pendingId);
