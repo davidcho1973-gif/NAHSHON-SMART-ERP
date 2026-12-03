@@ -55,11 +55,13 @@ class EmailAiInboxController extends Controller
     public function connect(Request $request, MicrosoftMailboxClient $graph): RedirectResponse
     {
         abort_unless($request->user()->account_status === 'active', 403);
+        $shared = $request->boolean('shared_drive') ? $this->sharedDriveConnection($request, (int) $request->query('connection_id')) : null;
         $state = Str::random(64);
         $request->session()->put('microsoft_mail_oauth_state', hash('sha256', $state));
         $request->session()->put('microsoft_mail_archive', $request->boolean('archive'));
+        $request->session()->put('microsoft_mail_shared_connection', $shared?->id);
 
-        return redirect()->away($graph->authorizationUrl($state, $request->boolean('archive')));
+        return redirect()->away($graph->authorizationUrl($state, $request->boolean('archive'), $shared !== null));
     }
 
     public function callback(Request $request, MicrosoftMailboxClient $graph): RedirectResponse
@@ -67,17 +69,35 @@ class EmailAiInboxController extends Controller
         $expected = (string) $request->session()->pull('microsoft_mail_oauth_state');
         $provided = hash('sha256', (string) $request->query('state'));
         abort_unless($expected !== '' && hash_equals($expected, $provided), 419, '이메일 연결 요청이 만료되었습니다. 다시 시작해 주세요.');
+        $archive = (bool) $request->session()->pull('microsoft_mail_archive', false);
+        $sharedId = $request->session()->pull('microsoft_mail_shared_connection');
+        $shared = $sharedId ? $this->sharedDriveConnection($request, (int) $sharedId) : null;
         if ($request->filled('error')) {
+            if ($shared) {
+                return redirect()->route('communication.drive')->with('drive_error', 'Microsoft 공용자료 연결이 취소되었습니다.');
+            }
             return redirect('/?view=email-ai')->with('email_error', (string) $request->query('error_description', 'Microsoft 연결이 취소되었습니다.'));
         }
         $request->validate(['code' => ['required', 'string']]);
-        $archive = (bool) $request->session()->pull('microsoft_mail_archive', false);
-        $token = $graph->exchangeCode((string) $request->query('code'), $archive);
+        $token = $graph->exchangeCode((string) $request->query('code'), $archive, $shared !== null);
         $profile = $graph->profile((string) $token['access_token']);
         $email = mb_strtolower(trim((string) ($profile['mail'] ?? $profile['userPrincipalName'] ?? '')));
         abort_if($email === '', 422, 'Microsoft 계정에서 이메일 주소를 확인하지 못했습니다.');
         $user = $request->user();
         $providerUserId = (string) ($profile['id'] ?? '');
+        if ($shared) {
+            abort_unless($providerUserId !== '' && $shared->provider_user_id === $providerUserId, 422, '선택한 연결 계정과 동일한 Microsoft 계정으로 로그인해 주세요.');
+            abort_unless(in_array('Files.ReadWrite.All', explode(' ', (string) ($token['scope'] ?? '')), true), 422, 'Microsoft 공용자료 권한이 승인되지 않았습니다.');
+            // Incremental consent must not reassign the company, replace mail preferences,
+            // start a mailbox sync, or enable a destination before it is selected.
+            $shared->forceFill([
+                'access_token' => $token['access_token'], 'refresh_token' => $token['refresh_token'] ?? $shared->refresh_token,
+                'token_expires_at' => now()->addSeconds(max(60, (int) ($token['expires_in'] ?? 3600))),
+                'granted_scopes' => $token['scope'], 'status' => 'active', 'last_error' => null, 'last_error_at' => null,
+            ])->save();
+
+            return redirect()->route('communication.drive')->with('drive_notice', '공용자료 연결을 완료했습니다. 보관할 폴더를 선택해 주세요.');
+        }
         if ($archive) {
             $current = MailboxConnection::where('user_id', $user->id)->where('provider', 'microsoft')->first();
             abort_unless($current && $current->provider_user_id === $providerUserId, 422, '이미 연결한 Outlook과 동일한 Microsoft 계정으로 OneDrive를 연결해 주세요.');
@@ -105,6 +125,17 @@ class EmailAiInboxController extends Controller
         if (! $archive) SyncMailboxJob::dispatch($connection->id);
 
         return redirect('/email-ai')->with('email_notice', $archive ? 'OneDrive 연결을 완료했습니다. 원하는 자료만 선택해 저장하세요.' : 'Outlook 연결이 완료되었습니다.');
+    }
+
+    private function sharedDriveConnection(Request $request, int $id): MailboxConnection
+    {
+        $user = $request->user();
+        abort_unless($user->account_status === 'active' && AccessPolicy::canManageSystem($user), 403);
+        $connection = MailboxConnection::where('user_id', $user->id)->where('provider', 'microsoft')->findOrFail($id);
+        abort_unless($connection->company_id && $user->canAccessCompany($connection->company_id)
+            && AccessPolicy::canSeeCompany($user, $connection->company_id), 403);
+
+        return $connection;
     }
 
     public function sync(Request $request, MailboxConnection $connection): JsonResponse
