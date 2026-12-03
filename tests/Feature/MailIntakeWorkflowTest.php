@@ -61,6 +61,39 @@ class MailIntakeWorkflowTest extends TestCase
         Http::assertSent(fn ($request) => $request['redirect_uri'] === $query['redirect_uri']);
     }
 
+    public function test_email_preview_decodes_original_and_only_links_its_own_attachments(): void
+    {
+        $subject = '703K 한글 메일';
+        $encoded = base64_encode(mb_convert_encoding($subject, 'UHC', 'UTF-8'));
+        $raw = "Subject: =?ks_c_5601-1987?B?{$encoded}?=\r\nFrom: sender@example.test\r\nTo: owner@example.test\r\nDate: Fri, 6 Nov 2026 19:01:18 +0000\r\nContent-Type: multipart/mixed; boundary=parts\r\n\r\n--parts\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>실제 본문입니다.</p><script>alert(1)</script><img src=\"https://tracker.example.test/pixel\"><p>&lt;script&gt;표시만&lt;/script&gt;</p>\r\n--parts\r\nContent-Type: text/plain; name=checklist.txt\r\nContent-Disposition: attachment; filename=checklist.txt\r\n\r\nattachment-only-content\r\n--parts--\r\n";
+        $message = app(EmailMessageIngestor::class)->ingest($this->connection,
+            ['id' => 'one', 'conversationId' => 'same-thread', 'subject' => $subject], $raw,
+            [['id' => 'file', 'name' => 'checklist.txt', 'bytes' => 'attachment-only-content']]);
+        $this->ingest('one-other', [['id' => 'other', 'name' => 'other-message.txt', 'bytes' => 'other message attachment']]);
+        $doc = $message->document;
+        $attachment = IntelligentDocument::where('external_id', 'one:file')->sole();
+        $response = $this->actingAs($this->owner)->get(route('document-intelligence.preview', $doc));
+        $response->assertOk()->assertSee($subject)->assertSee('sender@example.test')->assertSee('6 Nov 2026')
+            ->assertSee('실제 본문입니다.')->assertSee('&lt;script&gt;표시만&lt;/script&gt;', false)
+            ->assertSee('checklist.txt')->assertSee(route('document-intelligence.preview', $attachment))
+            ->assertDontSee('other-message.txt')->assertDontSee('alert(1)')->assertDontSee('tracker.example.test')
+            ->assertDontSee('attachment-only-content')->assertDontSee('multipart/mixed');
+        $this->assertStringContainsString("default-src 'none'", $response->headers->get('Content-Security-Policy'));
+        $this->actingAs($this->owner)->get(route('document-intelligence.download', $doc))->assertOk()->assertStreamedContent($raw);
+        $this->actingAs($this->owner)->get(route('document-intelligence.download', $attachment))->assertOk()->assertStreamedContent('attachment-only-content');
+        $other = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $this->actingAs($other)->get(route('document-intelligence.preview', $doc))->assertNotFound();
+        $this->actingAs($other)->get(route('document-intelligence.download', $attachment))->assertNotFound();
+    }
+
+    public function test_malformed_email_shows_download_recovery_without_dumping_raw_mime(): void
+    {
+        $doc = $this->ingest();
+        Storage::disk($doc->disk)->put($doc->file_path, 'malformed-secret-raw');
+        $this->actingAs($this->owner)->get(route('document-intelligence.preview', $doc))
+            ->assertOk()->assertSee('메일 본문을 표시하지 못했습니다')->assertSee('원본 이메일 다운로드')->assertDontSee('malformed-secret-raw');
+    }
+
     public function test_token_expiry_preserves_instant_with_a_different_database_timezone(): void
     {
         \Illuminate\Support\Facades\DB::statement("SET LOCAL TIME ZONE 'UTC'");
