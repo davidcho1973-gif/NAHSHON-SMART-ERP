@@ -19,7 +19,7 @@ class SyncMailboxJob implements ShouldQueue
 
     public function __construct(public int $connectionId)
     {
-        $this->onConnection('document-analysis')->onQueue('documents');
+        $this->onConnection('document-analysis')->onQueue('mail-intake');
     }
 
     public function handle(MailboxSyncService $sync): void

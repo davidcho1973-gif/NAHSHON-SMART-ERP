@@ -53,6 +53,24 @@ class StuckDocumentAnalysisTest extends TestCase
         Queue::assertPushed(AnalyzeIntelligentDocumentJob::class);
     }
 
+    public function test_existing_mail_queue_job_is_not_replaced_by_reaper(): void
+    {
+        Queue::fake();
+        $doc = $this->document('queued', 60);
+        $doc->update(['source' => 'email']);
+        $doc->forceFill(['updated_at' => now()->subHour()])->saveQuietly();
+        $job = new AnalyzeIntelligentDocumentJob($doc->id);
+        \Illuminate\Support\Facades\DB::table('jobs')->insert([
+            'queue' => 'mail-intake', 'payload' => json_encode(['displayName' => AnalyzeIntelligentDocumentJob::class,
+                'data' => ['command' => serialize($job)]]), 'attempts' => 0, 'reserved_at' => null,
+            'available_at' => time(), 'created_at' => time(),
+        ]);
+        $this->artisan('docs:reap-stuck', ['--minutes' => 15])->assertSuccessful();
+        Queue::assertNothingPushed();
+        $this->assertSame('queued', $doc->fresh()->ai_status);
+        $this->assertEmpty($doc->fresh()->ai_payload['stuck_requeues'] ?? null);
+    }
+
     public function test_다시_시도해도_멈추면_실패로_표시해_사용자가_알게_한다(): void
     {
         Queue::fake();

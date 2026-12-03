@@ -16,6 +16,7 @@
       <label>분류<select id="mail-category"></select></label>
       <label>연결 업무<select id="mail-work"><option value="">아직 연결하지 않음</option></select></label>
       <p id="mail-status" role="status"></p>
+      <div id="mail-findings"></div>
       <button class="btn" id="mail-save">수정 저장</button>
       <button class="btn" id="mail-analyze">이 자료만 AI 분석</button>
       <button class="btn primary" id="mail-archive">OneDrive 원본 저장</button>
@@ -67,12 +68,31 @@
     async function choose() {
         documentRecord = thread?.documents.find(d => String(d.id) === field('mail-document').value);
         if (!documentRecord) return;
+        field('summary').textContent = documentRecord.summary || documentRecord.error || '선택한 자료의 분석 결과를 기다리고 있습니다.';
         field('mail-summary').value = documentRecord.summary || '';
         field('mail-project').value = documentRecord.projectId || '';
         field('mail-category').value = documentRecord.category || 'general';
         const archive = documentRecord.archive;
-        field('mail-status').textContent = '분석: ' + documentRecord.status + ' / 회사 분석: ' + (documentRecord.accessLevel === 'private' ? '제외' : '공유 승인')
+        const statuses = {queued:'분석 대기', analyzing:'AI 분석 중', ready:'분석 완료', review_required:'분석 완료 · 내용 확인 필요', failed:'분석 실패'};
+        field('mail-status').textContent = '분석: ' + (statuses[documentRecord.status] || documentRecord.status) + ' / 회사 분석: ' + (documentRecord.accessLevel === 'private' ? '제외' : '공유 승인')
+            + (documentRecord.error ? '\n' + documentRecord.error : '')
+            + (documentRecord.reviewReason ? '\n확인 필요: ' + documentRecord.reviewReason : '')
+            + (documentRecord.model ? '\n분석 모델: ' + documentRecord.model : '')
+            + (documentRecord.analyzedAt ? '\n완료: ' + new Date(documentRecord.analyzedAt).toLocaleString() : '')
             + (archive?.status === 'verified' ? '\nOneDrive 검증 완료: ' + archive.path : '\nOneDrive 저장 미확인');
+        const findings = field('mail-findings'); findings.replaceChildren();
+        [['확인한 사실', documentRecord.keyFacts], ['다음 할 일 제안 · 실행 전 확인', documentRecord.proposedActions]].forEach(([title, values]) => {
+            if (!values || !Object.keys(values).length) return;
+            const heading = document.createElement('h4'), content = document.createElement('pre');
+            heading.textContent = title; content.style.whiteSpace = 'pre-wrap'; content.style.font = 'inherit';
+            content.textContent = (Array.isArray(values) ? values : Object.values(values)).map(value => {
+                if (typeof value === 'string') return '• ' + value;
+                if (!value || typeof value !== 'object') return '';
+                return [['title', '할 일'], ['details', '내용'], ['recommended_action', '제안'], ['source_excerpt', '원문 근거'], ['due_on', '기한']]
+                    .filter(([key]) => typeof value[key] === 'string' && value[key].trim())
+                    .map(([key, label]) => label + ': ' + value[key]).join('\n');
+            }).filter(Boolean).join('\n\n'); findings.append(heading, content);
+        });
         const locked = documentRecord.accessLevel !== 'private';
         ['mail-save', 'mail-analyze'].forEach(id => field(id).disabled = locked);
         await works(); field('mail-work').value = documentRecord.workItemId || '';
@@ -88,7 +108,7 @@
             toast(result.message);
             await openThread(document.querySelector('.thread[data-id="' + selected + '"]'));
         } catch (error) { field('mail-status').textContent = error.message; toast(error.message); }
-        finally { button.disabled = false; }
+        finally { button.disabled = button.id !== 'mail-archive' && documentRecord?.accessLevel !== 'private'; }
     }
     field('mail-save').onclick = function () { action(this, 'review', 'PATCH', {summary:field('mail-summary').value, category:field('mail-category').value,project_id:field('mail-project').value || null,work_item_id:field('mail-work').value || null}); };
     field('mail-analyze').onclick = function () { action(this, 'analyze', 'POST'); };

@@ -98,9 +98,9 @@ class MailIntakeController extends Controller
             $payload['mail_analysis_requested'] = now()->toIso8601String();
             $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
             // Dedicated finite worker consumes only explicitly requested mail jobs; existing stopped queues stay untouched.
-            AnalyzeIntelligentDocumentJob::dispatch($document->id)->onConnection('database')->onQueue('mail-intake')->afterCommit();
+            AnalyzeIntelligentDocumentJob::dispatchDocument($document);
         });
-        return response()->json(['success' => true, 'message' => '개인 분석을 접수했습니다. 약 1분 내 시작하며 결과는 자동 갱신됩니다.', 'status' => 'queued'], 202);
+        return response()->json(['success' => true, 'message' => '개인 분석을 접수했습니다. 대기 중인 작업 순서대로 처리하며 결과는 자동 갱신됩니다.', 'status' => 'queued'], 202);
     }
 
     private function own(Request $request, IntelligentDocument $document): void

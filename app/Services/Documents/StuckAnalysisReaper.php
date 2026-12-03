@@ -54,7 +54,7 @@ class StuckAnalysisReaper
                 if ($attempts < self::MAX_AUTO_REQUEUE) {
                     $payload['stuck_requeues'] = $attempts + 1;
                     $document->update(['ai_status' => 'queued', 'ai_error' => null, 'ai_payload' => $payload]);
-                    AnalyzeIntelligentDocumentJob::dispatch($document->id);
+                    AnalyzeIntelligentDocumentJob::dispatchDocument($document);
 
                     return 'requeued';
                 }
@@ -81,7 +81,7 @@ class StuckAnalysisReaper
     {
         return DB::connection(config('queue.connections.document-analysis.connection'))
             ->table(config('queue.connections.document-analysis.table', 'jobs'))
-            ->whereIn('queue', ['documents', 'default'])
+            ->whereIn('queue', ['documents', 'default', 'mail-intake'])
             ->whereRaw("payload::jsonb->>'displayName' = ?", [AnalyzeIntelligentDocumentJob::class])
             ->whereRaw("payload::jsonb->'data'->>'command' LIKE ?", ['%"documentId";i:'.$documentId.';%'])
             ->exists();
