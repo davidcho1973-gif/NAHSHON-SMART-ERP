@@ -274,9 +274,8 @@
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                         <button class="send" type="submit" id="btn-send">{{ __('전송') }}</button>
                     </div>
-                    <input type="file" name="files[]" id="files" multiple
-                           accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.heic">
-                    <div class="picked" id="picked"></div>
+                    <input type="file" name="files[]" id="files" multiple>
+                    <div class="picked" id="picked" data-archive-folder="{{ $driveFolderName ?? '' }}"></div>
                     <div class="send-status" id="send-status" role="status" hidden></div>
                     <div class="hint" data-mic-status role="status" hidden></div>
                 </form>
@@ -336,8 +335,9 @@
                 <button type="button" class="chat-mic" data-chat-mic="thread-input" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
                 <button class="send" type="submit" id="thread-send">{{ __('전송') }}</button>
             </div>
-            <input type="file" name="files[]" id="thread-files" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.heic">
-            <div class="picked" id="thread-picked"></div>
+            <input type="file" name="files[]" id="thread-files" multiple>
+            <div class="picked" id="thread-picked" data-archive-folder="{{ $driveFolderName ?? '' }}"></div>
+            <div class="send-status" id="thread-send-status" role="status" hidden></div>
             <div class="hint" data-mic-status role="status" hidden></div>
             <label class="broadcast"><input type="checkbox" name="broadcast" value="1" id="thread-broadcast"> {{ __('방에도 보내기') }}</label>
         </form>
@@ -372,10 +372,13 @@
         </div>
     </div>
 
+<script src="{{ asset('js/receipt-photo.js') }}?v={{ filemtime(public_path('js/receipt-photo.js')) }}"></script>
+<script src="{{ asset('js/chat-uploads.js') }}?v={{ filemtime(public_path('js/chat-uploads.js')) }}"></script>
 <script>
     // 화면 안의 글도 서버와 같은 사전을 읽는다. 블레이드는 __(), 여기서는 t().
     // 사전이 두 벌이면 한쪽만 번역되는 사고가 난다.
     const TR = @json(\App\Support\AppLocale::dictionary());
+    window.ChatFileTranslations = TR;
     function t(s) { return (TR && TR[s]) || s; }
 
 /**
@@ -472,11 +475,15 @@
     function filesHtml(files) {
         if (!files || !files.length) return '';
         return '<div class="files">' + files.map(function (f) {
+            var labels = {verified:'OneDrive 저장됨', queued:'OneDrive 보관 대기', saving:'OneDrive 저장 중', failed:'OneDrive 저장 재시도 필요', paused:'OneDrive 보관 중지'};
+            var cloud = f.archiveStatus ? '<span class="file-cloud" role="status" title="' + esc(t(labels[f.archiveStatus] || 'OneDrive 보관 대기')) + '">' + (f.archiveStatus === 'verified' ? '☁ ✓' : f.archiveStatus === 'failed' ? '☁ !' : '☁ …') + '</span>' : '';
+            var retry = typeof f.retryUrl === 'string' && /^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(f.retryUrl)
+                ? '<button type="button" class="file-retry" data-file-retry="' + esc(f.retryUrl) + '">' + esc(t('다시 시도')) + '</button>' : '';
             if (f.isImage && f.url) {
-                return '<a href="' + esc(f.url) + '" target="_blank" rel="noopener"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '" loading="lazy"></a>';
+                return '<div><a href="' + esc(f.url) + '" target="_blank" rel="noopener"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '" loading="lazy"></a>' + cloud + retry + '</div>';
             }
             var open = f.url ? '<a class="filecard" href="' + esc(f.url) + '" target="_blank" rel="noopener">' : '<a class="filecard">';
-            return open + '<span>📎</span><span><span class="nm">' + esc(f.name) + '</span><br><span class="sz">' + esc(f.size) + '</span></span></a>';
+            return '<div>' + open + '<span>📎</span><span><span class="nm">' + esc(f.name) + '</span><br><span class="sz">' + esc(f.size) + '</span></span></a>' + cloud + retry + '</div>';
         }).join('') + '</div>';
     }
 
@@ -1126,11 +1133,7 @@
     /** 입력칸 하나를 꾸린다 — 파일 고르기 · 줄 늘리기 · PC 엔터 보내기 · @ 목록. */
     function wireComposer(form, input, fileBtn, fileInput, picked, pop) {
         fileBtn.addEventListener('click', function () { fileInput.click(); });
-        fileInput.addEventListener('change', function () {
-            var names = Array.prototype.map.call(fileInput.files, function (f) { return f.name; });
-            picked.textContent = names.length ? '📎 ' + names.join(', ') : '';
-            picked.style.display = names.length ? 'block' : 'none';
-        });
+        ChatUploads.bind(form, fileInput, picked, input);
 
         // 줄이 늘면 입력창도 자란다 — 긴 보고를 좁은 칸에 밀어 넣지 않게.
         input.addEventListener('input', function () {
@@ -1173,22 +1176,15 @@
                 status.textContent = '인터넷 연결이 없습니다. 작성 내용은 남아 있습니다. 연결 후 다시 전송해 주세요.';
                 status.hidden = false; return;
             }
-            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
+            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
             if (signature !== pendingSignature) { pendingId = crypto.randomUUID(); pendingSignature = signature; }
             var payload = new FormData(form);
             payload.set('client_message_id', pendingId);
             sending = true; sendButton.disabled = true; body.disabled = true; files.disabled = true;
             sendButton.textContent = '보내는 중'; status.hidden = true;
-            fetch(form.action, {
-                method: 'POST', credentials: 'same-origin',
-                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token }, body: payload
-            }).then(async function (response) {
-                var data = await response.json().catch(function () { return {}; });
-                if (!response.ok || data.success !== true || !Number.isInteger(data.id) || data.id < 1) throw new Error(data.message || (response.status === 419 ? '접속이 만료되었습니다. 작성 내용을 복사한 뒤 다시 로그인해 주세요.' : '전송을 확인하지 못했습니다. 다시 전송해 주세요.'));
-                return data;
-            }).then(function () {
+            ChatUploads.send(form, payload, token, status).then(function () {
                 body.value = ''; body.style.height = 'auto'; files.value = '';
-                document.getElementById('picked').style.display = 'none';
+                ChatUploads.clear(form); status.hidden = true;
                 try { sessionStorage.removeItem(draftKey); } catch (_) {}
                 pendingId = null; pendingSignature = null;
                 var urgent = document.getElementById('urgent');
@@ -1241,32 +1237,23 @@
         if (!threadInput.value.trim() && !threadFiles.files.length) return;
         var send = document.getElementById('thread-send');
         if (send.disabled) return;
-        var signature = JSON.stringify([openThreadId, threadInput.value, Array.from(threadFiles.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), document.getElementById('thread-broadcast').checked]);
+        var signature = JSON.stringify([openThreadId, threadInput.value, Array.from(threadFiles.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(threadForm), document.getElementById('thread-broadcast').checked]);
         if (signature !== threadSignature) { threadPendingId = crypto.randomUUID(); threadSignature = signature; }
         var threadPayload = new FormData(threadForm);
         threadPayload.set('client_message_id', threadPendingId);
         send.disabled = true; threadInput.disabled = true; threadFiles.disabled = true;
-        fetch(threadForm.action, {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': token },
-            body: threadPayload
-        }).then(async function (r) {
-                var data = await r.json().catch(function () { return {}; });
-                if (!r.ok || data.success !== true || !Number.isInteger(data.id) || data.id < 1) throw new Error('답글 전송을 확인하지 못했습니다. 입력 내용을 확인하고 다시 전송해 주세요.');
-                return data;
-            })
+        ChatUploads.send(threadForm, threadPayload, token, document.getElementById('thread-send-status'))
             .then(function () {
                 threadPendingId = null; threadSignature = null;
                 threadInput.value = '';
                 threadInput.style.height = 'auto';
                 threadFiles.value = '';
-                document.getElementById('thread-picked').style.display = 'none';
+                ChatUploads.clear(threadForm); document.getElementById('thread-send-status').hidden = true;
                 document.getElementById('thread-broadcast').checked = false;
                 loadThread(openThreadId);
                 poll();
             })
-            .catch(function () { alert(t('답글을 보내지 못했습니다.')); })
+            .catch(function (error) { var status = document.getElementById('thread-send-status'); status.textContent = error.message + ' 입력 내용과 첨부파일은 유지됩니다.'; status.hidden = false; })
             .finally(function () { send.disabled = false; threadInput.disabled = false; threadFiles.disabled = false; });
     });
     document.getElementById('thread-close').addEventListener('click', closeSheets);

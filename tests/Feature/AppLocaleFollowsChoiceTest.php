@@ -250,6 +250,7 @@ class AppLocaleFollowsChoiceTest extends TestCase
         'communication/activity',
         'communication/browse',
         'communication/index',
+        'communication/drive',
         'communication/partials/rail',
         'communication/partials/sidebar',
         'communication/search',

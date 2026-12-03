@@ -1,0 +1,248 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\AnalyzeIntelligentDocumentJob;
+use App\Jobs\ArchiveChatAttachmentJob;
+use App\Jobs\ProcessChatAttachmentJob;
+use App\Models\ChatDriveDestination;
+use App\Models\CommunicationMessage;
+use App\Models\CommunicationMessageFile;
+use App\Models\CommunicationRoom;
+use App\Models\Company;
+use App\Models\IntelligentDocument;
+use App\Models\MailboxConnection;
+use App\Models\User;
+use App\Services\Communication\ChatAttachmentService;
+use App\Services\Communication\ChatDriveArchive;
+use App\Services\Documents\DocumentIntake;
+use App\Services\Documents\DocumentIntelligenceAnalyzer;
+use App\Services\Mail\MailAiModelPolicy;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class ChatDriveArchiveTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $owner;
+
+    private Company $company;
+
+    private MailboxConnection $connection;
+
+    private ChatDriveDestination $destination;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+        Storage::fake('local');
+        config(['document-intelligence.disk' => 'local']);
+        Http::preventStrayRequests();
+        $this->company = Company::create(['name' => 'Chat Drive', 'code' => 'DRIVE', 'status' => 'active']);
+        $this->owner = User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']);
+        $this->connection = MailboxConnection::create(['user_id' => $this->owner->id, 'company_id' => $this->company->id,
+            'provider' => 'microsoft', 'email' => 'owner@example.com', 'status' => 'active', 'granted_scopes' => 'Files.ReadWrite',
+            'access_token' => 'fake-test-only', 'token_expires_at' => now()->addHour()]);
+        $this->destination = ChatDriveDestination::create(['company_id' => $this->company->id, 'mailbox_connection_id' => $this->connection->id,
+            'created_by' => $this->owner->id, 'drive_id' => 'drive', 'folder_id' => 'shared', 'folder_name' => '회사 공용', 'enabled' => true]);
+    }
+
+    private function file(string $type = 'company'): CommunicationMessageFile
+    {
+        $room = CommunicationRoom::create(['company_id' => $this->company->id, 'type' => $type, 'name' => 'Company', 'status' => 'active']);
+        $message = CommunicationMessage::create(['communication_room_id' => $room->id, 'company_id' => $this->company->id,
+            'sender_user_id' => $this->owner->id, 'body' => 'file', 'kind' => 'message', 'status' => 'active']);
+
+        return app(ChatAttachmentService::class)->attach($message, UploadedFile::fake()->createWithContent('receipt.pdf', 'original receipt bytes'), $this->owner);
+    }
+
+    private function document(CommunicationMessageFile $file, string $status = 'ready'): IntelligentDocument
+    {
+        $document = IntelligentDocument::create(['uuid' => Str::uuid(), 'company_id' => $this->company->id, 'source' => 'chat',
+            'disk' => 'local', 'file_path' => $file->path, 'original_file_name' => $file->original_name,
+            'stored_file_name' => $file->original_name, 'extension' => 'pdf', 'mime_type' => 'application/pdf',
+            'sha256' => hash('sha256', 'original receipt bytes'), 'ai_status' => $status,
+            'document_type' => 'receipt', 'document_date' => '2026-11-30', 'category' => 'finance']);
+        $file->update(['intelligent_document_id' => $document->id]);
+        $file->unsetRelation('document');
+
+        return $document;
+    }
+
+    private function graph(string $remoteBytes = 'original receipt bytes'): void
+    {
+        $folder = 0;
+        Http::fake(function ($request) use (&$folder, $remoteBytes) {
+            if (str_ends_with($request->url(), '/content') && $request->method() === 'GET') {
+                return Http::response($remoteBytes, 200);
+            }
+            if ($request->method() === 'PUT') {
+                return Http::response(['id' => 'archived', 'size' => strlen($remoteBytes)], 201);
+            }
+            if ($request->method() === 'POST') {
+                return Http::response(['id' => 'folder-'.++$folder, 'folder' => new \stdClass], 201);
+            }
+
+            return Http::response([], 404);
+        });
+    }
+
+    public function test_send_snapshots_destination_and_defers_intake_without_graph_or_ai_calls(): void
+    {
+        $file = $this->file();
+        $this->assertSame($this->destination->id, $file->chat_drive_destination_id);
+        $this->assertNull($file->intelligent_document_id);
+        Queue::assertPushed(ProcessChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id && $job->queue === 'chat-files');
+        Http::assertNothingSent();
+    }
+
+    public function test_receipt_is_filed_by_date_and_verified_from_remote_bytes_once(): void
+    {
+        $file = $this->file();
+        $this->document($file);
+        $this->graph();
+        $archive = app(ChatDriveArchive::class);
+        $archive->store($file);
+        $this->assertSame('verified', $file->fresh()->cloud_archive['status']);
+        $this->assertSame(['회사공통', '영수증·청구서', '2026', '11'], $file->cloud_archive['segments']);
+        $this->assertSame(hash('sha256', 'original receipt bytes'), $file->cloud_archive['sha256']);
+        $count = count(Http::recorded());
+        $archive->store($file->fresh());
+        $this->assertCount($count, Http::recorded(), 'A verified retry must not upload another copy.');
+        Http::assertSent(fn ($request) => $request->method() === 'PUT' && $request->body() === 'original receipt bytes');
+    }
+
+    public function test_private_rooms_never_enter_the_company_archive_even_with_a_forged_destination(): void
+    {
+        foreach (CommunicationRoom::MEMBERS_ONLY as $type) {
+            $file = $this->file($type);
+            $this->assertNull($file->chat_drive_destination_id);
+            $file->update(['chat_drive_destination_id' => $this->destination->id]);
+            app(ChatDriveArchive::class)->store($file);
+            $this->assertSame('paused', $file->fresh()->cloud_archive['status']);
+        }
+        Queue::assertNotPushed(ProcessChatAttachmentJob::class);
+        Http::assertNothingSent();
+    }
+
+    public function test_uncertain_receipt_goes_to_review_and_never_guesses_the_receipt_date(): void
+    {
+        $file = $this->file();
+        $this->document($file, 'review_required');
+        $this->assertSame(['회사공통', '확인필요', $file->created_at->format('Y'), $file->created_at->format('m')], app(ChatDriveArchive::class)->segments($file));
+    }
+
+    public function test_analysis_completion_queues_archiving_without_running_graph_inside_analysis(): void
+    {
+        $file = $this->file();
+        $document = $this->document($file, 'queued');
+        ChatDriveArchive::queueWhenReady($file);
+        Queue::assertNotPushed(ArchiveChatAttachmentJob::class);
+        $document->update(['ai_status' => 'ready']);
+        Queue::assertPushed(ArchiveChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id);
+        Http::assertNothingSent();
+    }
+
+    public function test_disabling_or_changing_company_stops_queued_external_uploads(): void
+    {
+        $file = $this->file();
+        $this->destination->update(['enabled' => false]);
+        app(ChatDriveArchive::class)->store($file);
+        $this->assertSame('paused', $file->cloud_archive['status']);
+        $this->destination->update(['enabled' => true]);
+        $other = Company::create(['name' => 'Other', 'code' => 'OTHER']);
+        $file->message->room->update(['company_id' => $other->id]);
+        app(ChatDriveArchive::class)->store($file->fresh());
+        Http::assertNothingSent();
+    }
+
+    public function test_bad_remote_checksum_is_never_reported_as_saved_and_keeps_original(): void
+    {
+        $file = $this->file();
+        $this->document($file);
+        $this->graph('wrong bytes');
+        try {
+            app(ChatDriveArchive::class)->store($file);
+            $this->fail('Expected checksum mismatch');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('checksum', $e->getMessage());
+        }
+        $this->assertNotSame('verified', $file->fresh()->cloud_archive['status']);
+        $this->assertSame('original receipt bytes', Storage::disk('local')->get($file->path));
+        $job = new ArchiveChatAttachmentJob($file->id);
+        $job->failed(new \RuntimeException('secret provider URL'));
+        $this->assertSame($file->cloud_archive['segments'], $file->fresh()->cloud_archive['segments']);
+        $this->assertStringNotContainsString('secret', json_encode($file->fresh()->cloud_archive));
+    }
+
+    public function test_nonadmin_cannot_configure_destination_and_admin_cannot_use_someone_elses_connection(): void
+    {
+        $other = User::factory()->create(['access_role' => 'foreman', 'account_status' => 'active']);
+        $this->actingAsPersonalAppUser($other)->getJson(route('communication.drive.folders', ['connection_id' => $this->connection->id]))->assertForbidden();
+        $other->update(['access_role' => 'super_admin']);
+        $this->actingAsPersonalAppUser($other)->getJson(route('communication.drive.folders', ['connection_id' => $this->connection->id]))->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    public function test_setting_up_a_folder_creates_structure_without_changing_sharing_and_is_idempotent(): void
+    {
+        Http::fake(function ($request) {
+            if (str_ends_with($request->url(), '/items/new-shared')) {
+                return Http::response(['id' => 'new-shared', 'name' => '나손 직원자료', 'folder' => new \stdClass]);
+            }
+            if ($request->method() === 'POST') {
+                return Http::response(['id' => 'child', 'folder' => new \stdClass], 201);
+            }
+
+            return Http::response([], 404);
+        });
+        $payload = ['connection_id' => $this->connection->id, 'drive_id' => 'drive', 'folder_id' => 'new-shared'];
+        for ($i = 0; $i < 2; $i++) {
+            $this->actingAsPersonalAppUser($this->owner)->postJson(route('communication.drive.store'), $payload)->assertOk()->assertJsonPath('success', true);
+        }
+        $this->assertSame(1, ChatDriveDestination::where('enabled', true)->count());
+        $this->assertSame(2, ChatDriveDestination::count());
+        $this->assertFalse($this->destination->fresh()->enabled);
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/permissions') || str_contains($request->url(), '/invite'));
+    }
+
+    public function test_chat_document_analysis_uses_the_verified_openai_model(): void
+    {
+        config(['services.openai.api_key' => 'test-only']);
+        $this->mock(MailAiModelPolicy::class)->shouldReceive('model')->once()->andReturn('gpt-test');
+        Http::fake(['*/v1/chat/completions' => Http::response(['model' => 'gpt-test', 'choices' => [['message' => ['content' => '{"category":"finance","document_type":"receipt"}']]]])]);
+        $document = new IntelligentDocument(['source' => 'chat', 'extension' => 'txt', 'mime_type' => 'text/plain', 'original_file_name' => 'receipt.txt']);
+        $result = app(DocumentIntelligenceAnalyzer::class)->analyze($document, 'SYNTHETIC receipt: total USD 12.00, December 1, 2026.');
+        $this->assertSame('openai', $result['engine']);
+        Http::assertSent(fn ($request) => $request['model'] === 'gpt-test');
+    }
+
+    public function test_analysis_failure_still_archives_the_source_into_review(): void
+    {
+        $file = $this->file();
+        $document = $this->document($file, 'analyzing');
+        $job = new AnalyzeIntelligentDocumentJob($document->id);
+        $document->update(['ai_payload' => ['analysis_run_token' => $job->analysisToken]]);
+        $job->failed(new \RuntimeException('Synthetic provider failure'));
+        $this->assertSame('failed', $document->fresh()->ai_status);
+        Queue::assertPushed(ArchiveChatAttachmentJob::class, fn ($queued) => $queued->attachmentId === $file->id);
+        $this->assertSame('확인필요', app(ChatDriveArchive::class)->segments($file->fresh())[1]);
+    }
+
+    public function test_reused_pending_document_keeps_its_source_but_uses_the_active_chat_worker(): void
+    {
+        $file = $this->file();
+        $document = $this->document($file, 'queued');
+        $document->update(['source' => 'dropzone']);
+        (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->documentId === $document->id && $job->queue === 'chat-analysis');
+        $this->assertSame('dropzone', $document->fresh()->source);
+    }
+}

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessChatAttachmentJob;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
@@ -15,6 +16,7 @@ use App\Models\User;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\ChatDocumentReplyConnector;
 use App\Services\Communication\CommunicationService;
+use App\Services\Documents\DocumentIntake;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
@@ -103,6 +105,11 @@ class ChatAttachmentRoutingTest extends TestCase
         $this->assertNotNull($attachment);
         $this->assertSame(CommunicationMessageFile::KIND_IMAGE, $attachment->kind);
 
+        $this->assertNull($attachment->intelligent_document_id, 'Sending must not wait for hub intake.');
+        Queue::assertPushed(ProcessChatAttachmentJob::class, fn ($job) => $job->attachmentId === $attachment->id);
+        (new ProcessChatAttachmentJob($attachment->id))->handle(app(DocumentIntake::class));
+        $attachment->refresh();
+
         $document = IntelligentDocument::query()->find($attachment->intelligent_document_id);
         $this->assertNotNull($document, '방에 올린 파일이 문서함으로 들어가지 않았습니다 — 같은 내용을 또 올려야 합니다.');
         $this->assertSame('chat', $document->source);
@@ -118,6 +125,11 @@ class ChatAttachmentRoutingTest extends TestCase
 
         $first = app(ChatAttachmentService::class)->attach($this->message($room), UploadedFile::fake()->image('same.jpg'), $this->user);
         $second = app(ChatAttachmentService::class)->attach($this->message($room), UploadedFile::fake()->image('same.jpg'), $this->user);
+
+        foreach ([$first, $second] as $attachment) {
+            (new ProcessChatAttachmentJob($attachment->id))->handle(app(DocumentIntake::class));
+            $attachment->refresh();
+        }
 
         $this->assertSame(2, CommunicationMessageFile::query()->count(), '첨부는 각각 남아야 합니다.');
         $this->assertSame(1, IntelligentDocument::query()->count(), '같은 파일이 문서함에 두 번 등록됐습니다.');

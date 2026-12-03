@@ -6,6 +6,7 @@ use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\User;
+use App\Support\AccessPolicy;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -367,6 +368,10 @@ class RoomStreamService
                 'name' => (string) $f->original_name,
                 'size' => $f->humanSize(),
                 'isImage' => $f->isImage(),
+                'archiveStatus' => $f->cloud_archive['status'] ?? ($f->chat_drive_destination_id ? 'queued' : null),
+                'retryUrl' => (($f->cloud_archive['status'] ?? null) === 'failed' || ($f->processing_status === 'failed' && ! $f->intelligent_document_id))
+                    && ((int) $message->sender_user_id === (int) $viewer->id || AccessPolicy::canManageSystem($viewer))
+                    ? route('communication.file.retry', ['room' => $room, 'file' => $f], false) : null,
                 'url' => ($f->disk && $f->path)
                     ? route('communication.file', ['room' => $room, 'file' => $f], false)
                     : null,

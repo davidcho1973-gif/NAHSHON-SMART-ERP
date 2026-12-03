@@ -120,6 +120,7 @@
                     @empty<p>{{ __('검색 가능한 동료가 없습니다.') }}</p>@endforelse
                 </div>
                 @endif
+                @if(\App\Support\AccessPolicy::canManageSystem($user))<p><a class="chat-secondary" href="{{ route('communication.drive') }}">{{ __('OneDrive 보관') }} ↗</a></p>@endif
                 <div class="header-actions"><a class="chat-secondary" href="{{ route('attendance-app.index', ['tab' => 'work']) }}">{{ __('근무') }} ↗</a><a class="chat-secondary" href="{{ route('attendance-app.index', ['tab' => 'me']) }}">{{ __('나') }} ↗</a></div>
             </aside></div>
         </main>
