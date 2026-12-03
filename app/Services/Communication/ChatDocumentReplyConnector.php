@@ -4,8 +4,11 @@ namespace App\Services\Communication;
 
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
+use App\Models\Equipment;
 use App\Models\IntelligentDocument;
 use App\Models\MobileExpense;
+use App\Services\Push\ChatPushNotifier;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 /**
@@ -75,7 +78,7 @@ class ChatDocumentReplyConnector
         // 사람의 확인이 필요한 답글(⚠️·❓)만 폰을 울린다 — 잘 처리된 건까지 울리면
         // 알림이 소음이 되고, 그러면 정작 확인이 필요한 것도 묻힌다.
         try {
-            app(\App\Services\Push\ChatPushNotifier::class)->notify($reply);
+            app(ChatPushNotifier::class)->notify($reply);
         } catch (\Throwable $e) {
             report($e);
         }
@@ -107,6 +110,10 @@ class ChatDocumentReplyConnector
 
         // 보관 경로 전체(회사/GENERAL/Finance/…)는 여기서 소음이다 — 문서함에서 찾으면 된다.
         $lines[] = '→ 문서함 보관';
+
+        if ($document->document_type === 'receipt' && ! MobileExpense::where('source_ref', 'document:'.$document->id)->exists()) {
+            $lines[] = '❓ 결제 구분·금액·사용일을 확인해 주세요. 이 방의 「업무 · 자료」에서 정산을 접수할 수 있습니다.';
+        }
 
         // 두 판독이 어긋났으면 그것부터 말한다 — 확인 없이 승인되면 안 되기 때문이다.
         $verification = (array) (($document->ai_payload ?? [])['verification'] ?? []);
@@ -144,7 +151,7 @@ class ChatDocumentReplyConnector
     private function dayLabel(mixed $day): ?string
     {
         try {
-            $date = filled($day) ? \Illuminate\Support\Carbon::parse((string) $day) : null;
+            $date = filled($day) ? Carbon::parse((string) $day) : null;
         } catch (\Throwable) {
             return null;
         }
@@ -183,7 +190,7 @@ class ChatDocumentReplyConnector
                 .($expense->accounting_account ? ' ('.$expense->accounting_account.')' : '');
         }
 
-        $equipment = \App\Models\Equipment::query()->where('equipment_code', "DOC-{$document->id}")->first();
+        $equipment = Equipment::query()->where('equipment_code', "DOC-{$document->id}")->first();
         if ($equipment) {
             $out[] = '장비 대장 · '.trim($equipment->acquisition_type.' '.($equipment->equipment_type ?: ''))
                 .($equipment->rent_end ? ' (반납 '.$equipment->rent_end->toDateString().')' : '');

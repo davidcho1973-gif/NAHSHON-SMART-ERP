@@ -247,6 +247,7 @@
             </dialog>
         @endif
 
+        @include('communication.partials.work')
         <div id="stream-status" class="stream-status" role="status" hidden></div>
         <main class="field-content" id="thread" data-empty-message="{{ $room->type === 'assistant' ? __('“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.') : '첫 메시지를 보내 대화를 시작하세요.' }}"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
 
