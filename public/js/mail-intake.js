@@ -68,6 +68,7 @@
     async function choose() {
         documentRecord = thread?.documents.find(d => String(d.id) === field('mail-document').value);
         if (!documentRecord) return;
+        field('summary').textContent = documentRecord.summary || documentRecord.error || '선택한 자료의 분석 결과를 기다리고 있습니다.';
         field('mail-summary').value = documentRecord.summary || '';
         field('mail-project').value = documentRecord.projectId || '';
         field('mail-category').value = documentRecord.category || 'general';
@@ -75,6 +76,7 @@
         const statuses = {queued:'분석 대기', analyzing:'AI 분석 중', ready:'분석 완료', review_required:'분석 완료 · 내용 확인 필요', failed:'분석 실패'};
         field('mail-status').textContent = '분석: ' + (statuses[documentRecord.status] || documentRecord.status) + ' / 회사 분석: ' + (documentRecord.accessLevel === 'private' ? '제외' : '공유 승인')
             + (documentRecord.error ? '\n' + documentRecord.error : '')
+            + (documentRecord.reviewReason ? '\n확인 필요: ' + documentRecord.reviewReason : '')
             + (documentRecord.model ? '\n분석 모델: ' + documentRecord.model : '')
             + (documentRecord.analyzedAt ? '\n완료: ' + new Date(documentRecord.analyzedAt).toLocaleString() : '')
             + (archive?.status === 'verified' ? '\nOneDrive 검증 완료: ' + archive.path : '\nOneDrive 저장 미확인');

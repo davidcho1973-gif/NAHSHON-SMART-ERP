@@ -65,6 +65,21 @@ class MailIntakeWorkflowTest extends TestCase
         $this->assertSame('document-analysis', $sync->connection);
     }
 
+    public function test_owner_sees_analysis_provenance_and_partial_read_limit_without_sharing(): void
+    {
+        $doc = $this->ingest();
+        $doc->update(['ai_status' => 'review_required', 'ai_engine' => 'openai', 'ai_model' => 'gpt-test',
+            'analyzed_at' => now(), 'key_facts' => ['source fact'],
+            'ai_payload' => ['source_review_reason' => 'Only part of the source was read.',
+                'action_items' => [['title' => 'Check remaining pages', 'source_excerpt' => 'source fact']]]]);
+        $this->actingAs($this->owner)->getJson('/email-ai/threads/'.$doc->email_thread_id)->assertOk()
+            ->assertJsonPath('thread.documents.0.model', 'gpt-test')
+            ->assertJsonPath('thread.documents.0.reviewReason', 'Only part of the source was read.')
+            ->assertJsonPath('thread.documents.0.proposedActions.0.source_excerpt', 'source fact')
+            ->assertJsonPath('thread.documents.0.accessLevel', 'private');
+        $this->assertFalse(AiInformationAccess::documents($this->owner, null)->whereKey($doc)->exists());
+    }
+
     public function test_oauth_uses_canonical_erp_origin_in_authorization_and_token_exchange(): void
     {
         config(['app.url' => 'https://erp.example.test', 'services.microsoft_mail.redirect' => 'https://retired.example.test/callback',
