@@ -32,7 +32,7 @@ class ChatDriveArchive
 
     public function assertConnection(MailboxConnection $connection): void
     {
-        if ($connection->status === 'disconnected' || ! in_array('Files.ReadWrite', explode(' ', (string) $connection->granted_scopes), true)) {
+        if ($connection->status === 'disconnected' || ! array_intersect(['Files.ReadWrite', 'Files.ReadWrite.All'], explode(' ', (string) $connection->granted_scopes))) {
             throw new RuntimeException('이메일 AI 화면에서 OneDrive 연결을 먼저 완료해 주세요.');
         }
     }
@@ -44,11 +44,20 @@ class ChatDriveArchive
         return $this->graph->request($connection)->get($this->url($drive, $id))->throw()->json();
     }
 
-    public function folders(MailboxConnection $connection, ?string $drive = null, ?string $parent = null): array
+    public function folders(MailboxConnection $connection, ?string $drive = null, ?string $parent = null, ?string $path = null): array
     {
         $this->assertConnection($connection);
         $folder = $drive && $parent ? $this->item($connection, $drive, $parent)
-            : $this->graph->request($connection)->get(self::GRAPH.'/me/drive/root')->throw()->json();
+            : $this->graph->request($connection)->get(self::GRAPH.'/me/drive/root'.($path
+                ? ':/'.implode('/', array_map('rawurlencode', explode('/', trim($path, '/')))) : ''))->throw()->json();
+        if (isset($folder['remoteItem'])) {
+            $remote = $folder['remoteItem'];
+            $drive = $remote['parentReference']['driveId'] ?? null;
+            if (! $drive || empty($remote['id'])) {
+                throw new RuntimeException('공용 폴더 위치를 확인할 수 없습니다.');
+            }
+            $folder = $this->item($connection, $drive, $remote['id']);
+        }
         if (! array_key_exists('folder', $folder)) {
             throw new RuntimeException('폴더를 선택해 주세요.');
         }
@@ -66,7 +75,11 @@ class ChatDriveArchive
             $page = $this->graph->request($connection)->get($url)->throw()->json();
             foreach ($page['value'] ?? [] as $item) {
                 if (isset($item['remoteItem'])) {
-                    $item = $item['remoteItem'];
+                    // Graph may omit a library shortcut's remote name. Its identity must
+                    // still come from the remote drive, never the user's local shortcut.
+                    $remote = $item['remoteItem'];
+                    if (empty($remote['id']) || empty($remote['parentReference']['driveId'])) continue;
+                    $item = $remote + ['name' => $item['name'] ?? '공용 폴더'];
                 }
                 if (array_key_exists('folder', $item)) {
                     $items[] = $this->display($item, $drive);
@@ -205,7 +218,8 @@ class ChatDriveArchive
 
     private function display(array $item, string $drive): array
     {
-        return ['id' => $item['id'], 'drive_id' => $item['parentReference']['driveId'] ?? $drive, 'name' => $item['name'], 'web_url' => $item['webUrl'] ?? null];
+        return ['id' => $item['id'], 'drive_id' => $item['parentReference']['driveId'] ?? $drive, 'name' => $item['name'],
+            'is_root' => array_key_exists('root', $item), 'web_url' => $item['webUrl'] ?? null];
     }
 
     private function segment(string $name): string

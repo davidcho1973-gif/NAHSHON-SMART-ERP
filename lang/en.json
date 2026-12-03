@@ -761,5 +761,15 @@
     "전송을 확인하지 못했습니다. 연결 후 다시 전송해 주세요.": "Upload not confirmed. Reconnect and retry.",
     "첨부파일의 전체 용량이 큽니다. 나누어 전송해 주세요.": "Attachments are too large together. Send them in smaller groups.",
     "접속이 만료되었습니다. 작성 내용을 복사한 뒤 다시 로그인해 주세요.": "Your session expired. Copy your draft and sign in again.",
-    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "Upload not confirmed. Please retry."
+    "전송을 확인하지 못했습니다. 다시 전송해 주세요.": "Upload not confirmed. Please retry.",
+    "SharePoint 공용자료 연결": "Connect SharePoint shared files",
+    "Microsoft 승인 시 연결 계정이 접근할 수 있는 모든 파일의 읽기·쓰기 권한을 ERP에 부여합니다. 자동 보관은 아래에서 선택한 폴더에만 수행합니다.": "Microsoft consent lets the ERP read and write all files accessible to the connected account. Automatic archiving uses only the folder selected below.",
+    "Microsoft 공용자료 연결": "Connect Microsoft shared files",
+    "목록에 없는 폴더 찾기": "Find a folder missing from the list",
+    "OneDrive의 내 파일에 있는 폴더나 공용자료 바로가기 이름을 입력하세요. 하위 폴더는 /로 구분합니다.": "Enter a folder or shared shortcut name from My files in OneDrive. Separate subfolders with /.",
+    "OneDrive 폴더 경로": "OneDrive folder path",
+    "폴더 열기": "Open folder",
+    "Microsoft 공용자료 연결이 취소되었습니다.": "Microsoft shared files connection was cancelled.",
+    "공용자료 연결을 완료했습니다. 보관할 폴더를 선택해 주세요.": "Shared files connected. Choose an archive folder.",
+    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "Could not read the folder. Check the shared files connection, folder path and access permissions."
 }
