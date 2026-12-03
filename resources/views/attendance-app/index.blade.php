@@ -928,6 +928,7 @@
             kv(T.site, d.site ? d.site.code + ' · ' + d.site.name : null) +
             '</div></div>';
 
+        h += tile('{{ route('expense-app.index') }}', ICON.receipt, @json(__('내 정산')), T.qReceiptSub, '');
         h += '<div class="sec"><div class="sec-h">' + T.autoDetect + '</div><div class="panel">' +
             kv(T.gps, d.site && d.site.hasGeofence ? (d.site.radius + 'm · ' + T.registered) : T.notRegistered) +
             kv(T.wifi, d.site && d.site.hasNetwork ? T.registered : T.notRegistered) +

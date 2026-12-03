@@ -207,6 +207,13 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '기존 대화방을 다른 회사로 옮길 수 없습니다.'];
         }
 
+        if (array_key_exists('work_purpose', $input)) {
+            if (! is_string($input['work_purpose']) || ! isset(CommunicationRoom::WORK_PURPOSES[$input['work_purpose']])) {
+                return ['success' => false, 'error' => '방 목적을 선택해 주세요.'];
+            }
+            $room->payload = array_merge($room->payload ?? [], ['work_purpose' => $input['work_purpose']]);
+        }
+
         $room->fill([
             'type' => $type,
             'name' => $name,

@@ -13,6 +13,8 @@ use App\Models\IntelligentDocument;
 use App\Models\MobileExpense;
 use App\Models\Site;
 use App\Models\User;
+use App\Services\Communication\ChatAttachmentService;
+use App\Services\Communication\CommunicationService;
 use App\Services\Finance\DocumentExpenseConnector;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -102,7 +104,7 @@ class ChatWorkTest extends TestCase
     public function test_chat_renders_integrated_work_and_private_expense_entry(): void
     {
         $this->actingAsPersonalAppUser($this->viewer)->get(route('communication.show', $this->room))
-            ->assertOk()->assertSee('chat-work-open')->assertSee('영수증 · 내 정산')->assertSee('chat-work-config');
+            ->assertOk()->assertSee('chat-work-open')->assertSee('내 정산')->assertSee('data-compose-menu', false)->assertDontSee('chat-purchase-entry', false)->assertSee('chat-work-config');
     }
 
     public function test_chat_receipt_asks_who_paid_and_registers_once_with_source_proof(): void
@@ -152,5 +154,36 @@ class ChatWorkTest extends TestCase
         $this->file->message->update(['sender_user_id' => null]);
         $this->postJson($url, $data)->assertForbidden();
         $this->assertDatabaseCount('mobile_expenses', 0);
+    }
+
+    public function test_purpose_selects_navigation_without_expanding_private_sharing(): void
+    {
+        $this->viewer->update(['access_role' => 'super_admin']);
+        app(CommunicationService::class)->addMember($this->room, $this->viewer, 'owner');
+        foreach (['자재구매 신청방' => ['purchasing', true, false], '공정운영방' => ['operations', false, true]] as $name => [$purpose, $purchase, $report]) {
+            $this->room->update(['type' => 'topic', 'name' => $name, 'payload' => []]);
+            $this->assertSame($purpose, $this->room->workPurpose());
+            $response = $this->actingAsPersonalAppUser($this->viewer)->get(route('communication.show', $this->room))->assertOk();
+            $purchase ? $response->assertSee('id="chat-purchase-new"', false) : $response->assertDontSee('id="chat-purchase-new"', false);
+            $report ? $response->assertSee('data-work-screen="report"', false) : $response->assertDontSee('data-work-screen="report"', false);
+            $response->assertDontSee('data-work-screen="receipt"', false)->assertDontSee('id="chat-work-upload"', false);
+        }
+        $this->room->update(['type' => 'group', 'payload' => ['work_purpose' => 'purchasing']]);
+        $this->assertSame('purchasing', $this->room->workPurpose());
+        $this->assertSame(['purchase'], $this->room->workFeatures());
+        $this->assertFalse(ChatAttachmentService::shouldFileToHub($this->room));
+    }
+
+    public function test_purpose_update_preserves_payload_and_sharing_and_requires_room_editor(): void
+    {
+        $this->room->update(['payload' => ['keep' => 'original']]);
+        $url = route('communication.about', $this->room);
+        $this->actingAsPersonalAppUser($this->viewer)->patchJson($url, ['work_purpose' => 'operations'])->assertOk();
+        $this->assertSame(['keep' => 'original', 'work_purpose' => 'operations'], $this->room->fresh()->payload);
+        $this->assertSame('site_chat', $this->room->fresh()->type);
+        $this->patchJson($url, ['work_purpose' => 'invalid'])->assertUnprocessable();
+        $this->viewer->update(['access_role' => 'worker']);
+        $this->patchJson($url, ['work_purpose' => 'purchasing'])->assertForbidden();
+        $this->assertSame('operations', $this->room->fresh()->workPurpose());
     }
 }

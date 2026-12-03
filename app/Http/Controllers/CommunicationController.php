@@ -504,11 +504,12 @@ class CommunicationController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'work_purpose' => ['sometimes', 'required', 'in:'.implode(',', array_keys(CommunicationRoom::WORK_PURPOSES))],
         ]);
 
         abort_unless($this->communicationService->updateAbout($request->user(), $room,
             array_key_exists('description', $data) ? $data['description'] : $room->description,
-            $data['name'] ?? null), 403);
+            $data['name'] ?? null, $data['work_purpose'] ?? null), 403);
 
         return response()->json(['success' => true, 'name' => $room->fresh()->name, 'description' => $room->description]);
     }
@@ -555,6 +556,7 @@ class CommunicationController extends Controller
             'type' => ['required', 'string', 'in:'.implode(',', CommunicationRoom::SELF_SERVE)],
             'site_id' => ['nullable', 'integer'],
             'description' => ['nullable', 'string', 'max:500'],
+            'work_purpose' => ['sometimes', 'required', 'in:'.implode(',', array_keys(CommunicationRoom::WORK_PURPOSES))],
         ]);
 
         if (! empty($data['site_id'])) {

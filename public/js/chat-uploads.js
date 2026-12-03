@@ -86,7 +86,8 @@
         picker.addEventListener('change', () => {
           if (picker.files.length && add(picker.files)) {
             receiptMode.value = '1';
-            form.querySelector('[data-receipt-menu]').open = false;
+            const menu = form.querySelector('[data-compose-menu]') || form.querySelector('[data-receipt-menu]');
+            if (menu) menu.open = false;
             render();
           }
           picker.value = '';

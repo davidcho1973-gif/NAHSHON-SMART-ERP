@@ -64,6 +64,51 @@ class CommunicationRoom extends Model
         return in_array($this->type, self::SELF_SERVE, true);
     }
 
+    public const WORK_PURPOSES = [
+        'general' => '일반 대화',
+        'purchasing' => '자재 · 구매',
+        'operations' => '공정 · 작업보고',
+        'site' => '현장 종합',
+    ];
+
+    /** Purpose controls navigation only; it never changes sharing or write permissions. */
+    public function workPurpose(): string
+    {
+        if (in_array($this->type, [self::TYPE_DIRECT, self::TYPE_ASSISTANT], true)) {
+            return 'private';
+        }
+        $saved = $this->payload['work_purpose'] ?? null;
+        if (is_string($saved) && isset(self::WORK_PURPOSES[$saved])) {
+            return $saved;
+        }
+        // Existing named rooms get a conservative menu until an owner chooses a purpose.
+        if (preg_match('/자재|구매|purchase|material/iu', (string) $this->name)) {
+            return 'purchasing';
+        }
+        if ($this->type === self::TYPE_SITE_OPS || preg_match('/공정|작업|시공|progress|operations/iu', (string) $this->name)) {
+            return 'operations';
+        }
+
+        return in_array($this->type, [self::TYPE_SITE_CHAT, self::TYPE_TEAM], true) ? 'site' : 'general';
+    }
+
+    public function workFeatures(): array
+    {
+        // Group purchase requests are explicit, permission-checked submissions.
+        // Do not confuse them with automatic filing of private attachments.
+        if ($this->type === self::TYPE_GROUP) {
+            return $this->workPurpose() === 'purchasing' ? ['purchase'] : [];
+        }
+
+        return match ($this->workPurpose()) {
+            'purchasing' => ['purchase', 'receiving', 'docs'],
+            'operations' => ['report', 'docs'],
+            'site' => ['purchase', 'receiving', 'report', 'docs'],
+            'private' => [],
+            default => ['docs'],
+        };
+    }
+
     public const STATUS_OPTIONS = [
         'active' => 'Active',
         'archived' => 'Archived',

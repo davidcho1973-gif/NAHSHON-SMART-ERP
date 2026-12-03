@@ -1217,7 +1217,7 @@ class CommunicationService
             || $this->membershipForUser($room, $user)->where('role', 'owner')->exists();
     }
 
-    public function updateAbout(User $user, CommunicationRoom $room, ?string $description, ?string $name = null): bool
+    public function updateAbout(User $user, CommunicationRoom $room, ?string $description, ?string $name = null, ?string $workPurpose = null): bool
     {
         if (! $this->canEditAbout($user, $room)) {
             return false;
@@ -1226,6 +1226,12 @@ class CommunicationService
         $changes = ['description' => $this->nullableText($description)];
         if ($name !== null && trim($name) !== '') {
             $changes['name'] = trim($name);
+        }
+        if ($workPurpose !== null) {
+            if (! isset(CommunicationRoom::WORK_PURPOSES[$workPurpose])) {
+                return false;
+            }
+            $changes['payload'] = array_merge($room->payload ?? [], ['work_purpose' => $workPurpose]);
         }
         $room->update($changes);
 

@@ -9,7 +9,7 @@
     dialog.showModal();return true;
   }
   if(dialog){
-    document.getElementById('chat-purchase-new').addEventListener('click',()=>open(null));
+    document.getElementById('chat-purchase-new')?.addEventListener('click',()=>open(null));
     document.getElementById('chat-purchase-close').addEventListener('click',()=>dialog.close());
     document.addEventListener('click',event=>{
       const link=event.target.closest('[data-purchase-request]');if(!link)return;
