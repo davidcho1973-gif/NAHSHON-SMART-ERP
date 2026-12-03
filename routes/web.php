@@ -76,6 +76,7 @@ use App\Http\Controllers\AssistantWorkspaceController;
 use App\Http\Controllers\CadDrawingController;
 use App\Http\Controllers\CadWorkflowController;
 use App\Http\Controllers\ChatDriveController;
+use App\Http\Controllers\ChatWorkController;
 use App\Http\Controllers\ClaimEvidenceFileController;
 use App\Http\Controllers\ClaimRecordReportController;
 use App\Http\Controllers\DrawingStudioController;
@@ -568,6 +569,9 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/attendance-app/messages/drive/folders', [ChatDriveController::class, 'folders'])->middleware('throttle:30,1')->name('communication.drive.folders');
         Route::post('/attendance-app/messages/drive', [ChatDriveController::class, 'store'])->middleware('throttle:10,1')->name('communication.drive.store');
         Route::post('/attendance-app/messages/{room}/files/{file}/retry', [ChatDriveController::class, 'retry'])->middleware('throttle:10,1')->name('communication.file.retry');
+        Route::get('/attendance-app/messages/{room}/work', [ChatWorkController::class, 'index'])->name('communication.work');
+        Route::post('/attendance-app/messages/{room}/work/{file}/receipt', [ChatWorkController::class, 'receipt'])->middleware('throttle:10,1')->name('communication.work.receipt');
+        Route::post('/attendance-app/messages/{room}/work/{file}/retry', [ChatWorkController::class, 'retry'])->middleware('throttle:10,1')->name('communication.work.retry');
         Route::post('/attendance-app/messages/direct', [CommunicationController::class, 'startDirect'])->name('communication.direct.start');
         Route::post('/attendance-app/messages/notifications/read', [CommunicationController::class, 'readNotifications'])->name('communication.notifications.read');
         // 활동함 — 나를 부른 글 · 내 글에 달린 답글 · 공지. {room} 보다 먼저 둬야 방 번호로 읽히지 않는다.
