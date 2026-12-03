@@ -182,6 +182,20 @@ class ChatDriveArchiveTest extends TestCase
         $this->assertStringNotContainsString('secret', json_encode($file->fresh()->cloud_archive));
     }
 
+    public function test_queued_archive_rechecks_the_connection_owners_current_company_scope(): void
+    {
+        $file = $this->file();
+        $other = Company::create(['name' => 'Reassigned', 'code' => 'REASSIGNED']);
+        $this->owner->update(['access_role' => 'admin', 'access_scope' => 'company', 'allowed_company_id' => $other->id]);
+        try {
+            app(ChatDriveArchive::class)->store($file);
+            $this->fail('Expected revoked company access to stop the upload');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('회사 권한', $e->getMessage());
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_nonadmin_cannot_configure_destination_and_admin_cannot_use_someone_elses_connection(): void
     {
         $other = User::factory()->create(['access_role' => 'foreman', 'account_status' => 'active']);

@@ -103,7 +103,9 @@ class ChatDriveArchive
         }
         $connection = $destination->connection;
         if (! $connection || (int) $connection->company_id !== (int) $destination->company_id
-            || $connection->user?->account_status !== 'active' || ! AccessPolicy::canManageSystem($connection->user)) {
+            || $connection->user?->account_status !== 'active' || ! AccessPolicy::canManageSystem($connection->user)
+            || ! $connection->user->canAccessCompany($destination->company_id)
+            || ! AccessPolicy::canSeeCompany($connection->user, $destination->company_id)) {
             throw new RuntimeException('OneDrive 보관 담당자의 회사 권한을 확인해 주세요.');
         }
         $this->assertConnection($connection);
