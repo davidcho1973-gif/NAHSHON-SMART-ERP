@@ -5,7 +5,7 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ __('OneDrive 보관') }}</title>
     @include('partials.field-app-theme')
-    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ hash_file('sha256', public_path('css/chat-messenger.css')) }}">
     <style>.drive-panel{max-width:720px;margin:auto;padding:24px}.drive-folders{display:grid;gap:8px;margin:18px 0}.drive-folders button{text-align:left;overflow-wrap:anywhere;padding:12px;border:1px solid #dbe2e8;border-radius:10px;background:white}.drive-actions{display:flex;gap:10px;flex-wrap:wrap}.drive-panel select{max-width:100%;padding:12px}.drive-panel p{line-height:1.6}.drive-panel [role=status]{margin-top:14px}</style>
 </head>
 <body class="field-app field-messages chat-messenger">
@@ -43,6 +43,6 @@
         <details style="margin-top:24px"><summary>{{ __('자동 폴더 구성') }}</summary><p>{{ __('현장자료 / 현장명 / 사진·영수증·문서 / 연도 / 월') }}<br>{{ __('분석이 불확실한 파일은 확인필요 폴더에 보관합니다.') }}</p></details>
     </main>
     <script>window.ChatFileTranslations = @json(\App\Support\AppLocale::dictionary());</script>
-    <script src="{{ asset('js/chat-drive.js') }}?v={{ filemtime(public_path('js/chat-drive.js')) }}" defer></script>
+    <script src="{{ asset('js/chat-drive.js') }}?v={{ hash_file('sha256', public_path('js/chat-drive.js')) }}" defer></script>
 </body>
 </html>
