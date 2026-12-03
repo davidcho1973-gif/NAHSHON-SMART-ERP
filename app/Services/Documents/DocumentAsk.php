@@ -79,9 +79,11 @@ class DocumentAsk
 
         try {
             $gathered = $this->facts->gatherFor($question, $site, $asker, localOnly: true);
-            $reply = $gathered['facts'] === [] && $gathered['denied'] !== []
+            $deniedOnly = $gathered['facts'] === [] && $gathered['denied'] !== [];
+            $reply = $deniedOnly
                 ? ['answer' => implode("\n", $gathered['denied']), 'found' => false, 'sources' => []]
                 : $this->compose($question, $site, $asker, $gathered);
+            $model = $deniedOnly ? null : $this->brain->model();
             if (AiInformationAccess::financial($reply['answer']) && ! JobAccess::financialQuestionAllowed($asker, $reply['answer'])) {
                 $reply = ['answer' => AiInformationAccess::DENIED, 'found' => false, 'sources' => []];
                 $gathered['denied'] = array_values(array_unique([...$gathered['denied'], AiInformationAccess::DENIED]));
@@ -120,7 +122,7 @@ class DocumentAsk
             'found' => $reply['found'],
             'sources' => $sources,
             'denied' => $gathered['denied'],
-            'model' => $this->brain->model(),
+            'model' => $model,
             'access_context' => $accessContext,
             'source_document_ids' => $provenance,
             'source_erp_records' => $recordSources,
