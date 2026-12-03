@@ -35,3 +35,27 @@ test('switching threads removes the prior body and external preview URLs never l
     assert.equal(pane.all('iframe').length,0);
     assert.ok(pane.all('p').some(p=>p.textContent.includes('미리보기만')));
 });
+
+test('attachments render inline, preserve mounted viewers, and disappear when access is removed', () => {
+    const {render,pane}=setup();
+    const docs=['pdf','office','image',null].map((kind,i)=>({id:20+i,title:'File '+i,previewKind:kind,previewUrl:'/document-hub/documents/'+(20+i)+'/preview',downloadUrl:'/document-hub/documents/'+(20+i)+'/download'}));
+    const thread={id:3,messages:[original],documents:docs};
+    render(pane,thread);
+    const frames=pane.all('iframe');
+    assert.equal(frames.length,3);
+    assert.equal(frames[1].attrs.sandbox,undefined,'native PDF viewer remains supported');
+    assert.ok(!frames[2].attrs.sandbox.includes('allow-scripts'));
+    assert.equal(pane.all('img').length,1);
+    assert.ok(pane.all('p').some(p=>p.textContent.includes('지원하지')));
+    render(pane,{...thread,documents:docs.map(d=>({...d,status:'ready'}))});
+    assert.equal(pane.all('iframe')[2],frames[2]);
+    render(pane,{...thread,documents:[]});
+    assert.equal(pane.all('iframe').length,1);
+    assert.equal(pane.all('img').length,0);
+});
+test('external attachment URLs never embed or become links',()=>{
+    const {render,pane}=setup();
+    render(pane,{id:4,documents:[{id:9,previewKind:'pdf',previewUrl:'https://outside.test/file',downloadUrl:'https://outside.test/file'}]});
+    assert.equal(pane.all('iframe').length,0);
+    assert.equal(pane.all('a').length,0);
+});

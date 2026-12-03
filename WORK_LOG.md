@@ -1199,3 +1199,9 @@ User reported generic file/role questions returning the same private-ask notice.
 
 - Follow-up: replace the inbox's 1,000-character snippet/button with an immediately mounted, scrollable original preview. Reuse existing scoped EML decoding and CSP; include original download and exact-message attachments. Preserve the iframe across analysis polling, remove it on conversation/access changes, and reject external frame URLs. Added 18 mail feature checks / 83 assertions and five targeted JS checks; full CI must cover this combined change.
 
+
+## CODEX — 2026-12-02 메일 첨부 인라인 표시
+- 원인: 첨부 목록이 링크만 렌더링해 기존 권한 있는 미리보기 기능을 새 창에서만 사용할 수 있었다.
+- 변경: 서버가 지원 미리보기 종류를 제공하고 원문 아래 PDF·이미지·Office 표·텍스트를 자동 표시한다. 상태 갱신 시 프레임을 유지하고 접근 제거 시 제거한다. DWG/DXF/TIFF 원본은 명시적 다운로드 안내를 유지한다.
+- 보안: 기존 문서 접근 제어 유지, 외부 URL 차단, Office/메일 스크립트 차단, 외부 변환 서비스 없음.
+- 검증: PHP 관련 25개/117 assertions, JS 전체 222개, 정적 빌드 통과. 실제 29MB 엑셀의 기존 미리보기에서 19개 시트 표시 확인. 배포 후 인라인 화면 확인 예정.
