@@ -765,5 +765,15 @@
     "통합 물어보기": "Preguntar a IA",
     "문서 · 대화 · 업무를 한곳에서 물어보세요": "Consulta documentos, conversaciones y trabajo en un solo lugar",
     "무엇이 궁금하세요?": "¿Qué quieres saber?",
-    "답변": "Respuesta"
+    "답변": "Respuesta",
+    "SharePoint 공용자료 연결": "Conectar archivos compartidos de SharePoint",
+    "Microsoft 승인 시 연결 계정이 접근할 수 있는 모든 파일의 읽기·쓰기 권한을 ERP에 부여합니다. 자동 보관은 아래에서 선택한 폴더에만 수행합니다.": "El consentimiento de Microsoft permite al ERP leer y escribir todos los archivos accesibles para la cuenta conectada. El archivo automático utiliza solo la carpeta seleccionada abajo.",
+    "Microsoft 공용자료 연결": "Conectar archivos compartidos de Microsoft",
+    "목록에 없는 폴더 찾기": "Buscar una carpeta que no aparece",
+    "OneDrive의 내 파일에 있는 폴더나 공용자료 바로가기 이름을 입력하세요. 하위 폴더는 /로 구분합니다.": "Introduzca una carpeta o acceso directo compartido de Mis archivos en OneDrive. Separe las subcarpetas con /.",
+    "OneDrive 폴더 경로": "Ruta de carpeta de OneDrive",
+    "폴더 열기": "Abrir carpeta",
+    "Microsoft 공용자료 연결이 취소되었습니다.": "Se canceló la conexión a los archivos compartidos de Microsoft.",
+    "공용자료 연결을 완료했습니다. 보관할 폴더를 선택해 주세요.": "Archivos compartidos conectados. Seleccione una carpeta de archivo.",
+    "폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.": "No se pudo leer la carpeta. Compruebe la conexión, la ruta y los permisos de acceso."
 }

@@ -18,7 +18,7 @@ class MicrosoftMailboxClient
             && filled(config('services.microsoft_mail.client_secret'));
     }
 
-    public function authorizationUrl(string $state, bool $archive = false): string
+    public function authorizationUrl(string $state, bool $archive = false, bool $sharedDrive = false): string
     {
         $this->assertConfigured();
         $tenant = rawurlencode((string) config('services.microsoft_mail.tenant', 'organizations'));
@@ -28,17 +28,26 @@ class MicrosoftMailboxClient
             'response_type' => 'code',
             'redirect_uri' => $this->redirectUri(),
             'response_mode' => 'query',
-            'scope' => config('services.microsoft_mail.scopes').($archive ? ' Files.ReadWrite' : ''),
+            'scope' => $this->scopes($archive, $sharedDrive),
             'state' => $state,
             'prompt' => 'select_account',
         ]);
     }
 
     /** @return array<string,mixed> */
-    public function exchangeCode(string $code, bool $archive = false): array
+    public function exchangeCode(string $code, bool $archive = false, bool $sharedDrive = false): array
     {
         return $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => $this->redirectUri(),
-            'scope' => config('services.microsoft_mail.scopes').($archive ? ' Files.ReadWrite' : '')]);
+            'scope' => $this->scopes($archive, $sharedDrive)]);
+    }
+
+    private function scopes(bool $archive, bool $sharedDrive): string
+    {
+        // Files.ReadWrite covers the user's own business drive, not SharePoint libraries.
+        // Broader delegated access is requested only from the explicit shared-folder flow.
+        return config('services.microsoft_mail.scopes')
+            .($archive || $sharedDrive ? ' Files.ReadWrite' : '')
+            .($sharedDrive ? ' Files.ReadWrite.All' : '');
     }
 
     /** @return array<string,mixed> */

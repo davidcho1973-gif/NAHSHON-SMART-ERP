@@ -30,13 +30,15 @@ class ChatDriveController extends Controller
     public function folders(Request $request, ChatDriveArchive $archive)
     {
         $connection = $this->connection($request);
-        $data = $request->validate(['drive' => ['nullable', 'string', 'max:255'], 'folder' => ['nullable', 'string', 'max:255']]);
+        $data = $request->validate(['drive' => ['nullable', 'required_with:folder', 'prohibits:path', 'string', 'max:255'],
+            'folder' => ['nullable', 'required_with:drive', 'prohibits:path', 'string', 'max:255'],
+            'path' => ['nullable', 'string', 'max:1024']]);
         try {
-            return response()->json(['success' => true] + $archive->folders($connection, $data['drive'] ?? null, $data['folder'] ?? null));
+            return response()->json(['success' => true] + $archive->folders($connection, $data['drive'] ?? null, $data['folder'] ?? null, $data['path'] ?? null));
         } catch (\Throwable $e) {
             report($e);
 
-            return response()->json(['message' => 'OneDrive 폴더를 읽지 못했습니다. 이메일 AI에서 OneDrive 연결을 확인해 주세요.'], 422);
+            return response()->json(['message' => __('폴더를 읽지 못했습니다. 공용자료 연결과 폴더 경로·접근 권한을 확인해 주세요.')], 422);
         }
     }
 
