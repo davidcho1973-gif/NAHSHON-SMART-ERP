@@ -122,7 +122,8 @@ class EmailAiInboxTest extends TestCase
     {
         $user = $this->user('admin');
         $this->actingAs($user)->get('/')->assertOk()->assertSee('회사 이메일 분석함');
-        $this->actingAs($user)->get('/email-ai?embed=1')->assertOk()->assertSee('Outlook 연결');
+        $this->actingAs($user)->get('/email-ai?embed=1')->assertOk()->assertSee('Outlook 연결')
+            ->assertSee('js/mail-intake.js?v='.hash_file('sha256', public_path('js/mail-intake.js')), false);
     }
 
     private function remote(string $id = 'message-1'): array
