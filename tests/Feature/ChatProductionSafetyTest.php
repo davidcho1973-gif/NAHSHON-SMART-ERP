@@ -196,6 +196,52 @@ class ChatProductionSafetyTest extends TestCase
         $response = $this->get(route('communication.file', [$this->room, $file]))->assertOk();
         $this->assertStringStartsWith('attachment;', $response->headers->get('Content-Disposition'));
         $response->assertHeader('Content-Type', 'application/octet-stream');
+        $response->assertHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+        $this->get(route('communication.file', [$this->room, $file, 'raw' => 1]))
+            ->assertHeader('Content-Type', 'application/octet-stream');
+    }
+
+    public function test_pdf_opens_in_an_authenticated_viewer_and_preserves_original_download(): void
+    {
+        $bytes = file_get_contents(base_path('tests/Fixtures/receipt-continuation.pdf'));
+        $this->actingAsPersonalAppUser($this->owner)->postJson(route('communication.store', $this->room), [
+            'files' => [UploadedFile::fake()->createWithContent('영수증.pdf', $bytes)],
+        ])->assertOk();
+        $file = CommunicationMessageFile::firstOrFail();
+        $this->assertSame('application/pdf', $file->mime_type);
+        $this->get(route('communication.file', [$this->room, $file]))
+            ->assertOk()->assertViewIs('communication.file-preview')
+            ->assertViewHas('file', fn ($shown) => $shown->is($file))
+            ->assertViewHas('contentUrl', route('communication.file', [$this->room, $file, 'raw' => 1]))
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertSee('영수증.pdf');
+
+        $raw = $this->get(route('communication.file', [$this->room, $file, 'raw' => 1]))
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+        $this->assertSame($bytes, $raw->streamedContent());
+
+        $download = $this->get(route('communication.file', [$this->room, $file, 'download' => 1]))
+            ->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+        $this->assertStringStartsWith('attachment;', $download->headers->get('Content-Disposition'));
+        $this->assertSame($bytes, $download->streamedContent());
+
+        $outsider = $this->person('PDF outsider');
+        foreach (['', '?raw=1', '?download=1'] as $query) {
+            $this->actingAsPersonalAppUser($outsider)->get(route('communication.file', [$this->room, $file]).$query)->assertForbidden();
+        }
+        $this->actingAsPersonalAppUser($this->owner);
+        $otherRoom = $this->room->replicate();
+        $otherRoom->name = 'Another private room';
+        $otherRoom->save();
+        app(CommunicationService::class)->addMember($otherRoom, $this->owner, 'owner');
+        foreach (['', '?raw=1', '?download=1'] as $query) {
+            $this->get(route('communication.file', [$otherRoom, $file]).$query)->assertNotFound();
+        }
+        $file->message->update(['removed_at' => now()]);
+        foreach (['', '?raw=1', '?download=1'] as $query) {
+            $this->get(route('communication.file', [$this->room, $file]).$query)->assertNotFound();
+        }
     }
 
     public function test_presence_does_not_write_on_every_foreground_poll(): void

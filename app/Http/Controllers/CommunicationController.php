@@ -22,6 +22,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -40,8 +41,10 @@ class CommunicationController extends Controller
         $rooms = $this->communicationService->roomsForUser($user);
 
         $roomLabels = [];
+        $manageableRooms = [];
         foreach ($rooms as $room) {
             $roomLabels[$room->id] = $this->roomLabel($room, $user);
+            $manageableRooms[$room->id] = $this->communicationService->canManageRoom($user, $room);
         }
 
         return view('communication.index', [
@@ -49,6 +52,7 @@ class CommunicationController extends Controller
             'employee' => $user->employee,
             'rooms' => $rooms,
             'roomLabels' => $roomLabels,
+            'manageableRooms' => $manageableRooms,
             'unreadCounts' => $this->communicationService->unreadCountsForUser($user),
             // 방마다 "나를 부른 것" 수 · 알림 수준 — 조용히 해 둔 방은 흐리게, 부른 방은 @ 로.
             'personalUnread' => $this->communicationService->personalUnreadByRoom($user),
@@ -545,16 +549,16 @@ class CommunicationController extends Controller
     }
 
     /**
-     * 방 정리 — 대화가 오간 방은 지우지 않고 보관으로 내린다.
+     * Remove a room from everyone's active list while retaining its history and files.
      *
-     * 현장 지시·확인의 유일한 기록일 수 있기 때문이다. 규칙은 관리 서비스와 같다.
+     * Empty rooms are retained too, so system-room synchronization cannot recreate them.
      */
-    public function destroyRoom(Request $request, CommunicationRoom $room, CommunicationAdminService $admin): RedirectResponse
+    public function destroyRoom(Request $request, CommunicationRoom $room): RedirectResponse
     {
         abort_unless($this->communicationService->canManageRoom($request->user(), $room), 403);
         $room->update(['status' => 'archived']);
 
-        return redirect()->route('communication.index')->with('success', __('방을 보관했습니다. 기존 대화와 파일은 보존됩니다.'));
+        return redirect()->route('communication.index')->with('success', __('대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.'));
     }
 
     /** 이 방에 누가 있는지 — 그리고 지금 보고 있는지. */
@@ -586,7 +590,7 @@ class CommunicationController extends Controller
      * 파일은 비공개 저장소에 있으므로 링크를 아는 것만으로는 열 수 없다.
      * 영수증·급여 서류가 오가는 방이라 이 확인이 곧 잠금장치다.
      */
-    public function file(Request $request, CommunicationRoom $room, CommunicationMessageFile $file): StreamedResponse
+    public function file(Request $request, CommunicationRoom $room, CommunicationMessageFile $file): StreamedResponse|Response
     {
         abort_unless($this->communicationService->canAccessRoom($request->user(), $room), 403);
         abort_unless((int) $file->message?->communication_room_id === (int) $room->id, 404);
@@ -596,7 +600,23 @@ class CommunicationController extends Controller
         $disk = Storage::disk((string) $file->disk);
         abort_unless($disk->exists((string) $file->path), 404);
 
-        $inline = in_array($file->mime_type, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true);
+        // A PDF navigation in the installed messenger used to hand the raw,
+        // sandboxed response to Chrome's PDF plugin. Render it in our own
+        // authenticated viewer instead; the raw endpoint keeps the same access
+        // checks and restrictive policy, and is only consumed as PDF.js data.
+        if ($file->mime_type === 'application/pdf' && ! $request->boolean('raw') && ! $request->boolean('download')) {
+            return response()->view('communication.file-preview', [
+                'room' => $room,
+                'file' => $file,
+                'contentUrl' => route('communication.file', ['room' => $room, 'file' => $file, 'raw' => 1]),
+                'downloadUrl' => route('communication.file', ['room' => $room, 'file' => $file, 'download' => 1]),
+            ])->header('Cache-Control', 'private, no-store')
+                ->header('X-Content-Type-Options', 'nosniff')
+                ->header('X-Frame-Options', 'SAMEORIGIN');
+        }
+
+        $inline = ! $request->boolean('download')
+            && in_array($file->mime_type, ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf'], true);
 
         return $disk->response((string) $file->path, $file->original_name, [
             'Content-Type' => $inline ? $file->mime_type : 'application/octet-stream',
