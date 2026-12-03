@@ -133,7 +133,43 @@ test('thread reply keeps its draft until the server confirms a saved message id'
 });
 
 const pollSource = show.slice(show.indexOf('    function poll() {'), show.indexOf('    // ── 입력창'));
+const unreadSource = show.slice(show.indexOf('    function paintUnread(count) {'), show.indexOf('    function poll() {'));
+test('the selected-room badge follows the delivered stream while retaining unread pages', () => {
+    let badge = { textContent: 50, remove() { badge = null; } };
+    const selected = { querySelector: () => badge, appendChild: item => { badge = item; } };
+    const context = { document: { querySelector: () => selected, createElement: () => ({ remove() { badge = null; } }) } };
+    vm.createContext(context); vm.runInContext(unreadSource, context);
+    context.paintUnread(30); assert.equal(badge.textContent, 30);
+    context.paintUnread(undefined); assert.equal(badge.textContent, 30);
+    context.paintUnread(0); assert.equal(badge, null);
+    context.paintUnread(120); assert.equal(badge.textContent, 99);
+    context.paintUnread(0); assert.equal(badge, null);
+});
 const scheduleSource = show.match(/    function schedule\(ms\) \{[^\n]+\}/)[0];
+test('successful polls round-trip opaque continuation cursors and update the unread badge', async () => {
+    let badge = { remove() { badge = null; } };
+    const selected = { querySelector: () => badge, appendChild: value => { badge = value; } };
+    const requests = [];
+    const pages = [
+        { messages: [{ id: 2, mine: false }], lastId: 2, cursor: 'v1:opaque+/==', unreadCount: 30 },
+        { messages: [{ id: 3, mine: false }], lastId: 3, cursor: '2026-12-02T12:00:00+00:00', unreadCount: 0 },
+    ];
+    const context = {
+        document: { hidden: false, body: { scrollHeight: 100 }, getElementById: () => null,
+            addEventListener() {}, querySelector: () => selected, createElement: () => ({ remove() { badge = null; } }) },
+        window: { innerHeight: 100, scrollY: 0, scrollTo() {}, addEventListener() {} },
+        streamStopped: false, polling: false, timer: null, lastId: 1, focusId: 0, streamUrl: '/stream', cursor: '',
+        openThreadId: null, byId: {}, order: [1], clearTimeout() {}, setTimeout() {}, folded: () => false,
+        render() {}, paintMembers() {}, loadPins() {},
+        fetch: async url => { requests.push(url); return { ok: true, status: 200, json: async () => pages.shift() }; },
+    };
+    vm.createContext(context); vm.runInContext(unreadSource + scheduleSource + '\n' + pollSource, context);
+    context.poll(); await settle();
+    assert.equal(context.lastId, 2); assert.equal(badge.textContent, 30);
+    context.poll(); await settle();
+    assert.equal(new URL(requests[1], 'http://localhost').searchParams.get('changed'), 'v1:opaque+/==');
+    assert.equal(context.lastId, 3); assert.equal(badge, null);
+});
 function poller({ hidden = false, status = 503 } = {}) {
     const events = {}, timers = []; let requests = 0;
     const banner = node();
