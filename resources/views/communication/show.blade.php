@@ -191,7 +191,7 @@
         .sound-row button { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 12px; font-size: 14px; cursor: pointer; }
     </style>
     @include('partials.chat-app-meta')
-    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ filemtime(public_path('css/chat-messenger.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ hash_file('sha256', public_path('css/chat-messenger.css')) }}">
 </head>
 <body class="field-app field-chat chat-messenger {{ $isUnifiedAi ? 'unified-ai' : '' }}">
     @include('communication.partials.rail')
@@ -371,8 +371,8 @@
         </div>
     </div>
 
-<script src="{{ asset('js/receipt-photo.js') }}?v={{ filemtime(public_path('js/receipt-photo.js')) }}"></script>
-<script src="{{ asset('js/chat-uploads.js') }}?v={{ filemtime(public_path('js/chat-uploads.js')) }}"></script>
+<script src="{{ asset('js/receipt-photo.js') }}?v={{ hash_file('sha256', public_path('js/receipt-photo.js')) }}"></script>
+<script src="{{ asset('js/chat-uploads.js') }}?v={{ hash_file('sha256', public_path('js/chat-uploads.js')) }}"></script>
 <script>
     // 화면 안의 글도 서버와 같은 사전을 읽는다. 블레이드는 __(), 여기서는 t().
     // 사전이 두 벌이면 한쪽만 번역되는 사고가 난다.
@@ -1335,6 +1335,6 @@
     })();
     </script>
     @include('partials.chat-install')
-    <script src="{{ asset('js/chat-messenger.js') }}?v={{ filemtime(public_path('js/chat-messenger.js')) }}" defer></script>
+    <script src="{{ asset('js/chat-messenger.js') }}?v={{ hash_file('sha256', public_path('js/chat-messenger.js')) }}" defer></script>
 </body>
 </html>
