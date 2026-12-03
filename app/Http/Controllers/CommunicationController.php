@@ -41,10 +41,8 @@ class CommunicationController extends Controller
         $rooms = $this->communicationService->roomsForUser($user);
 
         $roomLabels = [];
-        $manageableRooms = [];
         foreach ($rooms as $room) {
             $roomLabels[$room->id] = $this->roomLabel($room, $user);
-            $manageableRooms[$room->id] = $this->communicationService->canManageRoom($user, $room);
         }
 
         return view('communication.index', [
@@ -52,7 +50,6 @@ class CommunicationController extends Controller
             'employee' => $user->employee,
             'rooms' => $rooms,
             'roomLabels' => $roomLabels,
-            'manageableRooms' => $manageableRooms,
             'unreadCounts' => $this->communicationService->unreadCountsForUser($user),
             // 방마다 "나를 부른 것" 수 · 알림 수준 — 조용히 해 둔 방은 흐리게, 부른 방은 @ 로.
             'personalUnread' => $this->communicationService->personalUnreadByRoom($user),
@@ -254,6 +251,7 @@ class CommunicationController extends Controller
     {
         $user = $request->user();
         abort_unless($this->communicationService->canAccessRoom($user, $room), 403);
+        $this->communicationService->restoreRoomForUser($user, $room);
 
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
@@ -559,6 +557,13 @@ class CommunicationController extends Controller
         $room->update(['status' => 'archived']);
 
         return redirect()->route('communication.index')->with('success', __('대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.'));
+    }
+
+    public function hideRoom(Request $request, CommunicationRoom $room): RedirectResponse
+    {
+        abort_unless($this->communicationService->hideRoomForUser($request->user(), $room), 403);
+
+        return redirect()->route('communication.index')->with('success', __('내 목록에서 삭제했습니다. 대화와 파일은 보존됩니다.'));
     }
 
     /** 이 방에 누가 있는지 — 그리고 지금 보고 있는지. */

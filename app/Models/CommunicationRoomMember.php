@@ -21,6 +21,7 @@ class CommunicationRoomMember extends Model
         'last_read_at',
         'last_seen_at',
         'notify_level',
+        'hidden_through_message_id',
         'payload',
     ];
 
@@ -41,6 +42,7 @@ class CommunicationRoomMember extends Model
             'last_read_at' => 'datetime',
             'last_seen_at' => 'datetime',
             'payload' => 'array',
+            'hidden_through_message_id' => 'integer',
         ];
     }
 

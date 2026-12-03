@@ -232,11 +232,50 @@ class CommunicationService
 
         // 방금 대화가 오간 방이 맨 위 — 카카오톡·슬랙과 같은 규칙. PostgreSQL 은 내림차순에서
         // 빈 값(글이 한 번도 없는 방)을 맨 앞에 두므로, 빈 값은 뒤로 보낸다고 적어 둔다.
-        return $this->roomQueryForUser($user)
+        return $this->visibleRoomQueryForUser($user)
             ->with(['site', 'team', 'latestMessage'])
             ->orderByRaw('last_message_at desc nulls last')
             ->orderBy('name')
             ->get();
+    }
+
+    /** List visibility is personal; it must never change access, membership or notifications. */
+    public function visibleRoomQueryForUser(User $user): Builder
+    {
+        return $this->roomQueryForUser($user)->whereDoesntHave('members', function (Builder $members) use ($user): void {
+            $this->applyMemberIdentity($members, $user);
+            $members->whereNotNull('hidden_through_message_id')->whereNotExists(function ($messages): void {
+                $messages->selectRaw('1')->from('communication_messages')
+                    ->whereColumn('communication_messages.communication_room_id', 'communication_room_members.communication_room_id')
+                    ->whereColumn('communication_messages.id', '>', 'communication_room_members.hidden_through_message_id')
+                    ->where('communication_messages.status', 'active');
+            });
+        });
+    }
+
+    public function hideRoomForUser(User $user, CommunicationRoom $room): bool
+    {
+        if (! $this->canAccessRoom($user, $room)) {
+            return false;
+        }
+
+        if (! $this->membershipForUser($room, $user)->exists()) {
+            $this->addMember($room, $user);
+        }
+
+        // Include removed messages in the watermark; a repeated delete remains idempotent.
+        $this->membershipForUser($room, $user)->update([
+            'hidden_through_message_id' => (int) ($room->messages()->max('id') ?? 0),
+        ]);
+
+        return true;
+    }
+
+    public function restoreRoomForUser(User $user, CommunicationRoom $room): void
+    {
+        abort_unless($this->canAccessRoom($user, $room), 403);
+        $this->membershipForUser($room, $user)->whereNotNull('hidden_through_message_id')
+            ->update(['hidden_through_message_id' => null]);
     }
 
     public function roomQueryForUser(User $user): Builder
@@ -1502,7 +1541,7 @@ class CommunicationService
         // Counting a badge must not provision rooms or memberships. A scoped
         // employee can read the app while a standing room is outside their job
         // boundary; attempting that write here used to abort the entire home.
-        $this->roomQueryForUser($user)->get()->each(function (CommunicationRoom $room) use ($user, &$counts): void {
+        $this->visibleRoomQueryForUser($user)->get()->each(function (CommunicationRoom $room) use ($user, &$counts): void {
             $counts[$room->id] = $this->unreadCountInRoom($user, $room);
         });
 
