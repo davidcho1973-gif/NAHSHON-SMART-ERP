@@ -125,6 +125,21 @@ class MailIntakeWorkflowTest extends TestCase
             ->assertOk()->assertSee('메일 본문을 표시하지 못했습니다')->assertSee('원본 이메일 다운로드')->assertDontSee('malformed-secret-raw');
     }
 
+    public function test_embedded_original_contains_full_body_and_keeps_original_permissions(): void
+    {
+        $body = str_repeat('Full original body. ', 100).'END-OF-ORIGINAL';
+        $message = app(EmailMessageIngestor::class)->ingest($this->connection,
+            ['id' => 'inline', 'conversationId' => 'inline-thread', 'subject' => 'Inline original', 'bodyPreview' => 'Short snippet'],
+            "Subject: Inline original\r\nFrom: sender@example.test\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n".$body, []);
+        $url = route('document-intelligence.preview', $message->document).'?embed=1';
+        $this->actingAs($this->owner)->get($url)->assertOk()->assertSee('END-OF-ORIGINAL')
+            ->assertSee('원본 이메일 다운로드')->assertDontSee('Short snippet');
+        $this->actingAs($this->owner)->get('/email-ai')->assertOk()->assertSee('js/mail-originals.js')
+            ->assertDontSee('원문 열기');
+        $other = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $this->actingAs($other)->get($url)->assertNotFound();
+    }
+
     public function test_token_expiry_preserves_instant_with_a_different_database_timezone(): void
     {
         \Illuminate\Support\Facades\DB::statement("SET LOCAL TIME ZONE 'UTC'");

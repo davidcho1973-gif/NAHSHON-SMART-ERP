@@ -155,6 +155,7 @@ class EmailAiInboxController extends Controller
                 'accessLevel' => $d->access_level, 'error' => $d->ai_status === 'failed' ? $d->ai_error : null,
                 'archive' => $thread->owner_user_id === $request->user()->id ? $d->mail_archive : null,
                 'previewUrl' => route('document-intelligence.preview', $d, false),
+                'downloadUrl' => route('document-intelligence.download', $d, false),
             ])->values(),
         ]]);
     }

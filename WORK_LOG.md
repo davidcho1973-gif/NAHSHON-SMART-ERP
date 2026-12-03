@@ -1192,3 +1192,6 @@ User reported generic file/role questions returning the same private-ask notice.
 - Root cause: key facts and actions were flattened into one preformatted text block with no visual hierarchy. Replace it with numbered topic cards, exact numeric emphasis, visible uncertainty sentences and keyboard-accessible detail disclosure. Preserve all original sentences and private/shared permissions; no AI call or data rewrite.
 - Validation: three DOM rendering regressions (decimals/source/uncertainty, untrusted text, structured/legacy inputs), 17 mail workflow tests / 75 assertions and static build passed. Full CI and live deployment pending.
 
+
+- Follow-up: replace the inbox's 1,000-character snippet/button with an immediately mounted, scrollable original preview. Reuse existing scoped EML decoding and CSP; include original download and exact-message attachments. Preserve the iframe across analysis polling, remove it on conversation/access changes, and reject external frame URLs. Added 18 mail feature checks / 83 assertions and five targeted JS checks; full CI must cover this combined change.
+
