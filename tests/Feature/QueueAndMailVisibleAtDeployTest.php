@@ -145,6 +145,17 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
         $this->assertStringNotContainsString('문서 AI 분석이 전부 멈춥니다', $snapshot['message']);
     }
 
+    public function test_chat_intake_and_analysis_delays_are_monitored_as_active_queues(): void
+    {
+        $this->queueJob('chat-files', minutesAgo: 20);
+        $this->queueJob('chat-analysis', minutesAgo: 25);
+        $snapshot = QueueHealth::snapshot();
+        $this->assertSame(['chat-analysis', 'chat-files'], $snapshot['served']['queues']);
+        $this->assertSame(0, $snapshot['unserved']['pending']);
+        $this->assertFalse($snapshot['working']);
+        $this->assertStringNotContainsString('아무도 듣지 않는 줄', $snapshot['message']);
+    }
+
     public function test_the_script_reads_them_by_path_not_by_name(): void
     {
         // 이름만으로 찾으면 JSON 앞쪽의 같은 이름을 집는다 — "pending" 은 마이그레이션
