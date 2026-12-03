@@ -7,6 +7,7 @@
     <title>{{ $file->original_name }} · {{ __('파일 미리보기') }}</title>
     <style>
         * { box-sizing: border-box; }
+        html { scrollbar-gutter: stable; }
         [hidden] { display: none !important; }
         body { margin: 0; color: #17253b; background: #edf1f6; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
         button, a { -webkit-tap-highlight-color: transparent; }

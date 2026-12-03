@@ -62,9 +62,10 @@ export function createPdfPreview(root, dependencies = {}) {
             canvas.style.height = `${viewport.height}px`;
             canvas.setAttribute('role', 'img');
             canvas.setAttribute('aria-label', `${root.dataset.ready} · ${pageNumber} / ${pdf.numPages}`);
+            // Preserve visible highlights and drawing markups as pixels only; no interactive annotation layer.
             task = page.render({ canvasContext: canvas.getContext('2d'), viewport,
                 transform: [size.ratio, 0, 0, size.ratio, 0, 0],
-                annotationMode: library.AnnotationMode.DISABLE, background: '#ffffff' });
+                annotationMode: library.AnnotationMode.ENABLE, background: '#ffffff' });
             renderTask = task;
             await task.promise;
             if (revision !== version || destroyed) return;

@@ -26,7 +26,7 @@ async function harness(options = {}) {
         getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale }),
         render(config) { renders.push({ number, config }); return { promise: Promise.resolve(), cancel() {} }; },
     })) };
-    const library = { GlobalWorkerOptions: {}, AnnotationMode: { DISABLE: 0 },
+    const library = { GlobalWorkerOptions: {}, AnnotationMode: { DISABLE: 0, ENABLE: 1 },
         getDocument(config) { loads.push(config); return { promise: options.loadError ? Promise.reject(options.loadError) : Promise.resolve(pdf), destroy() {} }; } };
     const response = options.response || { status: 200, ok: true, headers: { get: () => 'application/pdf' },
         arrayBuffer: async () => new TextEncoder().encode('%PDF-1.7\nfixture').buffer };
@@ -53,7 +53,9 @@ test('preview fetches private bytes once and renders locally without PDF actions
     }
     assert.match(fs.readFileSync('public/vendor/pdfjs/cmaps/LICENSE', 'utf8'), /Adobe/);
     assert.equal(h.library.GlobalWorkerOptions.workerSrc, '/vendor/pdfjs/pdf.worker.min.js');
-    assert.equal(h.renders[0].config.annotationMode, 0);
+    assert.equal(h.renders[0].config.annotationMode, h.library.AnnotationMode.ENABLE,
+        'Existing highlights and drawing markups must remain visible in the static canvas');
+    assert.equal(h.renders[0].config.annotationCanvasMap, undefined, 'No interactive annotation canvases are installed');
     assert.equal(h.nodes['[data-page]'].children[0], h.canvases[0]);
     assert.equal(h.nodes['[data-status]'].textContent, 'ready');
     await h.viewer.act('next');
