@@ -1,26 +1,20 @@
 <link rel="stylesheet" href="{{ asset('css/chat-work.css') }}?v={{ hash_file('sha256', public_path('css/chat-work.css')) }}">
 <nav class="chat-work-bar" aria-label="대화와 업무">
-    <button type="button" id="chat-work-open">업무 · 자료 <span>접수부터 처리까지</span></button>
-    <button type="button" data-work-screen="receipt">영수증 · 내 정산 🔒</button>
-    @if($canPostTopLevel)
-        <button type="button" id="chat-work-upload">사진 · 파일 올리기</button>
-    @endif
+    <button type="button" id="chat-work-open">{{ __('업무 · 자료') }}</button>
 </nav>
 <dialog id="chat-work" class="chat-work" aria-labelledby="chat-work-title" data-url="{{ route('communication.work', $room, false) }}">
     <header><div><small>{{ $room->site?->code ?: $room->name }}</small><h2 id="chat-work-title">대화가 업무로 이어지는 곳</h2></div><button type="button" data-work-close aria-label="업무 패널 닫기">닫기</button></header>
     <div class="chat-work-content">
         <p class="chat-work-intro">올린 자료와 당시 대화를 함께 확인하세요. 분석 결과는 제안이며, 승인·주문·입고 확정은 각 업무에서 처리합니다.</p>
         <div class="chat-work-tools">
-            @if(\App\Support\PurchaseAccess::canRequest($user) && in_array($room->type, ['topic','group','site_chat','site_ops','company','team'], true) && $canPostTopLevel)
+            @if($canRoomPurchase && in_array('purchase', $workFeatures, true))
                 <button type="button" id="work-purchase"><b>구매요청</b><small>규격 · 수량 · 주문 진행</small></button>
             @endif
-            @if(\App\Support\MaterialReceiptAccess::canManage($user))
+            @if(in_array('receiving', $workFeatures, true) && \App\Support\MaterialReceiptAccess::canManage($user))
                 <button type="button" data-work-screen="receiving"><b>배송송장 · 입고</b><small>주문 수량과 실물 확인</small></button>
             @endif
-            <button type="button" data-work-screen="receipt"><b>영수증 · 내 정산 🔒</b><small>개인/회사 결제 구분 · 공용방 미게시</small></button>
-            <button type="button" data-work-screen="report"><b>작업사진 · 오늘 보고</b><small>내 소속 현장에 기록 · 공정 반영</small></button>
-            <button type="button" data-work-screen="docs"><b>도면 · 승인자료</b><small>권한에 맞는 자료 조회</small></button>
-            <button type="button" data-work-screen="attendance"><b>출퇴근 · 내 업무</b><small>근무기록 · 급여명세서</small></button>
+            @if(in_array('report', $workFeatures, true))<button type="button" data-work-screen="report"><b>작업사진 · 오늘 보고</b><small>내 소속 현장에 기록 · 공정 반영</small></button>@endif
+            @if(in_array('docs', $workFeatures, true))<button type="button" data-work-screen="docs"><b>도면 · 승인자료</b><small>권한에 맞는 자료 조회</small></button>@endif
         </div>
         <div class="chat-work-listhead"><h3>이 대화방의 자료</h3><button type="button" id="work-refresh">새로고침</button></div>
         <p class="chat-work-scope" id="work-scope"></p>

@@ -230,6 +230,7 @@
                     {{-- 이 방 알림 — 🔔 모든 글 / @ 부를 때만 / 🔕 끄기. 누르면 고르는 시트가 뜬다. --}}
                     <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ ['all' => '🔔', 'mentions' => '@', 'none' => '🔕'][$notifyLevel] ?? '🔔' }}</button>
                     <button class="peo" type="button" id="btn-members" @if($room->type === 'assistant') hidden @endif>{{ __('참여자') }}</button>
+                    @include('communication.partials.personal-menu', ['mobilePersonal' => true])
                     @if($canManageRoom)
                         @include('communication.partials.delete-room')
                     @endif
@@ -239,8 +240,12 @@
             <button type="button" class="pinbar" id="pinbar" hidden>📌 <span id="pin-text"></span><b id="pin-count"></b></button>
         </header>
 
-        @if($canPostTopLevel && \App\Support\PurchaseAccess::canRequest($user) && in_array($room->type, ['topic', 'group', 'site_chat', 'site_ops', 'company', 'team'], true))
-            <div class="chat-purchase-entry"><button type="button" id="chat-purchase-new">{{ __('구매신청') }}</button><span>{{ __('제품 선택 · 신청서 제출 · 인쇄') }}</span></div>
+        @php
+            $workFeatures = $room->workFeatures();
+            $canRoomPurchase = $canPostTopLevel && \App\Support\PurchaseAccess::canRequest($user) && in_array($room->type, ['topic', 'group', 'site_chat', 'site_ops', 'company', 'team'], true);
+            $canSharedReceipt = \App\Services\Communication\ChatAttachmentService::shouldFileToHub($room) && (bool) $driveFolderName;
+        @endphp
+        @if($canRoomPurchase)
             <dialog id="chat-purchase-dialog" class="chat-purchase-dialog" aria-label="{{ __('구매신청서') }}" data-room-id="{{ $room->id }}">
                 <div class="chat-purchase-toolbar"><strong>{{ __('구매신청서') }}</strong><button type="button" id="chat-purchase-close">{{ __('대화로 돌아가기') }}</button></div>
                 <iframe id="chat-purchase-frame" title="{{ __('구매신청서') }}"></iframe>
@@ -267,15 +272,7 @@
                             <a href="{{ route('communication.attendance-report', $room) }}">확인 현황 / Confirmations</a>
                         </details>
                     @endif
-                    @if(\App\Services\Communication\ChatAttachmentService::shouldFileToHub($room) && $driveFolderName)
-                        <details class="chat-receipt-menu" data-receipt-menu>
-                            <summary>{{ __('영수증 등록') }}</summary>
-                            <div class="chat-receipt-options">
-                                <button type="button" data-receipt-camera>{{ __('영수증 촬영') }}</button>
-                                <button type="button" data-receipt-files>{{ __('사진·PDF 선택') }}</button>
-                                <small>{{ __('전송하면 OneDrive에 보관하고 ERP 초안으로 등록합니다. 담당자가 확인 후 확정합니다.') }}</small>
-                            </div>
-                        </details>
+                    @if($canSharedReceipt)
                         <input type="hidden" name="receipt_intake" value="0" data-receipt-mode>
                         <input type="file" accept="image/*" capture="environment" hidden data-receipt-camera-input>
                         <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,application/pdf" multiple hidden data-receipt-files-input>
@@ -290,8 +287,7 @@
                     @endif
                     <div class="mention-pop" id="mention-pop" hidden></div>
                     <div class="cbar">
-                        <button class="plus" type="button" id="btn-file" aria-label="파일 첨부">＋</button>
-                        <button class="plus chat-camera" type="button" data-chat-camera aria-label="{{ __('사진 촬영') }}" title="{{ __('사진 촬영') }}">📷</button>
+                        @include('communication.partials.compose-menu')
                         <textarea name="body" id="body" maxlength="4000" rows="1"
                                   placeholder="{{ $isUnifiedAi ? __('무엇이 궁금하세요?') : ($room->type === 'site_announcement' ? __('공지 내용') : __('메시지 입력')) }}" aria-label="{{ __('메시지 입력') }}"></textarea>
                         <button type="button" class="chat-mic" data-chat-mic="body" aria-label="음성으로 메시지 입력" aria-pressed="false" title="음성 입력"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg></button>
@@ -319,6 +315,11 @@
             <div class="about-text" id="about-text">{{ $room->description ?: __('방 설명이 없습니다.') }}</div>
             @if($canEditAbout)
                 <button type="button" class="linkbtn" id="btn-about">{{ __('방 이름 · 설명 수정') }}</button>
+                <form class="chat-purpose-form" data-purpose-form data-unsent="{{ __('작성 중인 메시지를 먼저 보내거나 지운 뒤 변경하세요.') }}" data-error="{{ __('방 목적을 저장하지 못했습니다.') }}" data-url="{{ route('communication.about', $room) }}">
+                    <label>{{ __('방 목적') }}<select name="work_purpose">@foreach(\App\Models\CommunicationRoom::WORK_PURPOSES as $key => $label)<option value="{{ $key }}" @selected($room->workPurpose() === $key || ($room->workPurpose() === 'private' && ($room->payload['work_purpose'] ?? 'general') === $key))>{{ __($label) }}</option>@endforeach</select></label>
+                    <button type="submit">{{ __('목적 저장') }}</button><small role="status"></small>
+                    @if($room->workPurpose() === 'private')<small>{{ __('비공개방은 목적을 바꿔도 회사 업무로 자동 등록하지 않습니다.') }}</small>@endif
+                </form>
             @endif
         </div>
         <h2>{{ __('참여자') }} <span id="sheet-count" style="color:#6b7280;font-weight:400"></span></h2>
@@ -401,6 +402,7 @@
 <script src="{{ asset('js/receipt-photo.js') }}?v={{ hash_file('sha256', public_path('js/receipt-photo.js')) }}"></script>
 <script src="{{ asset('js/chat-purchases.js') }}?v={{ hash_file('sha256', public_path('js/chat-purchases.js')) }}"></script>
 <script src="{{ asset('js/chat-uploads.js') }}?v={{ hash_file('sha256', public_path('js/chat-uploads.js')) }}"></script>
+<script src="{{ asset('js/chat-compose-menu.js') }}?v={{ hash_file('sha256', public_path('js/chat-compose-menu.js')) }}" defer></script>
 <script>
     // 화면 안의 글도 서버와 같은 사전을 읽는다. 블레이드는 __(), 여기서는 t().
     // 사전이 두 벌이면 한쪽만 번역되는 사고가 난다.
@@ -1108,7 +1110,7 @@
     var form = document.getElementById('composer-form');
     if (form) {
         var body = document.getElementById('body');
-        wireComposer(form, body, document.getElementById('btn-file'), document.getElementById('files'),
+        wireComposer(form, body, document.getElementById('btn-attach'), document.getElementById('files'),
             document.getElementById('picked'), document.getElementById('mention-pop'));
 
         var sendButton = document.getElementById('btn-send');
