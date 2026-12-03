@@ -9,6 +9,7 @@ const source = show.slice(show.indexOf('    function esc(t) {'), show.indexOf(' 
 function render(message) {
     const context = {
         EVERYONE: [],
+        t: text => text,
         document: { createElement() { return {
             textContent: '',
             get innerHTML() { return String(this.textContent).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); },
@@ -19,11 +20,13 @@ function render(message) {
     return context.bodyHtml(message);
 }
 
-test('AI citations are visible without mentions and escape provider text and source titles', () => {
+test('AI evidence remains available in a closed disclosure and escapes provider text and source titles', () => {
     const html = render({ body: '<script>bad()</script> [doc:1]', sources: [{
         id: 'doc:1', title: '<img src=x onerror="bad()"> & specification', url: '/document-hub/documents/1/preview',
     }] });
     assert.match(html, /class="ai-sources"/);
+    assert.match(html, /<details class="ai-evidence" data-chat-details="sources"><summary>출처 <span>1<\/span><\/summary>/);
+    assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
     assert.match(html, /href="\/document-hub\/documents\/1\/preview"/);
     assert.match(html, /rel="noopener"/);
     assert.match(html, /&lt;script&gt;bad\(\)&lt;\/script&gt;/);
