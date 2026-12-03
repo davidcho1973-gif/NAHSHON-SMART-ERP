@@ -26,6 +26,94 @@
     const style = document.createElement('style');
     style.textContent = '#mail-review label{display:block;margin:9px 0}#mail-review select,#mail-review textarea{width:100%;padding:8px;border:1px solid #dce5ef;border-radius:7px;font:inherit}#mail-review button{margin:4px 0}#mail-status{white-space:pre-wrap;font-size:12px}#mail-share-selection label{display:block;margin:6px 0}';
     document.head.appendChild(style);
+    const findingStyle = document.createElement('style');
+    findingStyle.textContent = `
+      #mail-findings{margin:20px 0;color:#183047}
+      .mail-finding-section{margin:24px 0}.mail-finding-heading{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:16px}
+      .mail-finding-count{font-size:11px;padding:3px 8px;border-radius:20px;background:#e9f0f7;color:#466079}
+      .mail-finding-hint{font-size:12px;color:#64748b;margin:0 0 12px;line-height:1.6}
+      .mail-finding-card{border:1px solid #e0e8f0;border-radius:14px;padding:16px;margin:10px 0;background:#fff;box-shadow:0 2px 5px #16345105;overflow-wrap:anywhere;min-width:0}
+      .mail-finding-top{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+      .mail-finding-number{display:inline-grid;place-items:center;flex:none;width:25px;height:25px;border-radius:8px;background:#edf3fb;color:#35608b;font-size:11px;font-weight:700}
+      .mail-finding-card h5{font-size:12px;color:#577089;margin:0;font-weight:600}
+      .mail-finding-lead{margin:0;font-size:15px;font-weight:600;line-height:1.75;white-space:pre-wrap}
+      .mail-finding-card strong{font-variant-numeric:tabular-nums;color:#123f71;font-weight:750}
+      .mail-finding-caution{padding:11px 12px;border-radius:9px;background:#fff7e8;border-left:3px solid #d89720;margin-top:12px;font-size:13px;line-height:1.75;white-space:pre-wrap}
+      .mail-finding-caution-label{display:block;color:#805215;font-size:11px;font-weight:700;margin-bottom:3px}
+      .mail-finding-card details{margin-top:12px;border-top:1px solid #edf1f5;padding-top:10px}
+      .mail-finding-card summary{cursor:pointer;color:#426583;font-size:12px;padding:4px 0;min-height:28px;display:list-item}
+      .mail-finding-card summary:focus-visible{outline:2px solid #2684da;outline-offset:4px}
+      .mail-finding-detail{font-size:13px;line-height:1.8;color:#526376;margin:10px 0 0;white-space:pre-wrap}
+      .mail-finding-actions .mail-finding-number{background:#e9f6f1;color:#23725d}
+      @media(max-width:600px){.mail-finding-card{padding:13px}.mail-finding-lead{font-size:14px}}
+    `;
+    document.head.appendChild(findingStyle);
+
+    // Preserve every analysis sentence. Presentation must never infer approval,
+    // convert units, or hide uncertainty just to produce a shorter dashboard.
+    function findingText(value) {
+        if (typeof value === 'string') return value.trim();
+        if (!value || typeof value !== 'object') return '';
+        return [['title', ''], ['details', ''], ['recommended_action', '제안'], ['source_excerpt', '원문 근거'], ['due_on', '기한']]
+            .filter(([key]) => typeof value[key] === 'string' && value[key].trim())
+            .map(([key, label]) => (label ? label + ': ' : '') + value[key].trim()).join('\n');
+    }
+    function emphasizeNumbers(node, text) {
+        // Text nodes only: emails and model output are untrusted content.
+        const pattern = /[+−–-]?\d[\d,]*(?:\.\d+)?(?:\s*(?:LF|SF|FT2|FT²|SF|GA|%|개|장|박스|원|달러))?/g;
+        let start = 0;
+        for (const match of text.matchAll(pattern)) {
+            node.append(document.createTextNode(text.slice(start, match.index)));
+            const strong = document.createElement('strong'); strong.textContent = match[0]; node.append(strong);
+            start = match.index + match[0].length;
+        }
+        node.append(document.createTextNode(text.slice(start)));
+    }
+    function renderFindings(target, title, values, actions = false) {
+        const entries = (Array.isArray(values) ? values : Object.values(values || {})).map(findingText).filter(Boolean);
+        if (!entries.length) return;
+        const section = document.createElement('section'); section.className = 'mail-finding-section' + (actions ? ' mail-finding-actions' : '');
+        const heading = document.createElement('h4'); heading.className = 'mail-finding-heading'; heading.textContent = title;
+        const count = document.createElement('span'); count.className = 'mail-finding-count'; count.textContent = entries.length + '건'; heading.append(count);
+        const hint = document.createElement('p'); hint.className = 'mail-finding-hint';
+        hint.textContent = actions ? 'AI 제안입니다. 담당자 확인 후 진행하세요.' : '자료에서 추출한 내용입니다. 승인·확정 여부는 각 항목의 조건을 확인하세요.';
+        section.append(heading, hint);
+        entries.forEach((text, index) => {
+            // A period inside a decimal or filename is not a sentence break.
+            const sentences = text.match(/[^\n]+?(?:[.!?](?=\s|$)|(?=\n)|$)/g)?.map(s => s.trim()).filter(Boolean) || [text];
+            const caution = sentences.filter(s => /확인되지|미확인|확인.{0,8}없|기록.{0,8}없|근거.{0,8}없|불일치|위험|주의|확정.{0,8}아니|확정.{0,8}않|구분.{0,8}없|한도|일부만|not confirmed|unverified|mismatch/i.test(s));
+            const card = document.createElement('article'); card.className = 'mail-finding-card';
+            const top = document.createElement('div'); top.className = 'mail-finding-top';
+            const number = document.createElement('span'); number.className = 'mail-finding-number'; number.textContent = String(index + 1).padStart(2, '0');
+            const label = document.createElement('h5');
+            const topic = [
+                [/입찰|계약|변경내역/, '계약·변경 금액'],
+                [/FT2|FT²|단가|금액표/, '수량·단위 대조'],
+                [/N06/, 'N06 벽체 시공 물량'],
+                [/제외|별도/, '포함·제외 범위'],
+                [/스테인리스|스테인레스/, '스테인리스 자재'],
+                [/승인/, '승인 관련 내용'],
+                [/도면|상세도/, '도면 검토'],
+            ].find(([pattern]) => pattern.test(sentences[0]));
+            label.textContent = actions ? '제안 업무' : topic?.[1] || '자료에서 확인'; top.append(number, label);
+            const lead = document.createElement('p'); lead.className = 'mail-finding-lead'; emphasizeNumbers(lead, sentences[0]); card.append(top, lead);
+            const warnings = caution.filter(s => s !== sentences[0]);
+            if (warnings.length) {
+                const note = document.createElement('div'); note.className = 'mail-finding-caution';
+                const caption = document.createElement('span'); caption.className = 'mail-finding-caution-label'; caption.textContent = '놓치면 안 되는 조건'; note.append(caption);
+                emphasizeNumbers(note, warnings.join('\n')); card.append(note);
+            }
+            const remaining = sentences.slice(1).filter(s => !warnings.includes(s));
+            if (remaining.length) {
+                const details = document.createElement('details'), summary = document.createElement('summary');
+                summary.textContent = '상세 내용·근거 보기 (' + remaining.length + ')'; details.append(summary);
+                remaining.forEach(sentence => { const p = document.createElement('p'); p.className = 'mail-finding-detail'; emphasizeNumbers(p, sentence); details.append(p); });
+                card.append(details);
+            }
+            section.append(card);
+        });
+        target.append(section);
+    }
     const field = id => document.getElementById(id);
     field('mail-project').innerHTML = field('share-project').innerHTML;
     const categories = {contract:'계약', correspondence:'메일·공문', rfi_submittal:'서브미탈·RFI', drawing_spec:'도면·시방서',schedule:'공정·일정',quality:'검사·품질',safety:'안전',finance:'기성·비용',procurement:'구매·자재',hr:'인사',closeout:'준공',legal:'법무',general:'일반'};
@@ -81,18 +169,8 @@
             + (documentRecord.analyzedAt ? '\n완료: ' + new Date(documentRecord.analyzedAt).toLocaleString() : '')
             + (archive?.status === 'verified' ? '\nOneDrive 검증 완료: ' + archive.path : '\nOneDrive 저장 미확인');
         const findings = field('mail-findings'); findings.replaceChildren();
-        [['확인한 사실', documentRecord.keyFacts], ['다음 할 일 제안 · 실행 전 확인', documentRecord.proposedActions]].forEach(([title, values]) => {
-            if (!values || !Object.keys(values).length) return;
-            const heading = document.createElement('h4'), content = document.createElement('pre');
-            heading.textContent = title; content.style.whiteSpace = 'pre-wrap'; content.style.font = 'inherit';
-            content.textContent = (Array.isArray(values) ? values : Object.values(values)).map(value => {
-                if (typeof value === 'string') return '• ' + value;
-                if (!value || typeof value !== 'object') return '';
-                return [['title', '할 일'], ['details', '내용'], ['recommended_action', '제안'], ['source_excerpt', '원문 근거'], ['due_on', '기한']]
-                    .filter(([key]) => typeof value[key] === 'string' && value[key].trim())
-                    .map(([key, label]) => label + ': ' + value[key]).join('\n');
-            }).filter(Boolean).join('\n\n'); findings.append(heading, content);
-        });
+        renderFindings(findings, '확인한 사실', documentRecord.keyFacts);
+        renderFindings(findings, '다음 할 일', documentRecord.proposedActions, true);
         const locked = documentRecord.accessLevel !== 'private';
         ['mail-save', 'mail-analyze'].forEach(id => field(id).disabled = locked);
         await works(); field('mail-work').value = documentRecord.workItemId || '';
