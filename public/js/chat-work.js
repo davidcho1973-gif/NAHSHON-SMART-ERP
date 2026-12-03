@@ -20,8 +20,8 @@
     }
     function card(item) {
         const archive = {queued:'보관 대기',saving:'보관 중',verified:'보관 검증 완료',failed:'보관 실패',paused:'보관 일시정지'};
-        const tasks = item.actions.map(action => '<div class="work-task"><b>'+esc(action.title)+'</b><small>'+esc(action.assignee || '담당 미지정')+' · '+esc(action.due_at || '기한 미정')+' · '+esc(action.status)+'</small>'+(action.evidence?'<blockquote>근거: '+esc(action.evidence)+'</blockquote>':'')+'</div>').join('');
-        return '<article class="work-card"><div class="work-card-head"><b>'+esc(item.name)+'</b><span class="work-tag '+(item.state==='failed'?'failed':item.state==='review_required'?'review_required':'')+'">'+esc(item.state_label)+'</span></div><div class="work-card-meta">'+esc(item.sender)+' · '+esc(item.size)+' · '+esc(item.created_at ? new Date(item.created_at).toLocaleString() : '')+'</div>'+(item.type?'<small>'+esc(item.type)+(item.revision?' · 개정 '+esc(item.revision):'')+'</small>':'')+'<p>'+esc(item.summary || (item.state==='failed'?'처리되지 않았습니다. 원본을 확인하고 재시도하세요.':item.can_read_analysis?'분석 결과를 기다리고 있습니다.':'원본은 이 방에서 열 수 있습니다. 분석 상세는 문서 권한에 따라 표시됩니다.'))+'</p>'+tasks+receiptForm(item)+'<small>OneDrive: '+esc(item.archive_state?(archive[item.archive_state]||'상태 확인 필요'):'자동 보관 연결 없음')+'</small><div class="work-card-actions">'+link(item.source_url,'당시 대화')+link(item.file_url,'원본 파일')+link(item.preview_url,'문서 보기')+(safe(item.analysis_retry_url)?'<button type="button" data-work-retry="'+esc(item.analysis_retry_url)+'">분석 재시도</button>':'')+'</div></article>';
+        const tasks = item.actions.map(action => '<div class="work-task"><b>'+esc(action.title)+'</b><small>'+esc(action.assignee || '담당 미지정')+' · '+esc(action.due_at || '기한 미정')+' · '+esc(({open:'확인 필요',in_progress:'진행 중',completed:'완료',ignored:'제외'})[action.status] || action.status)+'</small>'+(action.evidence?'<blockquote>근거: '+esc(action.evidence)+'</blockquote>':'')+'</div>').join('');
+        return '<article class="work-card"><div class="work-card-head"><b>'+esc(item.name)+'</b><span class="work-tag '+(item.state==='failed'?'failed':item.state==='review_required'?'review_required':'')+'">'+esc(item.state_label)+'</span></div><div class="work-card-meta">'+esc(item.sender)+' · '+esc(item.size)+' · '+esc(item.created_at ? new Date(item.created_at).toLocaleString() : '')+'</div>'+(item.type?'<small>'+esc(item.type)+(item.revision?' · 개정 '+esc(item.revision):'')+'</small>':'')+'<p>'+esc(item.summary || (item.state==='failed'?'처리되지 않았습니다. 원본을 확인하고 재시도하세요.':item.can_read_analysis?'분석 결과를 기다리고 있습니다.':'원본은 이 방에서 열 수 있습니다. 분석 상세는 문서 권한에 따라 표시됩니다.'))+'</p>'+tasks+receiptForm(item)+'<small>OneDrive: '+esc(item.archive_state?(archive[item.archive_state]||'상태 확인 필요'):'자동 보관 연결 없음')+'</small><div class="work-card-actions">'+link(item.source_url,'당시 대화')+link(item.file_url,'원본 파일')+link(item.preview_url,'문서 보기')+link(item.expense_review_url,'정산 검토 · 수정')+(safe(item.analysis_retry_url)?'<button type="button" data-work-retry="'+esc(item.analysis_retry_url)+'">분석 재시도</button>':'')+(safe(item.file_retry_url)?'<button type="button" data-work-retry="'+esc(item.file_retry_url)+'">파일 처리 재시도</button>':'')+'</div></article>';
     }
     async function load(append = false) {
         if (busy) return;
@@ -73,6 +73,7 @@
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || '접수하지 못했습니다. 입력 내용을 확인하세요.');
             await load();
+            status.textContent = '정산 기록 #'+data.expense_id+' · '+(({pending:'승인 대기',approved:'승인됨',paid:'지급됨',rejected:'반려됨'})[data.status] || data.status);
         } catch (error) { note.textContent = error.message; }
         finally { button.disabled = false; }
     });

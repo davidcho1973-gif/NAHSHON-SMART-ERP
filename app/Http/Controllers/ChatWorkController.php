@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\CommunicationService;
 use App\Services\Finance\DocumentExpenseConnector;
+use App\Support\AccessPolicy;
 use Illuminate\Http\Request;
 
 /** Read the canonical document/action records; never create a second work ledger. */
@@ -55,6 +56,8 @@ class ChatWorkController extends Controller
                 'revision' => $canRead ? $doc->revision : null,
                 'can_read_analysis' => $canRead,
                 'expense_status' => $canRead ? $expenses->get('document:'.$doc->id)?->status : null,
+                'expense_review_url' => $canRead && AccessPolicy::canManageMoney($request->user()) && $expenses->has('document:'.$doc->id)
+                    ? route('mobile-expense.edit', $expenses->get('document:'.$doc->id)->id, false) : null,
                 'receipt' => $canRead && $doc->document_type === 'receipt'
                     && in_array($doc->ai_status, ['ready', 'review_required'], true)
                     && (int) $file->message->sender_user_id === (int) $request->user()->id
@@ -67,6 +70,10 @@ class ChatWorkController extends Controller
                     ] : null,
                 'analysis_retry_url' => $canRead && $doc->ai_status === 'failed'
                     ? route('communication.work.retry', ['room' => $room, 'file' => $file], false) : null,
+                'file_retry_url' => (($file->processing_status === 'failed' && ! $file->intelligent_document_id)
+                    || ($file->cloud_archive['status'] ?? null) === 'failed')
+                    && ((int) $file->message->sender_user_id === (int) $request->user()->id || AccessPolicy::canManageSystem($request->user()))
+                    ? route('communication.file.retry', ['room' => $room, 'file' => $file], false) : null,
                 'actions' => $canRead ? $doc->actionItems->map(fn ($action) => [
                     'title' => $action->title, 'status' => $action->status,
                     'assignee' => $action->assignedUser?->name, 'due_at' => $action->due_at?->toDateString(),
