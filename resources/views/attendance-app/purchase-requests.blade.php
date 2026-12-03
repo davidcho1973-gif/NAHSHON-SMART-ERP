@@ -8,17 +8,18 @@
     @include('partials.field-app-theme')
     <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ substr(hash_file('sha256', public_path('css/purchase-requests.css')), 0, 16) }}">
 </head>
-<body class="field-app">
+<body class="field-app {{ ($embedded ?? false) ? 'pr-embedded' : '' }}">
 <div class="field-shell">
     <header class="field-header">
-        <a class="field-back" href="{{ route('attendance-app.index') }}">{{ __('← 홈') }}</a>
+        @unless($embedded ?? false)<a class="field-back" href="{{ route('attendance-app.index') }}">{{ __('← 홈') }}</a>@endunless
         @include('partials.lang-switch')
-        <h1>{{ __('구매신청') }}</h1>
+        <h1>{{ $purchaseRoom->name ?? __('구매신청') }}</h1>
         <a href="{{ route('user-manual') }}#purchase-requests">{{ __('사용 방법') }}</a>
     </header>
     <main class="field-content pr-mobile" id="purchase-mobile">
         <section class="field-card" id="pr-new">
             <div class="pr-toolbar"><h2>{{ __('새 요청') }}</h2></div>
+            @if($purchaseRoom ?? null)<p class="pr-help">{{ __('제출하면 이 방에 제품·수량·진행상태 카드가 공유됩니다.') }}</p>@endif
             <form id="pr-request-form" class="pr-intake">
                 <fieldset id="pr-fields" class="pr-intake">
                     <div class="pr-pair">
@@ -63,9 +64,9 @@
         </section>
         <section id="pr-mobile-detail" class="field-card" hidden aria-live="polite"></section>
     </main>
-    @include('partials.field-app-nav')
+    @unless($embedded ?? false)@include('partials.field-app-nav')@endunless
 </div>
-<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null)};</script>
+<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null)};</script>
 <script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-image-marker.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-image-marker.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-requests-mobile.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16) }}" defer></script>

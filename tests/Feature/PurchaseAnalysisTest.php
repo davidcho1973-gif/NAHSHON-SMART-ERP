@@ -135,4 +135,19 @@ class PurchaseAnalysisTest extends TestCase
         $result = app(PurchaseDraftAnalyzer::class)->analyze(new AiJob(['params' => ['mode' => 'search', 'text' => 'Test product https://example.com/item']]));
         $this->assertSame([], $result['candidates']);
     }
+
+    public function test_photo_only_product_search_is_accepted_by_the_http_intake(): void
+    {
+        Queue::fake();
+        Storage::fake('local');
+        config(['filesystems.wbs_photos_disk' => 'local']);
+        $site = Site::create(['code' => 'PUR-PHOTO', 'name' => 'Photo search', 'status' => 'active']);
+        $this->actingAsPurchaseUser($this->requester($site))->postJson('/purchase-requests/analyze', [
+            'site_id' => $site->id, 'mode' => 'search', 'text' => '', 'request_key' => (string) Str::uuid(),
+            'file' => UploadedFile::fake()->image('label.jpg'),
+        ])->assertStatus(202);
+        $this->assertSame('search', AiJob::sole()->params['mode']);
+        $this->assertSame('image/jpeg', AiJob::sole()->params['source']['mime']);
+        Queue::assertPushed(RunPurchaseAnalysis::class, 1);
+    }
 }

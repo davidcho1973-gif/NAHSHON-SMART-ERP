@@ -14,7 +14,7 @@
 <main class="sheet">
     <header><div>@if(\App\Support\Org::hasLogo())<img src="{{ route('org.logo', ['v' => \App\Support\Org::logoVersion()]) }}" alt="회사 로고">@endif<div class="brand">{{ \App\Support\Org::name() }}</div><h1>자재·장비 구매신청서</h1><div class="caption">PURCHASE REQUISITION</div></div><div class="number"><strong>{{ $purchase['form_number'] }}</strong><div>문서 버전 {{ $purchase['version'] }}</div><div>{{ $purchase['status_label'] }}</div></div></header>
     <section class="meta" aria-label="신청 정보">
-        <div><b>요청자</b>{{ $purchase['requester_name'] }}</div><div><b>신청일</b>{{ substr($purchase['created_at'] ?? '', 0, 10) }}</div>
+        <div><b>요청자</b>{{ $purchase['requester_name'] }}</div><div><b>신청일</b>{{ $purchase['requested_on'] }}</div>
         <div><b>현장</b>{{ $purchase['site_name'] }}</div><div><b>필요일</b>{{ $purchase['need_by'] ?: '미정' }}</div>
         @if($purchase['site_address'])<div class="wide"><b>현장 주소</b>{{ $purchase['site_address'] }}</div>@endif
         <div class="wide"><b>구매 승인 상태</b>{{ $purchase['approval_required'] ? (['pending' => '승인 대기', 'approved' => '승인 완료', 'rejected' => '반려'][$purchase['approval_status']] ?? '확인 필요') : '별도 전자승인 절차 미지정' }}</div>

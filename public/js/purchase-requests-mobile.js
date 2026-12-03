@@ -2,7 +2,7 @@
   'use strict';
   const P=window.PurchaseRequests,config=window.purchaseRequestConfig || {},$=id=>document.getElementById(id);
   let lines=[],files=[],requestKey=P.uuid(),submittedId=null,recorder=null,stream=null,recordTimer=null,recordingActive=false,busy=false,analysisJobId=null,analyzedFile=null;
-  const pendingKey='purchase-analysis-'+config.userId;
+  const pendingKey='purchase-analysis-'+config.userId+(config.roomId?'-room-'+config.roomId:'');
   const e=P.esc;
   function message(id,text,error) { const el=$(id);el.textContent=text || '';el.classList.toggle('pr-error',Boolean(error)); }
   function fileList() { $('pr-file-list').textContent=files.map(f=>f.name).join(' · ')+(files.length>1?' — 첫 파일 분석 · 전체 파일 첨부':''); }
@@ -53,7 +53,7 @@
     }catch(err){message('pr-analysis-message',err.message,true);}finally{busy=false;$('pr-analyze').disabled=false;$('pr-search').disabled=false;}
   }
   async function load() {
-    const res=await P.api('');
+    const res=await P.api(config.roomId?'?room_id='+encodeURIComponent(config.roomId):'');
     const previous=$('pr-request-site').value;
     $('pr-request-site').innerHTML='<option value="">선택하세요</option>'+(res.sites || []).map(s=>'<option value="'+s.id+'">'+e(s.name || s.code)+'</option>').join('');
     if(previous)$('pr-request-site').value=previous;else if(res.sites?.length===1)$('pr-request-site').value=res.sites[0].id;
@@ -86,7 +86,7 @@
     ev.preventDefault();if(recordingActive){message('pr-save-message','녹음 종료 후 보내주세요.',true);return;}if(busy)return;lines=readLines();if(!lines.length){message('pr-save-message','품목을 추가하세요.',true);return;}
     busy=true;$('pr-fields').disabled=true;message('pr-save-message','보내는 중…');
     try {
-      if(!submittedId){const r=await P.api('','POST',{request_key:requestKey,analysis_job_id:analysisJobId,site_id:Number($('pr-request-site').value),need_by:$('pr-need-by').value || null,note:$('pr-note').value || $('pr-input').value,lines});submittedId=r.request?.id || r.id;if(!submittedId)throw new Error('요청 번호를 받지 못했습니다.');if(analysisJobId&&analyzedFile)files=files.filter(f=>f!==analyzedFile);}
+      if(!submittedId){const r=await P.api('','POST',{request_key:requestKey,analysis_job_id:analysisJobId,...(config.roomId?{communication_room_id:config.roomId}:{}),site_id:Number($('pr-request-site').value),need_by:$('pr-need-by').value || null,note:$('pr-note').value || $('pr-input').value,lines});submittedId=r.request?.id || r.id;if(!submittedId)throw new Error('요청 번호를 받지 못했습니다.');if(analysisJobId&&analyzedFile)files=files.filter(f=>f!==analyzedFile);}
       while(files.length){await P.upload(submittedId,files[0],'request');files.shift();fileList();}
       const id=submittedId;submittedId=null;requestKey=P.uuid();analysisJobId=null;analyzedFile=null;lines=[];$('pr-request-form').reset();$('pr-draft').hidden=true;$('pr-candidates').hidden=true;fileList();message('pr-analysis-message','');message('pr-save-message','요청을 보냈습니다.');await load();await open(id);
     }catch(err){message('pr-save-message',(submittedId?'요청은 저장되었습니다. 첨부 전송을 완료하려면 다시 보내세요. ':'')+err.message,true);}finally{busy=false;$('pr-fields').disabled=false;}

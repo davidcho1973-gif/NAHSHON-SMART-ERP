@@ -26,6 +26,7 @@
          이 글꼴 하나로 어느 기기에서 열어도 같은 얼굴이 된다. CDN 이 안 닿으면
          뒤의 시스템 글꼴로 조용히 물러난다. --}}
     @include('partials.field-app-theme')
+    <link rel="stylesheet" href="{{ asset('css/chat-purchases.css') }}?v={{ hash_file('sha256', public_path('css/chat-purchases.css')) }}">
     <style>
 
         * { -webkit-tap-highlight-color: transparent; }
@@ -238,6 +239,14 @@
             <button type="button" class="pinbar" id="pinbar" hidden>📌 <span id="pin-text"></span><b id="pin-count"></b></button>
         </header>
 
+        @if($canPostTopLevel && \App\Support\PurchaseAccess::canRequest($user) && in_array($room->type, ['topic', 'group', 'site_chat', 'site_ops', 'company', 'team'], true))
+            <div class="chat-purchase-entry"><button type="button" id="chat-purchase-new">{{ __('구매신청') }}</button><span>{{ __('제품 선택 · 신청서 제출 · 인쇄') }}</span></div>
+            <dialog id="chat-purchase-dialog" class="chat-purchase-dialog" aria-label="{{ __('구매신청서') }}" data-room-id="{{ $room->id }}">
+                <div class="chat-purchase-toolbar"><strong>{{ __('구매신청서') }}</strong><button type="button" id="chat-purchase-close">{{ __('대화로 돌아가기') }}</button></div>
+                <iframe id="chat-purchase-frame" title="{{ __('구매신청서') }}"></iframe>
+            </dialog>
+        @endif
+
         <div id="stream-status" class="stream-status" role="status" hidden></div>
         <main class="field-content" id="thread" data-empty-message="{{ $room->type === 'assistant' ? __('“문서함에 어떤 자료가 있어?”처럼 바로 물어보세요.') : '첫 메시지를 보내 대화를 시작하세요.' }}"><div class="room-alert" id="chat-loading">대화를 불러오는 중…</div></main>
 
@@ -372,6 +381,7 @@
     </div>
 
 <script src="{{ asset('js/receipt-photo.js') }}?v={{ hash_file('sha256', public_path('js/receipt-photo.js')) }}"></script>
+<script src="{{ asset('js/chat-purchases.js') }}?v={{ hash_file('sha256', public_path('js/chat-purchases.js')) }}"></script>
 <script src="{{ asset('js/chat-uploads.js') }}?v={{ hash_file('sha256', public_path('js/chat-uploads.js')) }}"></script>
 <script>
     // 화면 안의 글도 서버와 같은 사전을 읽는다. 블레이드는 __(), 여기서는 t().
@@ -572,6 +582,7 @@
 
     function htmlFor(m) {
         if (!unifiedAi && m.assistantAnswer) return '';
+        if (m.purchaseCard && !m.removed && window.ChatPurchases) return window.ChatPurchases.card(m, esc);
         var isNotice = m.kind === 'announcement' || m.kind === 'system' || m.kind === 'attendance_alert';
         return isNotice ? noticeHtml(m) : bubbleHtml(m);
     }

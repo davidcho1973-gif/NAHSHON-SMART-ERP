@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Jobs\SendPurchaseInquiry;
 use App\Models\AiJob;
+use App\Models\CommunicationMessage;
 use App\Models\CommunicationNotification;
+use App\Models\CommunicationRoom;
 use App\Models\Company;
 use App\Models\MaterialReceipt;
 use App\Models\MobileExpense;
@@ -16,6 +18,7 @@ use App\Models\PurchaseRequestOrder;
 use App\Models\Site;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Services\Communication\RoomStreamService;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 use App\Support\WorkerDeviceSession;
@@ -70,6 +73,77 @@ class PurchaseRequestWorkflowTest extends TestCase
     {
         return array_merge(['site_id' => $this->site->id, 'need_by' => '2026-10-03', 'request_key' => (string) Str::uuid(),
             'lines' => [['name' => 'Copper elbow', 'specification' => '3/4 inch', 'quantity' => 10, 'unit' => 'EA', 'product_url' => 'https://example.com/elbow']]], $extra);
+    }
+
+    private function purchaseRoom(): CommunicationRoom
+    {
+        $room = CommunicationRoom::create(['company_id' => $this->company->id, 'site_id' => $this->site->id,
+            'name' => '자재구매 신청방', 'type' => CommunicationRoom::TYPE_GROUP, 'status' => 'active', 'created_by_id' => $this->requester->id]);
+        foreach ([$this->requester, $this->buyer] as $user) {
+            $room->members()->create(['user_id' => $user->id, 'role' => 'member', 'status' => 'active']);
+        }
+
+        return $room;
+    }
+
+    public function test_room_submission_posts_one_card_and_updates_it_from_the_canonical_request(): void
+    {
+        $room = $this->purchaseRoom();
+        $payload = $this->payload(['communication_room_id' => $room->id]);
+        $row = $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests', $payload)->assertOk()->json('request');
+        $this->postJson('/purchase-requests', $payload)->assertOk()->assertJsonPath('replayed', true);
+        $this->assertDatabaseCount('communication_messages', 1);
+        $message = CommunicationMessage::sole();
+        $this->assertSame(PurchaseRequest::class, $message->related_type);
+        $stream = app(RoomStreamService::class)->since($room, $this->requester, 0);
+        $this->assertSame('Copper elbow', $stream['messages'][0]['purchaseCard']['title']);
+        $this->assertSame('요청됨', $stream['messages'][0]['purchaseCard']['status']);
+        $this->assertSame('/attendance-app/purchase-requests?room_id='.$room->id.'&request='.$row['id'], $stream['messages'][0]['purchaseCard']['url']);
+        $this->assertArrayNotHasKey('amount', $stream['messages'][0]['purchaseCard']);
+        $this->actingAsPurchaseUser($this->buyer)->postJson('/purchase-requests/'.$row['id'].'/action', [
+            'action' => 'needs_info', 'reason' => 'size', 'version' => $row['version'],
+        ])->assertOk();
+        $updated = app(RoomStreamService::class)->since($room, $this->buyer, $message->id, 0, $stream['cursor']);
+        $this->assertSame($message->id, $updated['messages'][0]['id']);
+        $this->assertSame('정보 필요', $updated['messages'][0]['purchaseCard']['status']);
+        $this->assertSame('/?view=purchase-requests&request='.$row['id'], $updated['messages'][0]['purchaseCard']['url']);
+        $this->assertDatabaseCount('communication_messages', 1);
+        $this->actingAsPurchaseUser($this->requester)->get(route('communication.show', $room))->assertOk()
+            ->assertSee('chat-purchase-new')->assertSee('chat-purchase-dialog')->assertSee('제품 선택 · 신청서 제출 · 인쇄');
+    }
+
+    public function test_room_filter_and_summary_sharing_do_not_grant_full_purchase_access(): void
+    {
+        $room = $this->purchaseRoom();
+        $private = $this->createRequest();
+        $shared = $this->createRequest(['communication_room_id' => $room->id]);
+        $this->assertDatabaseCount('communication_messages', 1);
+        $this->getJson('/purchase-requests?room_id='.$room->id)->assertOk()->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.id', $shared['id']);
+        $this->get('/attendance-app/purchase-requests?room_id='.$room->id.'&embedded=1')->assertOk()->assertSee('자재구매 신청방')->assertSee('pr-embedded');
+        $peer = $this->user(['purchase_request_enabled' => false]);
+        $room->members()->create(['user_id' => $peer->id, 'role' => 'member', 'status' => 'active']);
+        $this->actingAsPurchaseUser($peer);
+        $card = app(RoomStreamService::class)->since($room, $peer, 0)['messages'][0]['purchaseCard'];
+        $this->assertSame('Copper elbow', $card['title']);
+        $this->assertNull($card['url']);
+        $this->assertNull($card['print_url']);
+        $this->get('/purchase-requests/'.$shared['id'].'/print')->assertForbidden();
+        $this->getJson('/purchase-requests/'.$private['id'])->assertForbidden();
+    }
+
+    public function test_room_association_rejects_private_room_outsiders_and_mismatched_sites(): void
+    {
+        $room = $this->purchaseRoom();
+        $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['communication_room_id' => $room->id]))->assertNotFound();
+        $this->get('/attendance-app/purchase-requests?room_id='.$room->id.'&embedded=1')->assertNotFound();
+        $this->requester->forceFill(['access_scope' => 'all_sites'])->save();
+        $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests', $this->payload([
+            'communication_room_id' => $room->id, 'site_id' => $this->otherSite->id,
+        ]))->assertUnprocessable();
+        $room->update(['status' => 'archived']);
+        $this->postJson('/purchase-requests', $this->payload(['communication_room_id' => $room->id]))->assertNotFound();
+        $this->assertDatabaseCount('purchase_requests', 0);
+        $this->assertDatabaseCount('communication_messages', 0);
     }
 
     public function test_unknown_product_quantity_can_be_requested_but_must_be_resolved_before_ordering(): void

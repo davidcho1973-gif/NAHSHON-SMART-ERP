@@ -5,3 +5,4 @@
 .pr-processing button{padding:10px 14px;min-height:44px;border:1px solid var(--border-default,#dbe5ed);border-radius:9px;background:var(--card,#fff);color:inherit;font:inherit;cursor:pointer}.pr-processing input{border:1px solid var(--border-default,#dbe5ed);border-radius:9px;background:var(--card,#fff);color:inherit;font:inherit}.pr-processing h3{margin-top:0}
 
 .pr-intake .pr-confirm{display:flex;align-items:center;gap:10px;font-weight:600}.pr-intake .pr-confirm input{width:20px;min-height:20px;height:20px;flex:0 0 20px}.pr-product-state{font-weight:600}.pr-edit-line details .pr-intake{margin-top:12px}.pr-request-card .pr-actions button{width:auto;border:1px solid var(--rule,#dbe5ed);padding:10px 14px}
+.pr-embedded .field-shell{max-width:none;min-height:100vh}.pr-embedded .field-content{padding-bottom:24px}.pr-embedded .field-header{position:static}

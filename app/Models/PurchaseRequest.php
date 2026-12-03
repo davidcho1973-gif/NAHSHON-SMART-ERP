@@ -17,6 +17,16 @@ class PurchaseRequest extends Model
 
     protected $guarded = ['id'];
 
+    protected static function booted(): void
+    {
+        static::updated(function (self $request): void {
+            if ($request->communication_room_id) {
+                CommunicationMessage::where('related_type', self::class)->where('related_id', $request->id)
+                    ->where('communication_room_id', $request->communication_room_id)->update(['updated_at' => now()]);
+            }
+        });
+    }
+
     protected function casts(): array
     {
         return ['approval_required' => 'boolean', 'approved_budget' => 'decimal:2', 'approved_at' => 'datetime', 'need_by' => 'date', 'eta' => 'date', 'version' => 'integer'];
