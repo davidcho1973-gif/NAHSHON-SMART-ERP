@@ -279,6 +279,69 @@ class ConstructionCommandCenterTest extends TestCase
     }
 
     /** @return array{Company, Site, Team, User} */
+    /**
+     * 2026-12-03: 지휘실 한 번이 영수증 원본·문서 전문을 전 기간 메모리에 올려
+     * 서버 프로세스를 죽였다(재시작 동안 ERP 전체 503). 집계 화면은 무거운 칼럼을
+     * 절대 읽지 않는다 — 쿼리 로그로 잠근다.
+     */
+    public function test_command_center_never_loads_receipt_originals_or_document_full_text(): void
+    {
+        [$company, $site, , $admin] = $this->siteFixture('MEM-01');
+        $project = Project::query()->create([
+            'company_id' => $company->id,
+            'site_id' => $site->id,
+            'project_code' => 'MEM-2026-001',
+            'name' => 'Memory Project',
+            'construction_type' => 'equipment_setting',
+            'project_stage' => 'in_progress',
+            'planned_completion_date' => '2026-08-20',
+        ]);
+        for ($i = 0; $i < 3; $i++) {
+            MobileExpense::query()->create([
+                'company_id' => $company->id,
+                'site_id' => $site->id,
+                'payment_type' => 'personal',
+                'category' => '5100 Job Materials',
+                'description' => 'Receipt '.$i,
+                'amount' => 100,
+                'expense_date' => '2026-07-26',
+                'status' => 'pending',
+                'receipt_file' => str_repeat('x', 200000),
+            ]);
+        }
+        $document = $this->document($admin, $company, $site, $project);
+        $document->forceFill(['extracted_text' => str_repeat('본문 ', 50000), 'search_text' => str_repeat('검색 ', 50000)])->save();
+
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+        $snapshot = app(\App\Services\CommandCenter\ConstructionCommandCenterService::class)->snapshot($admin, 'ALL');
+        $queries = \Illuminate\Support\Facades\DB::getQueryLog();
+        \Illuminate\Support\Facades\DB::disableQueryLog();
+
+        $this->assertTrue($snapshot['success']);
+        $this->assertSame(3, $snapshot['finance']['pendingExpenseCount']);
+        $this->assertEqualsWithDelta(300.0, $snapshot['finance']['pendingExpenseAmount'], 0.001);
+        $this->assertSame(1, $snapshot['documents']['total']);
+        $this->assertSame(1, $snapshot['documents']['reviewPending']);
+        // 칼럼을 줄여도 «마지막 갱신» 은 그대로 나와야 한다.
+        $costSource = collect($snapshot['sources'])->firstWhere('label', '비용·급여');
+        $this->assertNotNull($costSource['latestAt']);
+
+        foreach ($queries as $query) {
+            $sql = $query['query'];
+            foreach (['mobile_expenses', 'intelligent_documents'] as $table) {
+                if (preg_match('/from "'.$table.'"/', $sql)) {
+                    $this->assertStringNotContainsString('select *', $sql, $table.' 를 통째로 읽었다: '.$sql);
+                    $this->assertStringNotContainsString('select "'.$table.'".*', $sql, $table.' 를 통째로 읽었다: '.$sql);
+                }
+            }
+            foreach (['receipt_file"', 'ocr_data"', 'extracted_text"', 'search_text"', 'ai_payload"'] as $heavy) {
+                // has_receipt 판정(octet_length)만 허용 — 내용 자체는 오지 않는다.
+                $withoutLengthCheck = preg_replace('/octet_length\(receipt_file\) > 0|receipt_file IS NOT NULL/', '', $sql);
+                $this->assertStringNotContainsString($heavy, $withoutLengthCheck, '무거운 칼럼을 읽었다: '.$sql);
+            }
+        }
+    }
+
     private function siteFixture(string $code, ?Company $company = null): array
     {
         $company ??= Company::query()->create([
