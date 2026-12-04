@@ -62,6 +62,9 @@
        CSS 가 갈라져서, 한 곳을 고쳐 전부에 반영할 길이 막힌다.
        밝은 테마 규칙보다 뒤에 와야 두 테마 모두에서 이긴다. --}}
   <style>
+    /* Author display rules must not override permission-driven hidden state. */
+    [data-view][hidden], [data-mobile-view][hidden], .nav-section[hidden] { display: none !important; }
+    .nav-sub.permission-standalone { display: block; }
     :root, body[data-theme="light"], body[data-theme="dark"] {
       --brand-primary: {{ \App\Support\Org::color() }};
       --brand-primary-dim: {{ \App\Support\Org::colorDim() }};
@@ -1409,7 +1412,12 @@
       // 별도 스크립트 블록(출퇴근 모달 등)에서도 참조할 수 있도록 전역 노출.
       window.authenticatedAccount = authenticatedAccount;
       function jobViewAllowed(view){return (authenticatedAccount.allowed_views || []).includes(view);}
-      document.querySelectorAll('[data-view]').forEach(function(el){if(!jobViewAllowed(el.dataset.view))el.hidden=true;});
+      document.querySelectorAll('[data-view], [data-mobile-view]').forEach(function(el){el.hidden=!jobViewAllowed(el.dataset.view || el.dataset.mobileView);});
+      document.querySelectorAll('.nav-sub[data-sub]').forEach(function(list){
+        var parent=document.querySelector('[data-group="'+list.dataset.sub+'"]');
+        list.classList.toggle('permission-standalone',!!parent && parent.hidden && [...list.querySelectorAll('[data-view]')].some(function(el){return !el.hidden;}));
+      });
+      document.querySelectorAll('.nav-section').forEach(function(section){section.hidden=![...section.querySelectorAll('[data-view]')].some(function(el){return !el.hidden;});});
 
       const accountDefaults = {
         company: ORG_NAME,
