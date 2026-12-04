@@ -25,7 +25,8 @@ final class AiInformationAccess
 
     public static function siteId(User $user): ?int
     {
-        return $user->allowed_site_id ?: $user->employee?->site_id;
+        return $user->allowed_site_id ?: $user->employee?->site_id
+            ?: ($user->access_scope === 'team' ? $user->allowedTeam?->site_id : null);
     }
 
     public static function canUseSite(User $user, Site $site): bool

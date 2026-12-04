@@ -22,7 +22,7 @@ class LegacyOperationsTest extends TestCase
 
     private function admin(): void
     {
-        $this->actingAsPersonalAppUser(User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']));
+        $this->actingAsPersonalAppUser(User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']));
     }
 
     public function test_admin_and_foreman_read_the_assigned_technical_document(): void

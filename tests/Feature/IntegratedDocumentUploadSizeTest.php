@@ -27,7 +27,7 @@ class IntegratedDocumentUploadSizeTest extends TestCase
 
     private function admin(): User
     {
-        return User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        return User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
     }
 
     public function test_file_above_max_is_rejected_with_korean_message(): void

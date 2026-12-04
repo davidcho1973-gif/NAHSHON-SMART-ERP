@@ -42,7 +42,7 @@ class OpsPhotoAsyncTest extends TestCase
 
     private function user(): User
     {
-        return User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        return User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
     }
 
     /** 실제 폰 사진처럼 잘 안 눌리는(노이즈 많은) 큰 JPEG 을 만든다. */

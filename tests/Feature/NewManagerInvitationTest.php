@@ -165,7 +165,7 @@ class NewManagerInvitationTest extends TestCase
         $this->finish($second)->assertGone();
         $third = $this->issue();
         $this->owner->update(['access_role' => 'admin']);
-        $this->assertSame([], app(UserAccessService::class)->list()['newInvitations']);
+        $this->assertFalse(app(UserAccessService::class)->list()['success']);
         $this->assertFalse(app(ManagerInvitationService::class)->revokeNew($third['id'])['success']);
         $this->guest();
         $this->get($third['url'])->assertRedirect(route('login', ['app' => 1]));

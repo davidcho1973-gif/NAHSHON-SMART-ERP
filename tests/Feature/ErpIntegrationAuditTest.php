@@ -75,7 +75,7 @@ class ErpIntegrationAuditTest extends TestCase
 
     public function test_employee_identity_cannot_be_linked_to_two_accounts(): void
     {
-        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']));
+        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']));
         $employee = Employee::create(['name' => 'Existing worker', 'phone' => '+12025550111']);
         User::factory()->create(['employee_id' => $employee->id]);
         $result = app(UserAccessService::class)->save(['name' => 'New login', 'email' => 'duplicate@example.test', 'role' => 'worker', 'scope' => 'self', 'status' => 'active', 'employeeId' => $employee->id]);

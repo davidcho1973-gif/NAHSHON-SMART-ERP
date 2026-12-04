@@ -193,6 +193,7 @@ class WorkerEnrollmentTest extends TestCase
         $enrollment = $this->submit();
         $this->actingAs($this->admin)->post(route('worker-enrollment.approve', $enrollment), ['confirmed' => 1]);
         $user = $enrollment->fresh()->employee->user;
+        $this->actingAs(User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']));
         $result = app(UserAccessService::class)->save([
             'id' => $user->id, 'name' => 'Kim Worker', 'email' => '', 'role' => 'worker',
             'scope' => 'self', 'status' => 'active', 'employeeId' => $user->employee_id,
