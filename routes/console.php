@@ -167,7 +167,8 @@ Schedule::command('queue:work meeting-analysis --queue=meetings --stop-when-empt
 Schedule::command('erp:harvest-knowledge')->hourly();
 
 // Durable purchase analysis and notifications survive closing the personal app.
-Schedule::command('queue:work document-analysis --queue=purchase-notifications,purchases,claim-evidence --stop-when-empty --max-time=50 --tries=1 --timeout=600')
+// slack-alerts: unified alerts delivered to Slack (PublishUnifiedAlertToSlackJob).
+Schedule::command('queue:work document-analysis --queue=purchase-notifications,purchases,claim-evidence,slack-alerts --stop-when-empty --max-time=50 --tries=1 --timeout=600')
     ->everyMinute()->withoutOverlapping(15)->runInBackground();
 
 // Reuse the existing bounded worker; enabled contracts retain the authorizing manager.
