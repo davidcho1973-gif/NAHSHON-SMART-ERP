@@ -27,9 +27,19 @@ class SubmittalResearchTest extends TestCase
 
     public function test_purchase_research_preserves_model_specification_and_uncertainty(): void
     {
-        $this->fakeClaude([['maker' => 'Test maker', 'product' => 'Test product', 'model_number' => 'TEST-075',
-            'specification' => '3/4 inch', 'url' => 'https://example.com/product', 'why' => 'Connection needs confirmation']]);
+        config(['services.gemini.api_key' => 'test-gemini']);
+        Http::fakeSequence()->push(['candidates' => [[
+            'finishReason' => 'STOP', 'content' => ['parts' => [['text' => 'Test maker TEST-075 3/4 inch; connection needs confirmation']]],
+            'groundingMetadata' => ['groundingChunks' => [['web' => ['uri' => 'https://example.com/product', 'title' => 'Test maker']]]],
+        ]]])->push(['candidates' => [[
+            'finishReason' => 'STOP', 'content' => ['parts' => [['text' => json_encode(['candidates' => [
+                ['maker' => 'Test maker', 'product' => 'Test product', 'model_number' => 'TEST-075',
+                    'specification' => '3/4 inch', 'source_index' => 0, 'why' => 'Connection needs confirmation'],
+            ]])]]],
+        ]]]);
         $result = app(SubmittalResearchService::class)->researchProducts('Test product');
+        $this->assertSame('gemini', $result['engine']);
+        $this->assertSame('https://example.com/product', $result['candidates'][0]['url']);
         $this->assertSame('TEST-075', $result['candidates'][0]['model_number']);
         $this->assertSame('3/4 inch', $result['candidates'][0]['specification']);
         $this->assertSame('Connection needs confirmation', $result['candidates'][0]['why']);
