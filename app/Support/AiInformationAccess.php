@@ -36,7 +36,7 @@ final class AiInformationAccess
         if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
             return in_array((int) $site->id, JobAccess::siteIds($user), true);
         }
-        if (AccessPolicy::canManageSystem($user)) {
+        if ($user->access_role === 'super_admin') {
             return true;
         }
         if (! AccessPolicy::canSeeCompany($user, $site->company_id)) {

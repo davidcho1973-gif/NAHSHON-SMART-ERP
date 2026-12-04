@@ -8,7 +8,6 @@
     <a class="rail-link" href="{{ route('communication.activity') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0v6l2 3H4l2-3V9ZM10 21h4"/></svg><span>{{ __('활동') }}</span></a>
     <a class="rail-link" href="{{ route('communication.search', isset($selectedSite) ? ['site_id' => $selectedSite->id] : []) }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg><span>{{ __('검색') }}</span></a>
     <div class="rail-spacer"></div>
-    <a class="rail-link" href="{{ route('site-workspaces.index') }}"><span>{{ __('현장 선택') }}</span></a>
     <button class="rail-link" type="button" onclick="window.ChatInstall?.show()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4M12 6v8m-3-3 3 3 3-3"/></svg><span>{{ __('앱 설치') }}</span></button>
     @include('communication.partials.personal-menu')
 </nav>

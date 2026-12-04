@@ -18,7 +18,7 @@ final class OperationalAccess
     {
         $user ??= auth()->user();
         // Domain services also run as trusted console jobs, without a web actor.
-        if (! $user || AccessPolicy::canManageSystem($user)) {
+        if (! $user || $user->access_role === 'super_admin') {
             return $query;
         }
 
@@ -29,7 +29,7 @@ final class OperationalAccess
     {
         $user ??= auth()->user();
         abort_unless($user, 403);
-        if (AccessPolicy::canManageSystem($user)) {
+        if ($user->access_role === 'super_admin') {
             return;
         }
         $site = $siteId ? Site::find($siteId) : null;

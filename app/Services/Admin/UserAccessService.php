@@ -42,16 +42,15 @@ class UserAccessService
     }
 
     /** 이 화면을 열 수 있는 역할. */
-    public const VIEW_ROLES = ['super_admin', 'admin', 'hr_manager'];
+    public const VIEW_ROLES = ['super_admin'];
 
     /** 계정을 만들고 고칠 수 있는 역할. */
-    public const MANAGE_ROLES = ['super_admin', 'admin', 'hr_manager'];
+    public const MANAGE_ROLES = ['super_admin'];
 
     /**
      * 지금 로그인한 사람이 부여할 수 있는 역할.
      *
-     * 슈퍼관리자만 슈퍼관리자를 만들 수 있고, 관리자는 관리자까지, 인사담당자는 그 아래까지다.
-     * 이게 없으면 인사담당자가 아무 계정이나 슈퍼관리자로 올린 뒤 그 계정으로 로그인할 수 있다.
+     * 현장과 업무 권한은 슈퍼관리자만 부여한다. 인사 업무 권한은 계정 권한 부여와 별개다.
      *
      * @return array<string, string>
      */
@@ -61,8 +60,7 @@ class UserAccessService
 
         return match ($actor?->access_role) {
             'super_admin' => User::ROLE_OPTIONS,
-            'admin' => array_diff_key(User::ROLE_OPTIONS, ['super_admin' => '']),
-            default => array_diff_key(User::ROLE_OPTIONS, ['super_admin' => '', 'admin' => '']),
+            default => [],
         };
     }
 
@@ -75,7 +73,7 @@ class UserAccessService
 
         return $actor !== null
             && $actor->account_status === 'active'
-            && in_array($actor->access_role, self::VIEW_ROLES, true);
+            && $actor->access_role === 'super_admin';
     }
 
     public function canManage(?User $actor = null): bool
@@ -87,7 +85,7 @@ class UserAccessService
 
         return $actor !== null
             && $actor->account_status === 'active'
-            && in_array($actor->access_role, self::MANAGE_ROLES, true);
+            && $actor->access_role === 'super_admin';
     }
 
     /**
