@@ -310,7 +310,7 @@ class WbsTest extends TestCase
         // Global fixture has no site: use a global administrator; scoped access is covered in LegacyBoundaryTest.
         // ConvertEmptyStringsToNull 미들웨어가 '' 를 null 로 바꿔도 배정 해제가 동작해야 한다.
         $this->seedTree();
-        $user = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $user = User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
 
         $res = $this->actingAs($user)->postJson('/smart-company-api/api_updateWbsRow', [
             'args' => ['TST-01-W-1.1.1', ['담당사' => '']], 'siteId' => 'ALL',

@@ -8,6 +8,8 @@ use App\Models\Team;
 use App\Models\User;
 use App\Support\CurrentCompany;
 use App\Support\JobAccess;
+use App\Support\JobEndpointPolicy;
+use App\Support\OperationalAccess;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -19,17 +21,15 @@ class SmartCompanyController extends Controller
     {
         $siteOptions = [];
         $user = auth()->user();
+        $view = request()->query('view', 'dashboard');
+        abort_unless(is_string($view) && $user && JobEndpointPolicy::canViewPage($user, $view), 403, '이 업무를 볼 권한이 없습니다.');
 
         try {
             if (Schema::hasTable('sites')) {
                 $query = Site::query()->where('status', 'active');
 
-                // Role-based filtering for site visibility
-                if ($user && ! in_array($user->access_role, ['super_admin', 'admin', 'hr_manager', 'payroll'], true)) {
-                    if ($user->allowed_site_id) {
-                        $query->where('id', $user->allowed_site_id);
-                    }
-                }
+                // Use the same issued site grants as APIs and personal-app evidence.
+                $query->whereIn('id', OperationalAccess::siteIds($user));
 
                 $siteOptions = $query->orderBy('code')
                     ->get()
@@ -49,14 +49,20 @@ class SmartCompanyController extends Controller
             $siteOptions = [];
         }
 
-        $siteNames = ['ALL' => 'Global'];
+        $siteNames = ['ALL' => $user->access_role === 'super_admin' ? 'Global' : '담당 현장 전체'];
         foreach ($siteOptions as $site) {
             $siteNames[$site['code']] = $site['label'];
         }
+        $requestedSite = request()->query('site', 'ALL');
+        abort_unless(is_string($requestedSite) && array_key_exists($requestedSite, $siteNames), 403, '배정받지 않은 현장입니다.');
+        $singleAssignedSite = $user->access_role !== 'super_admin' && count($siteOptions) === 1;
+        $initialSiteCode = $singleAssignedSite ? $siteOptions[0]['code'] : $requestedSite;
 
         return view('smart-company.index', [
             'siteOptions' => $siteOptions,
             'siteNames' => $siteNames,
+            'initialSiteCode' => $initialSiteCode,
+            'singleAssignedSite' => $singleAssignedSite,
             'authUser' => $user instanceof User ? $this->authUserViewData($user) : null,
             // 회사 전환은 예전 관리자 패널에만 있었다. 패널을 없애면서 여기로 옮긴다 —
             // 회사가 하나뿐인 사람에게는 보이지 않는다.
@@ -82,6 +88,7 @@ class SmartCompanyController extends Controller
             'raw_role' => $user->access_role,
             'job_role' => $user->job_role, 'job_label' => JobAccess::label($user),
             'job_permissions' => $user->job_permissions,
+            'allowed_views' => JobEndpointPolicy::allowedPages($user),
             'site_code' => $user->employee?->site?->code,
             'can_access_admin' => $user->account_status === 'active'
                 && in_array($user->access_role, User::ADMIN_PANEL_ROLES, true),

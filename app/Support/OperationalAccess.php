@@ -9,6 +9,13 @@ use Illuminate\Database\Eloquent\Model;
 /** Shared site boundary for legacy HTTP adapters and their backing queries. */
 final class OperationalAccess
 {
+    /** Existing explicit all-site administrator grants include company-wide records without a site. */
+    public static function hasUnrestrictedSites(User $user): bool
+    {
+        return $user->account_status === 'active' && ($user->access_role === 'super_admin'
+            || (! JobAccess::managed($user) && $user->access_scope === 'all_sites' && AccessPolicy::canManageSystem($user)));
+    }
+
     public static function siteIds(User $user): array
     {
         return Site::query()->get()->filter(fn (Site $s) => AiInformationAccess::canUseSite($user, $s))->modelKeys();
@@ -18,7 +25,7 @@ final class OperationalAccess
     {
         $user ??= auth()->user();
         // Domain services also run as trusted console jobs, without a web actor.
-        if (! $user || AccessPolicy::canManageSystem($user)) {
+        if (! $user || self::hasUnrestrictedSites($user)) {
             return $query;
         }
 
@@ -29,7 +36,7 @@ final class OperationalAccess
     {
         $user ??= auth()->user();
         abort_unless($user, 403);
-        if (AccessPolicy::canManageSystem($user)) {
+        if (self::hasUnrestrictedSites($user)) {
             return;
         }
         $site = $siteId ? Site::find($siteId) : null;

@@ -68,8 +68,11 @@ class UserAccessAdminTest extends TestCase
         $this->assertDatabaseHas('auth_events', ['event' => 'purchase_permissions_changed', 'user_id' => $manager->id, 'actor_id' => $super->id]);
         $this->actingAsPurchaseUser($this->user('admin'));
         unset($input['purchaseRequestAccess'], $input['purchaseBuyerAccess']);
+        $this->assertFalse($this->svc()->save($input)['success']);
+        $this->actingAsPurchaseUser($super);
         $this->assertTrue($this->svc()->save($input)['success']);
         $this->assertTrue($manager->fresh()->purchase_request_enabled);
+        $this->actingAsPurchaseUser($this->user('admin'));
         $this->assertFalse($this->svc()->save(array_merge($input, ['scope' => 'all_sites']))['success']);
         $this->assertFalse($this->svc()->save(array_merge($input, ['email' => 'takeover@example.test']))['success']);
         $this->assertFalse($this->svc()->delete($manager->id)['success']);
@@ -113,17 +116,15 @@ class UserAccessAdminTest extends TestCase
         $this->assertFalse($this->svc()->list()['success'], '정지된 계정은 권한이 남아 있어도 막혀야 한다');
     }
 
-    public function test_an_hr_manager_can_read_the_account_list(): void
+    public function test_an_hr_manager_cannot_read_the_permission_management_list(): void
     {
         $me = $this->user('hr_manager');
         $this->actingAsPurchaseUser($me);
         $worker = $this->user('worker');
 
         $res = $this->svc()->list();
-        $this->assertTrue($res['success']);
-        $ids = array_column($res['rows'], 'id');
-        $this->assertContains($me->id, $ids);
-        $this->assertContains($worker->id, $ids);
+        $this->assertFalse($res['success']);
+        $this->assertArrayNotHasKey('rows', $res);
     }
 
     // ── 권한 상승 방지 ───────────────────────────────────────────────────
@@ -135,7 +136,7 @@ class UserAccessAdminTest extends TestCase
         $roles = array_keys($this->svc()->assignableRoles());
         $this->assertNotContains('super_admin', $roles);
         $this->assertNotContains('admin', $roles);
-        $this->assertContains('site_manager', $roles);
+        $this->assertSame([], $roles);
     }
 
     public function test_an_admin_cannot_grant_super_admin(): void
@@ -163,7 +164,7 @@ class UserAccessAdminTest extends TestCase
         ]);
 
         $this->assertFalse($res['success']);
-        $this->assertArrayHasKey('role', $res['errors']);
+        $this->assertArrayHasKey('error', $res);
         $this->assertSame(0, User::where('email', 'x@example.test')->count(), '거절된 요청은 계정을 만들지 않아야 한다');
     }
 
@@ -171,7 +172,7 @@ class UserAccessAdminTest extends TestCase
 
     public function test_you_cannot_change_your_own_role(): void
     {
-        $me = $this->user('admin');
+        $me = $this->user('super_admin');
         $this->actingAsPurchaseUser($me);
 
         $res = $this->svc()->save([
@@ -180,7 +181,7 @@ class UserAccessAdminTest extends TestCase
         ]);
 
         $this->assertFalse($res['success']);
-        $this->assertSame('admin', $me->fresh()->access_role, '실수로 자기를 강등하면 되돌릴 사람이 없을 수 있다');
+        $this->assertSame('super_admin', $me->fresh()->access_role, '실수로 자기를 강등하면 되돌릴 사람이 없을 수 있다');
     }
 
     public function test_you_cannot_suspend_or_delete_yourself(): void
@@ -250,7 +251,7 @@ class UserAccessAdminTest extends TestCase
         $target = $this->user('worker');
         $this->actingAsPurchaseUser($this->user('hr_manager'));
 
-        $this->assertFalse($this->svc()->delete($target->id)['success'], '인사담당자는 만들고 고칠 수는 있어도 지울 수는 없다');
+        $this->assertFalse($this->svc()->delete($target->id)['success'], '인사 업무 권한은 계정 권한 변경 권한이 아니다');
         $this->assertNotNull(User::find($target->id));
     }
 
@@ -258,7 +259,7 @@ class UserAccessAdminTest extends TestCase
 
     public function test_a_scope_of_site_requires_a_site(): void
     {
-        $this->actingAsPurchaseUser($this->user('admin'));
+        $this->actingAsPurchaseUser($this->user('super_admin'));
 
         $res = $this->svc()->save([
             'name' => '김현장', 'email' => 'site@example.test',
@@ -271,7 +272,7 @@ class UserAccessAdminTest extends TestCase
 
     public function test_a_duplicate_email_is_reported_on_the_email_field(): void
     {
-        $this->actingAsPurchaseUser($this->user('admin'));
+        $this->actingAsPurchaseUser($this->user('super_admin'));
         $existing = $this->user('worker');
 
         $res = $this->svc()->save([
@@ -285,7 +286,7 @@ class UserAccessAdminTest extends TestCase
 
     public function test_editing_keeps_your_own_email(): void
     {
-        $this->actingAsPurchaseUser($this->user('admin'));
+        $this->actingAsPurchaseUser($this->user('super_admin'));
         $row = $this->user('worker');
 
         $res = $this->svc()->save([
@@ -299,7 +300,7 @@ class UserAccessAdminTest extends TestCase
 
     public function test_a_new_account_is_created_with_the_chosen_scope(): void
     {
-        $this->actingAsPurchaseUser($this->user('admin'));
+        $this->actingAsPurchaseUser($this->user('super_admin'));
         $site = Site::create(['code' => 'LG_ESS_PH', 'name' => 'LG PHOENIX', 'timezone' => 'America/Phoenix', 'status' => 'active']);
 
         $res = $this->svc()->save([
@@ -317,9 +318,9 @@ class UserAccessAdminTest extends TestCase
 
     // ── API 경로 ─────────────────────────────────────────────────────────
 
-    public function test_the_api_exposes_the_screen_to_an_admin(): void
+    public function test_the_api_exposes_the_screen_to_a_super_admin(): void
     {
-        $this->actingAsPurchaseUser($this->user('admin'));
+        $this->actingAsPurchaseUser($this->user('super_admin'));
 
         $this->api('api_getUserAccessList')->assertOk()->assertJsonPath('success', true);
         $this->api('api_getUserAccessOptions')->assertOk()->assertJsonPath('success', true);
@@ -347,14 +348,13 @@ class UserAccessAdminTest extends TestCase
     {
         $this->actingAsPurchaseUser($this->user('hr_manager'));
 
-        $values = array_column($this->svc()->options()['roles'], 'value');
-        $this->assertNotContains('super_admin', $values);
-        $this->assertNotContains('admin', $values);
+        $this->assertFalse($this->svc()->options()['success']);
+        $this->assertSame([], $this->svc()->assignableRoles());
     }
 
     public function test_the_list_marks_your_own_row(): void
     {
-        $me = $this->user('admin');
+        $me = $this->user('super_admin');
         $this->actingAsPurchaseUser($me);
 
         $rows = collect($this->svc()->list()['rows']);

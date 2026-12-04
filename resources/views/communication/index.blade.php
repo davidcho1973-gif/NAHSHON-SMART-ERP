@@ -18,7 +18,6 @@
             <div class="header-actions">@include('communication.partials.personal-menu', ['mobilePersonal' => true])<button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
         </div></header>
         <main class="field-content">
-            <div class="chat-card"><a href="{{ route('site-workspaces.index') }}">{{ __('현장 선택') }}</a> · <strong>{{ $selectedSite ? $selectedSite->code.' · '.$selectedSite->name : __('권한 내 모든 대화') }}</strong>@if($selectedSite)<a href="{{ route('site-workspaces.show', $selectedSite) }}"> · {{ __('현장 업무') }}</a>@endif</div>
             <div class="pad">@include('partials.push-optin')</div>
             @if($errors->any())<div class="chat-error" role="alert">{{ $errors->first() }}</div>@endif
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif

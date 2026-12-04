@@ -8,6 +8,28 @@ use Illuminate\Http\Request;
 /** Managed job profiles fail closed on endpoints that have not been assigned to a business module. */
 final class JobEndpointPolicy
 {
+    public static function canViewPage(User $user, string $view): bool
+    {
+        if ($user->account_status !== 'active') {
+            return false;
+        }
+        if ($view === 'access-control') {
+            return $user->access_role === 'super_admin';
+        }
+        if ($user->access_role === 'super_admin' || ! JobAccess::managed($user)) {
+            return true;
+        }
+        $pages = config('job_views', []);
+
+        return array_key_exists($view, $pages)
+            && ($pages[$view] === null || JobAccess::can($user, $pages[$view]));
+    }
+
+    public static function allowedPages(User $user): array
+    {
+        return array_values(array_filter(array_keys(config('job_views', [])), fn ($view) => self::canViewPage($user, $view)));
+    }
+
     public static function legacy(string $method, array $args = []): ?array
     {
         $entry = config('job_endpoints.legacy.'.$method);
