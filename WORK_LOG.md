@@ -1,3 +1,7 @@
+## CODEX — 2026-12-03 OneDrive-first chat uploads and image preview
+- Root cause: archive dispatch and storage both waited for AI completion; raw images were embedded as intrinsic-size iframe documents. Connected public-chat uploads now queue the original archive first, verify remote bytes, then release canonical document intake/AI/ERP connectors. Existing in-flight intake jobs also respect this gate. Disabled/failed destinations never release new analysis. Unconnected/private-room behavior and existing archive paths are preserved.
+- Image previews use one fit-to-container renderer for inline and modal views, with keyboard/click original-size toggling. No financial approval or payment is performed. Validation and deployment results follow in the PR.
+
 ## CODEX — 2026-12-03 Site workspaces and mandatory site boundaries
 - Root cause: room membership could outlive a site assignment, document ownership could bypass the site boundary, and navigation/AI lacked explicit selected-site context. Added one URL-scoped site workspace and enforced assigned-site checks before room membership/document ownership paths.
 - Preserve historical records; no schema or data migration. Separate personal AI history per site, scope conversation/document retrieval, reject populated-room reclassification, filter purchase context, and retain document-site context through the ERP redirect. Job accounts support multiple assigned sites without legacy carrier-role escalation.

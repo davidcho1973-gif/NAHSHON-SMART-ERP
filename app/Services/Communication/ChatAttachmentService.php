@@ -2,6 +2,7 @@
 
 namespace App\Services\Communication;
 
+use App\Jobs\ArchiveChatAttachmentJob;
 use App\Jobs\ProcessChatAttachmentJob;
 use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
@@ -106,7 +107,11 @@ class ChatAttachmentService
         if (self::shouldFileToHub($room)) {
             // afterCommit previously still copied/decoded files inside the send request.
             // Queue only the permanent id so delivery never waits for document intake.
-            ProcessChatAttachmentJob::dispatch($attachment->id)->afterCommit();
+            if ($attachment->chat_drive_destination_id) {
+                ArchiveChatAttachmentJob::dispatch($attachment->id)->afterCommit();
+            } else {
+                ProcessChatAttachmentJob::dispatch($attachment->id)->afterCommit();
+            }
         }
 
         return $attachment;
