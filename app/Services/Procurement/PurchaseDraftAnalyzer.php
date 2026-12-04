@@ -17,6 +17,9 @@ class PurchaseDraftAnalyzer
     {
         $params = $job->params;
         $text = (string) ($params['text'] ?? '');
+        if (($params['mode'] ?? '') === 'link') {
+            return app(GeminiProductResearch::class)->research($text, $params['product_url']);
+        }
         if (($params['mode'] ?? '') === 'search') {
             // Search previously discarded attached labels/photos, losing the requester's best product evidence.
             $draft = ! empty($params['source']) ? $this->extract(array_merge($params, ['mode' => 'request'])) : null;

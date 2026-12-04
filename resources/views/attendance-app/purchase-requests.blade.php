@@ -18,7 +18,7 @@
     </header>
     <main class="field-content pr-mobile" id="purchase-mobile">
         <section class="field-card" id="pr-new">
-            <div class="pr-toolbar"><h2>{{ __('새 요청') }}</h2></div>
+            <div class="pr-toolbar"><h2>{{ __('Gemini 자재 구매 도우미') }}</h2></div>
             @if($purchaseRoom ?? null)<p class="pr-help">{{ __('제출하면 이 방에 제품·수량·진행상태 카드가 공유됩니다.') }}</p>@endif
             <form id="pr-request-form" class="pr-intake">
                 <fieldset id="pr-fields" class="pr-intake">
@@ -44,16 +44,16 @@
                     </div>
                     <input id="pr-source-files" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.mp3,.m4a,.wav,.webm,.ogg" multiple hidden>
                     <input id="pr-camera-file" type="file" accept="image/*" capture="environment" hidden>
-                    <label id="pr-link-field" hidden>{{ __('제품 링크') }}<input id="pr-product-link" type="url" placeholder="https://"></label>
+                    <div id="pr-link-field"><label>{{ __('제품 링크') }}<input id="pr-product-link" type="url" placeholder="https://"></label><p class="pr-help">{{ __('외부 상품이나 이전에 구매한 제품의 공개 링크를 붙여 넣으세요.') }}</p><div class="pr-actions"><button id="pr-link-read" type="button">{{ __('Gemini로 링크 읽기') }}</button><button id="pr-link-add" type="button">{{ __('링크 그대로 담기') }}</button></div></div>
                     <div id="pr-image-editor" hidden></div>
                     <div id="pr-file-list" class="pr-help"></div>
                     <div class="pr-actions">
-                        <button id="pr-search" type="button" class="pr-primary">{{ __('AI로 제품 찾기') }}</button>
+                        <button id="pr-search" type="button" class="pr-primary">{{ __('Gemini로 자재 검색') }}</button>
                         <button id="pr-analyze" type="button">{{ __('내 자료 정리하기') }}</button>
                         <button id="pr-manual" type="button">{{ __('직접 입력') }}</button>
                     </div>
                     <p id="pr-analysis-message" role="status" class="pr-status-message"></p>
-                    <div id="pr-candidates" hidden></div>
+                    <div id="pr-candidates" hidden></div><div id="pr-research-sources" hidden></div><div id="pr-search-refine" hidden><label>{{ __('검색 조건 추가') }}<input id="pr-search-followup" placeholder="예: 흑관만, 1-1/2 × 3/4, 나사식"></label><button id="pr-search-again" type="button">{{ __('조건을 더해 다시 찾기') }}</button></div>
                     <div id="pr-draft" hidden>
                         <h3>{{ __('원하는 제품 확인') }} · {{ __('구매신청서') }}</h3>
                         <div id="pr-questions" class="pr-help"></div><div id="pr-conversation" hidden><label>답변 · 추가 설명<textarea id="pr-answer" placeholder="확인한 제품 정보나 추가 단서를 알려주세요."></textarea></label><button id="pr-answer-send" type="button">답변 반영하기</button><button id="pr-defer" type="button">미확인으로 남기기</button></div>

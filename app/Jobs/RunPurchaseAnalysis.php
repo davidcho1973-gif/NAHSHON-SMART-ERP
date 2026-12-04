@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Models\AiJob;
 use App\Models\User;
 use App\Services\Procurement\PurchaseDraftAnalyzer;
+use App\Services\Procurement\PurchaseResearchException;
 use App\Support\PurchaseAccess;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -58,7 +59,7 @@ class RunPurchaseAnalysis implements ShouldQueue
     public function failed(?Throwable $e): void
     {
         AiJob::whereKey($this->jobId)->whereIn('status', ['queued', 'running'])->update([
-            'status' => 'failed', 'error' => '분석을 완료하지 못했습니다. 권한과 AI 연결을 확인한 후 다시 분석하세요. 원본은 보존되어 있습니다.', 'finished_at' => now(),
+            'status' => 'failed', 'error' => $e instanceof PurchaseResearchException ? $e->getMessage() : '분석을 완료하지 못했습니다. 권한과 AI 연결을 확인한 후 다시 분석하세요. 원본은 보존되어 있습니다.', 'finished_at' => now(),
         ]);
     }
 }
