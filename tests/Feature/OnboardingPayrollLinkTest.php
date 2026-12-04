@@ -129,7 +129,7 @@ class OnboardingPayrollLinkTest extends TestCase
         $roles = $access->assignableRoles();
         $this->assertArrayNotHasKey('super_admin', $roles);
         $this->assertArrayNotHasKey('admin', $roles);
-        $this->assertArrayHasKey('worker', $roles);
+        $this->assertSame([], $roles);
 
         $super = User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']);
         $this->actingAs($super);

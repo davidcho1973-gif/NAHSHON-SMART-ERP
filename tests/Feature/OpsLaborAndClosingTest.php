@@ -54,7 +54,7 @@ class OpsLaborAndClosingTest extends TestCase
 
     private function user(): User
     {
-        return User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        return User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
     }
 
     private function api(string $method, array $args = []): TestResponse

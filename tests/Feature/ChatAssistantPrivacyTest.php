@@ -17,6 +17,7 @@ use App\Models\WbsItem;
 use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\CommunicationService;
 use App\Services\Documents\DocumentAsk;
+use App\Services\Mail\MailAiModelPolicy;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -40,7 +41,7 @@ class ChatAssistantPrivacyTest extends TestCase
         parent::setUp();
         config(['services.anthropic.api_key' => 'synthetic-test-key', 'ai_assistant.enabled' => true]);
         config(['services.openai.api_key' => 'synthetic-test-key', 'services.openai.endpoint' => 'https://api.openai.com']);
-        $this->mock(\App\Services\Mail\MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
+        $this->mock(MailAiModelPolicy::class)->shouldReceive('model')->andReturn('gpt-test');
         Http::preventStrayRequests();
         $this->company = Company::create(['code' => 'PRIVATE', 'name' => 'Private fixture', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'PRIVATE-SITE', 'name' => 'Private site', 'status' => 'active']);
@@ -219,16 +220,18 @@ class ChatAssistantPrivacyTest extends TestCase
         $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
     }
 
-    public function test_scope_authorized_reader_outside_member_list_is_still_checked(): void
+    public function test_legacy_all_sites_worker_cannot_read_a_foreign_company_room(): void
     {
         $other = Company::create(['code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
         $reader = $this->user($other, 'worker', false);
         $reader->update(['access_scope' => 'all_sites']);
+        $this->assertFalse(app(CommunicationService::class)->sitesForUser($reader)->whereKey($this->site->id)->exists());
         $this->sensitiveProgress();
         $this->fakeTool('erp_lookup', ['question' => '배관 공정 진행률 알려줘']);
         $this->assertStringContainsString('열람 범위', app(ChatAssistant::class)->answer($this->question())->body);
         Http::assertSentCount(2);
-        $this->assertStringNotContainsString('SITE-ONLY-PROGRESS', $this->requestBodies());
+        // The unassigned outsider is excluded from the room audience, not a recipient of its answer.
+        $this->assertFalse(app(CommunicationService::class)->roomsForUser($reader)->contains('id', $this->room->id));
     }
 
     public function test_membership_changed_during_provider_call_withholds_the_generated_answer(): void

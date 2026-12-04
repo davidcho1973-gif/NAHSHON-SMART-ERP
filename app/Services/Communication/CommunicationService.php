@@ -19,6 +19,7 @@ use App\Services\Push\ChatPushNotifier;
 use App\Support\AccessPolicy;
 use App\Support\AiAssistantBudget;
 use App\Support\JobAccess;
+use App\Support\OperationalAccess;
 use App\Support\PersonalAppAccess;
 use App\Support\SiteClock;
 use Illuminate\Database\Eloquent\Builder;
@@ -1079,21 +1080,7 @@ class CommunicationService
     /** Apply the same site boundary to room creation and its site picker. */
     public function sitesForUser(User $user): Builder
     {
-        $query = Site::query();
-        AccessPolicy::applyCompanyLock($query, $user);
-        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
-            return $query->whereIn('id', JobAccess::siteIds($user));
-        }
-        if ($this->hasAllSiteAccess($user)) {
-            return $query;
-        }
-
-        return match ($user->access_scope) {
-            'company' => $query->where('company_id', $user->allowed_company_id ?: 0),
-            'site' => $query->whereKey($user->allowed_site_id ?: 0),
-            'team' => $query->whereKey($user->employee?->team?->site_id ?: Team::query()->find($user->allowed_team_id)?->site_id ?: 0),
-            default => $query->whereKey($user->employee?->site_id ?: 0),
-        };
+        return Site::query()->whereIn('id', OperationalAccess::siteIds($user));
     }
 
     // ---- 주제방 · 그룹방 — 스스로 들어오고 나가고 초대한다 ------------------------

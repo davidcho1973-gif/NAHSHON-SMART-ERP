@@ -39,7 +39,7 @@ class DocumentFolderManualFilingTest extends TestCase
 
     private function admin(): User
     {
-        return User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        return User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
     }
 
     // ── 1) 사용자 폴더 ──────────────────────────────────────────

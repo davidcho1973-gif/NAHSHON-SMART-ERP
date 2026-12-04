@@ -51,7 +51,7 @@ class ErpIntegrationAuditTest extends TestCase
         $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'worker', 'account_status' => 'active']));
         $this->get('/help')->assertOk()->assertHeader('Content-Type', 'text/html; charset=UTF-8');
         $manual = file_get_contents(resource_path('manuals/user-manual-ko.html'));
-        $spa = file_get_contents(resource_path('views/smart-company/index.blade.php'));
+        $spa = $this->spaSource();
         $sidebar = explode('<div class="sidebar-footer">', explode('<nav class="sidebar-nav">', $spa)[1])[0];
         preg_match_all('/data-view="([^"]+)"/', $sidebar, $matches);
         foreach (array_unique($matches[1]) as $view) {
@@ -75,7 +75,7 @@ class ErpIntegrationAuditTest extends TestCase
 
     public function test_employee_identity_cannot_be_linked_to_two_accounts(): void
     {
-        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']));
+        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']));
         $employee = Employee::create(['name' => 'Existing worker', 'phone' => '+12025550111']);
         User::factory()->create(['employee_id' => $employee->id]);
         $result = app(UserAccessService::class)->save(['name' => 'New login', 'email' => 'duplicate@example.test', 'role' => 'worker', 'scope' => 'self', 'status' => 'active', 'employeeId' => $employee->id]);
@@ -175,7 +175,7 @@ class ErpIntegrationAuditTest extends TestCase
     public function test_literal_spa_api_calls_are_all_dispatched(): void
     {
         $backend = file_get_contents(app_path('Support/SmartCompanyData.php'));
-        foreach (array_merge([resource_path('views/smart-company/index.blade.php')], glob(public_path('js/admin-*.js'))) as $file) {
+        foreach (array_merge(array_map('base_path', self::SPA_SOURCE_FILES), glob(public_path('js/admin-*.js'))) as $file) {
             preg_match_all('/gsRun\(\s*[\'\"](api_[A-Za-z0-9_]+)[\'\"]/', file_get_contents($file), $matches);
             foreach (array_unique($matches[1]) as $method) {
                 $this->assertStringContainsString("'{$method}'", $backend, basename($file).': '.$method);

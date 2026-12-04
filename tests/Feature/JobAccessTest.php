@@ -25,6 +25,7 @@ use App\Services\Admin\JobAccessService;
 use App\Services\Admin\JobApprovalService;
 use App\Services\Admin\UserAccessService;
 use App\Services\Auth\ManagerInvitationService;
+use App\Services\Communication\CommunicationService;
 use App\Services\Equipment\EquipmentChecklistService;
 use App\Services\Payroll\PayrollCalculator;
 use App\Support\AiInformationAccess;
@@ -211,6 +212,52 @@ class JobAccessTest extends TestCase
         $this->get('/attendance-app/workspace')->assertOk()->assertSee('소장 · 관리업무')->assertDontSee('급여·정산');
         $this->get('/attendance-app')->assertOk()->assertSee('/attendance-app/workspace', false);
         $this->getJson('/attendance-app/workspace')->assertOk()->assertJsonPath('label', '소장');
+    }
+
+    public function test_erp_entry_uses_issued_sites_and_rejects_forbidden_page_and_site_urls(): void
+    {
+        [$company, $site, $second] = $this->fixtures();
+        $user = $this->profile('site_manager', $company, [$site]);
+        $this->actingAsPurchaseUser($user);
+        $this->get('/?view=dashboard')->assertOk()
+            ->assertViewHas('siteOptions', fn ($options) => array_column($options, 'id') === [$site->id])
+            ->assertViewHas('initialSiteCode', $site->code)
+            ->assertViewHas('singleAssignedSite', true)
+            ->assertViewHas('authUser', fn ($data) => ! in_array('finance', $data['allowed_views'], true));
+        $this->get('/?view=finance')->assertForbidden();
+        $this->get('/?view=dashboard&site='.$second->code)->assertForbidden();
+        $this->get('/?view=access-control')->assertForbidden();
+        $this->postJson('/smart-company-api/api_getFinanceStats', ['args' => [], 'siteId' => 'ALL'])->assertForbidden();
+    }
+
+    public function test_superadmin_grant_changes_both_erp_pages_and_sites_without_changing_employee_records(): void
+    {
+        [$company, $site, $second] = $this->fixtures();
+        $employee = Employee::create(['name' => 'Preserved employee', 'company_id' => $company->id, 'site_id' => $site->id]);
+        $user = $this->profile('site_manager', $company, [$site]);
+        $user->forceFill(['employee_id' => $employee->id])->save();
+        $input = ['jobRole' => 'office', 'companyId' => $company->id, 'scope' => 'site', 'siteIds' => [$second->id], 'jobPermissions' => ['finance' => ['view']]];
+        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']));
+        $this->assertFalse(app(JobAccessService::class)->save($user->id, $input)['success']);
+        $this->assertFalse(app(UserAccessService::class)->canManage());
+        $this->actingAsPurchaseUser(User::factory()->create(['access_role' => 'super_admin', 'account_status' => 'active']));
+        $this->assertTrue(app(JobAccessService::class)->save($user->id, $input)['success']);
+        $this->actingAsPurchaseUser($user->fresh());
+        $this->get('/?view=finance&site='.$second->code)->assertOk()
+            ->assertViewHas('siteOptions', fn ($options) => array_column($options, 'id') === [$second->id]);
+        $this->get('/?view=dashboard&site='.$site->code)->assertForbidden();
+        $this->assertDatabaseHas('employees', ['id' => $employee->id, 'site_id' => $site->id]);
+        $this->assertSame($employee->id, $user->fresh()->employee_id);
+    }
+
+    public function test_legacy_admin_site_scope_cannot_expand_erp_site_options(): void
+    {
+        [$company, $site, $second] = $this->fixtures();
+        $user = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active', 'access_scope' => 'site', 'allowed_company_id' => $company->id, 'allowed_site_id' => $site->id]);
+        $this->actingAsPurchaseUser($user);
+        $this->get('/')->assertOk()->assertViewHas('siteOptions', fn ($options) => array_column($options, 'id') === [$site->id]);
+        $this->assertFalse(AiInformationAccess::canUseSite($user, $second));
+        $this->assertSame([$site->id], app(CommunicationService::class)->sitesForUser($user)->get()->modelKeys());
     }
 
     public function test_weak_phone_entry_cannot_open_management_workspace_or_approve(): void

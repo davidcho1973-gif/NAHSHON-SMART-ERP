@@ -63,7 +63,7 @@ class WorkerJoinLinkIsPublicTest extends TestCase
             'access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active',
         ]);
 
-        $html = (string) $this->actingAs($boss)->get('/')->assertOk()->getContent();
+        $html = $this->spaPage($this->actingAs($boss)->get('/')->assertOk());
 
         // 복사되는 링크와 포스터 주소는 둘 다 공개 경로(/join/w/…)를 가리켜야 한다.
         $this->assertStringContainsString("'/gate/' + s.id + '?lang=ko'", $html);
@@ -83,7 +83,7 @@ class WorkerJoinLinkIsPublicTest extends TestCase
             'access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active',
         ]);
 
-        $html = (string) $this->actingAs($boss)->get('/')->assertOk()->getContent();
+        $html = $this->spaPage($this->actingAs($boss)->get('/')->assertOk());
 
         // 설명이 화면과 어긋나면 사장님이 잘못된 안내를 현장에 내려보낸다.
         $this->assertStringContainsString('현장 QR 하나로 등록·출퇴근', $html);

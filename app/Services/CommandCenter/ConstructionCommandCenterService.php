@@ -25,6 +25,23 @@ use Illuminate\Support\Collection;
 class ConstructionCommandCenterService
 {
     /**
+     * 지휘실이 문서에서 읽는 칼럼 전부. 본문·전문·AI 원문은 일부러 뺐다 —
+     * 집계 화면이 그것을 올리면 문서가 쌓일수록 요청 하나가 서버를 죽인다.
+     * `ConstructionCommandCenterMemoryTest` 가 이 약속을 지킨다.
+     *
+     * @var array<int, string>
+     */
+    public const DOCUMENT_SUMMARY_COLUMNS = [
+        'intelligent_documents.id',
+        'intelligent_documents.site_id',
+        'intelligent_documents.company_id',
+        'intelligent_documents.ai_status',
+        'intelligent_documents.reviewed_at',
+        'intelligent_documents.created_at',
+        'intelligent_documents.updated_at',
+    ];
+
+    /**
      * Build one access-scoped, database-backed operational snapshot.
      *
      * No demo/default records are injected here. An empty module is reported as
@@ -98,7 +115,12 @@ class ConstructionCommandCenterService
             ->values();
         $tbmBlockers = $todayWork->where('tbmGated', true)->values();
 
-        $expenses = $this->financeQuery(MobileExpense::query(), $user, $siteIds, $includeGlobalRecords)->get();
+        // 원인 (2026-12-03): 여기서 `MobileExpense::query()->get()` 이 영수증 원본
+        // (receipt_file, 건당 최대 10MB)과 OCR 결과를 기간 제한 없이 전부 메모리에 올렸다.
+        // 영수증이 쌓이자 이 한 번의 요청이 서버 메모리를 넘겨 프로세스가 강제 종료됐고,
+        // 재시작되는 30~60초 동안 ERP 전체가 503 이었다. 이 화면은 금액·상태·날짜만 본다 —
+        // 원본은 영수증 화면이 한 장씩 따로 연다. 정본 스코프(withoutReceiptContent)를 쓴다.
+        $expenses = $this->financeQuery(MobileExpense::query()->withoutReceiptContent(), $user, $siteIds, $includeGlobalRecords)->get();
         $preApprovals = $this->financeQuery(ExpensePreApproval::query(), $user, $siteIds, $includeGlobalRecords)->get();
         $finance = $this->finance($expenses, $preApprovals, $user, $sites, $includeGlobalRecords, $now);
 
@@ -109,7 +131,10 @@ class ConstructionCommandCenterService
             ->get();
         $assetStatus = $this->assetStatus($equipment, $now);
 
+        // 같은 원인: 문서 전문(extracted_text·search_text, longText)과 AI 결과를
+        // 전 기간 통째로 올리고 있었다. 이 화면은 상태 집계와 액션 연결만 쓴다.
         $documents = IntelligentDocument::query()
+            ->select(self::DOCUMENT_SUMMARY_COLUMNS)
             ->visibleTo($user)
             ->where(function (Builder $query) use ($siteIds, $includeGlobalRecords): void {
                 $query->whereIn('site_id', $siteIds);
