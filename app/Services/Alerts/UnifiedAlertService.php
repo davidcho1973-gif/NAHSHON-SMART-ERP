@@ -71,7 +71,7 @@ class UnifiedAlertService
     }
 
     /** @return array{success: bool, alert?: array<string, mixed>, error?: string} */
-    public function updateStatus(User $user, string $identifier, string $status): array
+    public function updateStatus(User $user, string $identifier, string $status, string $via = 'erp'): array
     {
         $normalized = match ($status) {
             '완료', 'completed', 'done' => 'completed',
@@ -94,9 +94,21 @@ class UnifiedAlertService
             return ['success' => false, 'error' => '알림을 찾을 수 없거나 접근 권한이 없습니다.'];
         }
 
+        // Who changed it is part of the alert, whichever door (ERP screen, Slack button) was used.
+        // Keeping it here — not in each channel — leaves one record of the decision.
         $alert->update([
             'status' => $normalized,
             'resolved_at' => in_array($normalized, ['completed', 'ignored'], true) ? now() : null,
+            'metadata' => [
+                ...($alert->metadata ?: []),
+                'last_status_change' => [
+                    'status' => $normalized,
+                    'user_id' => $user->id,
+                    'user_name' => $user->name,
+                    'via' => $via,
+                    'at' => now()->toIso8601String(),
+                ],
+            ],
         ]);
 
         if ($alert->source_type === DocumentActionItem::class && ctype_digit((string) $alert->source_id)) {

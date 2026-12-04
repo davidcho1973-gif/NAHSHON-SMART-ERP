@@ -53,7 +53,7 @@ final class QueueHealth
      *
      * @var list<string>
      */
-    public const SERVED_QUEUES = [self::DOCUMENT_QUEUE, 'mail-intake', 'chat-files', 'chat-analysis', 'meetings', 'purchases', 'purchase-notifications', 'claim-evidence'];
+    public const SERVED_QUEUES = [self::DOCUMENT_QUEUE, 'mail-intake', 'chat-files', 'chat-analysis', 'meetings', 'purchases', 'purchase-notifications', 'claim-evidence', 'slack-alerts'];
 
     /**
      * @return array<string, mixed>
