@@ -1,0 +1,23 @@
+# NAHSHON ERP Slack 앱 manifest — api.slack.com/apps → Create New App → From a manifest 에 붙여 넣는다.
+# request_url 은 나손 환경 주소다. 다른 고객 환경에 쓸 때는 그 환경 주소로 바꾼다.
+display_information:
+  name: NAHSHON ERP
+  description: NAHSHON SMART ERP 통합 알림 — 알림을 받고 버튼으로 처리합니다
+  background_color: "#0b4f8a"
+features:
+  bot_user:
+    display_name: NAHSHON ERP
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - chat:write        # 알림 올리기·고치기, 본인에게만 보이는 안내
+      - users:read        # 버튼 누른 사람 확인
+      - users:read.email  # 처음 누른 사람을 ERP 계정과 이메일로 연결
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: https://erp.nahshonmep.com/api/slack/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

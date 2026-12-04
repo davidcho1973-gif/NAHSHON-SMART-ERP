@@ -1,3 +1,11 @@
+## Cowork (Claude) — 2026-12-04 통합 알림을 Slack 으로 받고 버튼으로 처리
+- 원인/설계: 모든 모듈의 알림이 이미 `unified_alerts` 한 곳(`UnifiedAlertService::emit`)으로 모인다. Slack 을 별도 알림 저장소로 두면 같은 사실이 두 곳에 생기므로, `UnifiedAlert` 옵저버 한 곳에서 Slack 으로 **전달만** 한다. 버튼 처리는 알림센터와 같은 `updateStatus` 권한 규칙을 그대로 쓴다.
+- 추가: `slack_channel_routes`(채널←현장·모듈·중요도), `slack_alert_messages`(메시지 ts — 상태 변경 시 원래 메시지 수정), `users.slack_user_id`. `POST /api/slack/interactions` + `VerifySlackSignature`(HMAC·5분). 처음 보는 Slack 계정은 이메일이 정확히 같은 ERP 로그인에만 자동 연결, 다르면 `slack:link-user`. `updateStatus` 가 누가·어디서 바꿨는지 `metadata.last_status_change` 에 남긴다(ERP·Slack 공통).
+- 재감지(알림센터 열 때마다 `last_detected_at` 갱신)는 다시 올리지 않는다. 닫힌 알림은 새로 올리지 않는다. 발송은 `document-analysis`/`slack-alerts` 큐 — 기존 매분 워커에 큐 이름만 추가.
+- 켜기: `SLACK_BOT_USER_OAUTH_TOKEN` + `SLACK_SIGNING_SECRET` 둘 다 있어야 동작(배포만으로 켜지지 않음). 절차 `docs/SLACK_SETUP.md`, 앱 manifest `docs/slack-app-manifest.yml`.
+- 잠금: `SlackAlertDeliveryTest`(미설정 시 무호출, 1회 게시·재감지 무시, 서명 위조·만료 거부, 권한자 완료·기록·메시지 수정, 타 현장 거부, 이메일 일치만 자동 연결, 수동 연결, 닫힌 알림 미게시).
+- 아직 안 함: Slack 메시지 수집(Events API), 슬래시 명령, K-BRAIN 제안 승인(`AssistantProposalService` 의 미리보기 토큰·버전·만료 규칙을 그대로 쓰는 별도 설계 필요).
+
 ## CODEX — 2026-12-04 New-site chat and OneDrive provisioning
 - Root cause: site-room provisioning was invoked only by employee/chat activity; cloud folders were created only during the first attachment archive. New active site registration now schedules existing canonical room provisioning and both existing general/receipt archive paths after commit. Late company-storage activation schedules its active sites too; no old files are refiled and no sharing permissions change.
 - Reuse current company storage selection and authorization, idempotent Graph folder creation, and existing archive-byte-verification → intake → AI → ERP flow. New jobs run on the existing finite chat-files worker with bounded retries. No schema migration, new UI, provider change, or automatic financial approval.
