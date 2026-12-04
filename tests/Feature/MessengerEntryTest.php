@@ -33,7 +33,7 @@ class MessengerEntryTest extends TestCase
             'employee_id' => $employee->id, 'access_role' => 'admin', 'account_status' => 'active',
         ]);
 
-        $html = $this->actingAsPersonalAppUser($admin)->get('/')->assertOk()->getContent();
+        $html = $this->spaPage($this->actingAsPersonalAppUser($admin)->get('/')->assertOk());
 
         $this->assertStringContainsString('data-view="messenger"', $html,
             '사이드바에 채팅방으로 들어가는 항목이 없습니다 — 주소를 직접 쳐야만 들어갈 수 있습니다.');

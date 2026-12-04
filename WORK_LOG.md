@@ -1,3 +1,12 @@
+## Cowork (Claude) — 2026-12-03 AI 지휘실이 서버 전체를 재시작시키던 문제 · SPA 본체 분리
+- 증상: AI 현장 지휘실을 열면 503, 공정관리(이번 주 작업판)도 간헐 503. 운영(erp.nahshonmep.com)에서 재현 — 503 본문은 앱이 아니라 플랫폼 프록시의 `upstream connect error … connection termination`. 지휘실 호출 직후 `/up` 까지 30~60초 503 → 공정관리 503 은 별개 문제가 아니라 그 재시작 구간에 걸린 것.
+- 원인: `ConstructionCommandCenterService::snapshot()` 이 `MobileExpense::query()->get()` 로 영수증 원본(receipt_file, 건당 최대 10MB)·OCR 을 전 기간 메모리에 올리고, `IntelligentDocument` 도 전문(extracted_text·search_text)째 올렸다. 영수증이 쌓이자 요청 하나가 프로세스 메모리를 넘겨 강제 종료.
+- 수정: 정본 스코프 `withoutReceiptContent()` 사용(스코프에 created_at/updated_at 추가 — 빠지면 «마지막 갱신» 이 비었다), 문서는 집계 칼럼만 select. 잠금: `ConstructionCommandCenterTest::test_command_center_never_loads_receipt_originals_or_document_full_text` (쿼리 로그).
+- SPA 본체 약 1MB 인라인 스크립트를 `public/js/erp-app.js` 로 분리. 뷰는 사용자별 `no-cache, private` + 비압축(1,134KB)으로 매번 내려가고 있었다; `/js/*` 는 1년 immutable + gzip. Blade 표현식 13줄은 `window.ERP_BOOT` 한 곳으로 모음(나머지 나머지 줄은 BladeCompiler 전후 바이트 동일 확인 — CODEX 의 현장 권한 변경(#279) 위에서 다시 분리). 쓰지 않는 MockAPI(약 35KB) 제거. 잠금: `SpaBundleTest`.
+- 아이콘: 8개 화면의 버전 없는 unpkg 스크립트(굵기 6종) → `partials/phosphor-icons` 한 곳, 2.1.2 regular 고정. 잠금: `PhosphorIconsTest`.
+- 소스를 읽는 시험이 경로를 각자 적고 있어 `Tests\TestCase::SPA_SOURCE_FILES`/`spaPage()`, `tests/js/spa-source.cjs` 한 곳으로 모음(검사 내용은 그대로).
+- 검증: JS 251/251 로컬 통과. 이 세션에는 PHP 8.3 만 있어(의존성은 8.4+) PHP 시험은 CI(PHP 8.5 + PostgreSQL)에서 확인 — 첫 실행 3,554개 중 4개 실패(시험 쪽 경로·기댓값) 수정 후 전부 통과.
+
 ## CODEX — 2026-12-03 Site workspaces and mandatory site boundaries
 - Release verified: PR277 staging ca5bef6 / PR278 main34a6ce9; all full PHP/JS/Chromium and staging/main deployment CI passed. All three live hosts report34a6ce9 with zero pending migrations. Eleven-table critical-field preservation hashes match; live view rendering passed. Staging stopped. OneDrive ACL decision remains pending; post-release desktop browser was unavailable (Access denied). Evidence: outputs/Site_Workspace_20261203/배포_검증결과.md in root workspace. This is a local post-release evidence update, not a new code release.
 - Root cause: room membership could outlive a site assignment, document ownership could bypass the site boundary, and navigation/AI lacked explicit selected-site context. Added one URL-scoped site workspace and enforced assigned-site checks before room membership/document ownership paths.
