@@ -1,3 +1,8 @@
+## CODEX — 2026-12-04 Accurate deployment queue diagnostics
+- Root cause: the deployment script reinterpreted QueueHealth's backlog signal as a dead documents worker and total AI outage, even when the delayed queue was mail-intake/chat/meetings. It also treated cumulative failed_jobs records as currently unanalyzed documents and instructed unnecessary retries/infrastructure changes.
+- Reuse the canonical queue.message and served.queues in deployment annotations and summaries; label the aggregate log fields queue_served_* and historical failures as cumulative records. Preserve the existing backlog warning, scheduler diagnostics, queue selection and all workers. No queue retry/deletion, database mutation, AI call, file transfer or financial action.
+- Validation: disposable local PostgreSQL on a task-only port, focused PHP 25 tests / 119 assertions; actual Bash fixture regressions 8/8 covering mail/chat delay, separate legacy counts, cumulative failures, empty/reserved-only, unknown and malformed responses. Full PR CI remains the merge gate. The explicit paused-queue policy and legacy-job cleanup remain separate work.
+
 ## CODEX — 2026-12-04 Proactive ERP oversight and current-flow documentation
 - Owner explicitly delegated proactive cross-module planning, diagnosis, implementation and sub-agent coordination without waiting for individual technical requests. Recorded the mandate in AGENTS.md and added docs/ERP_OVERSIGHT.md with evidence levels and the initial prioritized integration backlog.
 - Root cause: work was distributed across chats and the operational docs still described demand-only mail analysis and analysis-before-archive chat processing after those paths had changed. Corrected both documents against the current services/jobs and scheduler; preserved the intentional stop of the general documents worker.
@@ -647,6 +652,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-04 | CODEX | Queue diagnostic accuracy | Reuse canonical queue diagnosis and actual names; distinguish backlog from worker death and cumulative failures from current failed documents | `codex/queue-diagnostic-accuracy-20261204` | Local PHP 25/119; actual Bash regression 8/8; full PR checks required |
 | 2026-12-04 | CODEX | Proactive ERP oversight | Record owner-delegated coordination and current integration backlog; correct mail auto-analysis and archive-before-analysis docs; activate local recurring oversight | `codex/erp-proactive-oversight-20261204` | Local documentation checks: 10 tests / 27 assertions; full PR checks required |
 | 2026-12-04 | CODEX | Gemini purchasing | Grounded product search, URL reading, direct link attachment and source-preserving candidate selection | codex/purchase-gemini-links | Focused PHP and browser/CI verification |
 | 2026-12-03 | CODEX | 대화방 감사 추적·원문 연결 | Live ERP status, explicit source-confirmed purchase requests, derived-content withdrawal, archive confirmation, accessible compact UI | codex/chat-audit-traceability → staging → main | PHP157, JS253, static build, 390px synthetic browser |
