@@ -19,6 +19,7 @@
         @if($purchase['site_address'])<div class="wide"><b>현장 주소</b>{{ $purchase['site_address'] }}</div>@endif
         <div class="wide"><b>구매 승인 상태</b>{{ $purchase['approval_required'] ? (['pending' => '승인 대기', 'approved' => '승인 완료', 'rejected' => '반려'][$purchase['approval_status']] ?? '확인 필요') : '별도 전자승인 절차 미지정' }}</div>
     </section>
+    @if($purchase['origin'] ?? null)<p>요청 원문: <a href="{{ url($purchase['origin']['url']) }}">{{ $purchase['origin']['removed'] ? '원문 삭제됨' : ($purchase['origin']['changed'] ? '원문 수정됨 · 제출 시점과 다름' : '대화방 원문 보기') }}</a> · 메시지 #{{ $purchase['origin']['id'] }}</p>@endif
     <h2>요청 제품</h2>
     <table><thead><tr><th class="num">No.</th><th>제품 · 제조사 · 모델 · 규격</th><th class="qty">수량</th><th class="qty">단위</th></tr></thead><tbody>
     @foreach($purchase['lines'] as $line)

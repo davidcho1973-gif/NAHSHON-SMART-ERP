@@ -238,7 +238,7 @@ class CommunicationService
         // 방금 대화가 오간 방이 맨 위 — 카카오톡·슬랙과 같은 규칙. PostgreSQL 은 내림차순에서
         // 빈 값(글이 한 번도 없는 방)을 맨 앞에 두므로, 빈 값은 뒤로 보낸다고 적어 둔다.
         return $this->visibleRoomQueryForUser($user)
-            ->with(['site', 'team', 'latestConversationMessage'])
+            ->with(['site', 'team', 'latestConversationMessage.parent'])
             ->orderByRaw('last_message_at desc nulls last')
             ->orderBy('name')
             ->get();
@@ -778,7 +778,7 @@ class CommunicationService
             ->with(['senderEmployee:id,name', 'senderUser:id,name'])
             ->where('communication_room_id', $room->id)
             ->active()
-            ->whereNull('removed_at')
+            ->whereNull('removed_at')->withAvailableSource()
             ->where('is_pinned', true)
             ->when($room->type !== CommunicationRoom::TYPE_ASSISTANT, fn ($q) => $q->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]))
             ->orderByDesc('id')
@@ -940,6 +940,8 @@ class CommunicationService
     public function removeMessage(User $user, CommunicationMessage $message): CommunicationMessage
     {
         $message->update(['removed_at' => now(), 'removed_by_user_id' => $user->id]);
+        // Invalidate derived rows too, so open clients retract copied results on the next poll.
+        $message->replies()->update(['updated_at' => now()]);
         if ($message->parent_id) {
             $message->parent?->touch();
         }
@@ -1330,7 +1332,7 @@ class CommunicationService
             ->whereHas('members', fn (Builder $q) => $this->applyMemberIdentity($q, $user))
             ->where('type', '!=', CommunicationRoom::TYPE_ASSISTANT)->get();
         $roomIds = $rooms->pluck('id');
-        $messages = CommunicationMessage::query()->active()->whereNull('removed_at')
+        $messages = CommunicationMessage::query()->active()->whereNull('removed_at')->withAvailableSource()
             ->whereIn('communication_room_id', $roomIds);
         $invites = $this->notificationQueryForUser($user)
             ->where('type', CommunicationNotification::TYPE_INVITE)

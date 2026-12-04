@@ -1,3 +1,10 @@
+## CODEX — 2026-12-03 대화방 감사 추적·원문 연결·가독성 개선
+- Root cause: chat document replies copied a mutable ERP status into immutable text; purchase cards omitted specifications and had no explicit source linkage; derived messages outlived their withdrawn source in display/search.
+- Render document summaries from current ERP metadata (no receipt blobs), show current status and recorded reviewer/time while AI details stay folded. Preserve historical decision snapshots; label missing historical audit data honestly. Withdraw derived content from stream/search/pins/AI retrieval when its source is removed; retain underlying audit records.
+- Add explicit message → purchase form with source fingerprint and requester comparison, specification/model on cards, source/changed/deleted links on detail/print. Existing unrelated requests are never inferred from neighboring messages or rewritten.
+- Clarify existing archive behavior: room management disclosure, exact room-name confirmation and actor/time. Retain owner/authorized-manager boundaries. Consolidate notification entry, increase secondary text contrast/size, distinguish deleted bubbles, show attachment names in quotes. Keep native keyboard-accessible disclosures and existing optional 업무·자료 panel.
+- User explicitly requested these cross-module UI fixes. Local PHP 157/928 and JS 253 passed; static build passed. Browser: 390px no horizontal overflow, source form and required comparison verified with synthetic local data. Production page redirected to login, so no production purchase/expense records were altered. CI and deployment validation follow below.
+
 ## Cowork (Claude) — 2026-12-03 AI 지휘실이 서버 전체를 재시작시키던 문제 · SPA 본체 분리
 - 증상: AI 현장 지휘실을 열면 503, 공정관리(이번 주 작업판)도 간헐 503. 운영(erp.nahshonmep.com)에서 재현 — 503 본문은 앱이 아니라 플랫폼 프록시의 `upstream connect error … connection termination`. 지휘실 호출 직후 `/up` 까지 30~60초 503 → 공정관리 503 은 별개 문제가 아니라 그 재시작 구간에 걸린 것.
 - 원인: `ConstructionCommandCenterService::snapshot()` 이 `MobileExpense::query()->get()` 로 영수증 원본(receipt_file, 건당 최대 10MB)·OCR 을 전 기간 메모리에 올리고, `IntelligentDocument` 도 전문(extracted_text·search_text)째 올렸다. 영수증이 쌓이자 요청 하나가 프로세스 메모리를 넘겨 강제 종료.
@@ -618,6 +625,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-03 | CODEX | 대화방 감사 추적·원문 연결 | Live ERP status, explicit source-confirmed purchase requests, derived-content withdrawal, archive confirmation, accessible compact UI | codex/chat-audit-traceability → staging → main | PHP157, JS253, static build, 390px synthetic browser |
 | 2026-12-03 | CODEX (owner-directed) | Chat receipt inbox | Camera/PDF receipt intake, OneDrive filing and canonical ERP drafts with chart accounts and reviewable tax/items. | codex/chat-receipt-intake | PHP98/438; JS245; synthetic browser verified. |
 | 2026-12-03 | CODEX (owner-directed) | Chat camera / app notifications | Native photo capture into the canonical upload queue; app-wide invitation/message banners with approved tone 03. | codex/chat-camera-notification | PHP14/54; JS244; browser desktop/mobile verified; release gates in PR. |
 | 2026-12-03 | CODEX (owner-directed) | Product handoff / requisition printing | Preserve requester-selected product identity and evidence; generate branded A4 forms from saved requests. | codex/purchase-product-handoff | Related PHP 80/535; JS238; build/Pint and synthetic browser verified. Release evidence in PR. |

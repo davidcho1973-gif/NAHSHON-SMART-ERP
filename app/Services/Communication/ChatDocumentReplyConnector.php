@@ -9,7 +9,6 @@ use App\Models\IntelligentDocument;
 use App\Models\MobileExpense;
 use App\Services\Push\ChatPushNotifier;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Str;
 
 /**
  * 방에 올린 파일이 어디로 갔는지 그 방에 알려준다.
@@ -42,7 +41,7 @@ class ChatDocumentReplyConnector
         }
 
         $parent = CommunicationMessage::query()->find($attachment->communication_message_id);
-        if (! $parent) {
+        if (! $parent || $parent->isRemoved()) {
             return;
         }
 
@@ -69,7 +68,7 @@ class ChatDocumentReplyConnector
             'sender_employee_id' => null,
             'kind' => CommunicationMessage::KIND_SYSTEM,
             'title' => '🤖 문서 AI',
-            'body' => mb_substr($this->body($document), 0, 2000),
+            'body' => $this->body($document),
             'status' => 'active',
             'priority' => 'normal',
             'payload' => ['bot' => self::BOT_MARKER, 'document_id' => $document->id],
@@ -92,7 +91,7 @@ class ChatDocumentReplyConnector
      * 방에서 궁금한 것은 세 가지뿐이다: <b>어디서 얼마를 썼고, 어디로 갔는가.</b>
      * 그래서 거래처·금액·날짜를 첫 줄에 놓고 제목은 거래처를 모를 때만 쓴다.
      */
-    private function body(IntelligentDocument $document): string
+    public function body(IntelligentDocument $document, ?MobileExpense $expense = null, bool $loaded = false, ?Equipment $equipment = null): string
     {
         $type = IntelligentDocument::TYPE_OPTIONS[$document->document_type] ?? ($document->document_type ?: '문서');
         $money = (array) (($document->ai_payload ?? [])['money'] ?? []);
@@ -104,14 +103,14 @@ class ChatDocumentReplyConnector
         ]);
         $lines = [implode(' · ', $head)];
 
-        foreach ($this->destinations($document) as $destination) {
+        foreach ($this->destinations($document, $expense, $loaded, $equipment) as $destination) {
             $lines[] = '→ '.$destination;
         }
 
         // 보관 경로 전체(회사/GENERAL/Finance/…)는 여기서 소음이다 — 문서함에서 찾으면 된다.
         $lines[] = '→ 문서함 보관';
 
-        if ($document->document_type === 'receipt' && ! MobileExpense::where('source_ref', 'document:'.$document->id)->exists()) {
+        if ($document->document_type === 'receipt' && ! ($loaded ? $expense !== null : MobileExpense::where('source_ref', 'document:'.$document->id)->exists())) {
             $lines[] = '❓ 결제 구분·금액·사용일을 확인해 주세요. 이 방의 「업무 · 자료」에서 정산을 접수할 수 있습니다.';
         }
 
@@ -137,14 +136,14 @@ class ChatDocumentReplyConnector
     {
         $payee = trim((string) ($money['payee'] ?? ''));
         if ($payee !== '') {
-            return Str::limit($payee, 40, '…');
+            return $payee;
         }
 
         $title = (string) ($document->title ?: $document->original_file_name);
         $title = (string) preg_replace('/\b(?:https?:\/\/\S+|www\.\S+|\S+\.(?:com|net|org)\b)/iu', '', $title);
         $title = trim((string) preg_replace('/\s{2,}/', ' ', $title), " \t-–·|");
 
-        return $title === '' ? '이름 없는 문서' : Str::limit($title, 40, '…');
+        return $title === '' ? '이름 없는 문서' : $title;
     }
 
     /** "8/21" — 연도는 올해가 아닐 때만 붙인다. */
@@ -179,25 +178,25 @@ class ChatDocumentReplyConnector
      *
      * @return array<int, string>
      */
-    private function destinations(IntelligentDocument $document): array
+    private function destinations(IntelligentDocument $document, ?MobileExpense $expense = null, bool $loaded = false, ?Equipment $equipment = null): array
     {
         $out = [];
 
-        $expense = MobileExpense::query()->where('source_ref', "document:{$document->id}")->first();
+        $expense = $loaded ? $expense : MobileExpense::withoutReceiptContent()->where('source_ref', "document:{$document->id}")->first();
         if ($expense) {
             $status = ['pending' => '승인대기', 'approved' => '승인완료', 'paid' => '지급완료', 'rejected' => '반려됨'][$expense->status] ?? $expense->status;
             $out[] = '재무 '.$status.' · $'.number_format((float) $expense->amount, 2)
                 .($expense->accounting_account ? ' ('.$expense->accounting_account.')' : '');
         }
 
-        $equipment = Equipment::query()->where('equipment_code', "DOC-{$document->id}")->first();
+        $equipment = $loaded ? $equipment : Equipment::query()->where('equipment_code', "DOC-{$document->id}")->first();
         if ($equipment) {
             $out[] = '장비 대장 · '.trim($equipment->acquisition_type.' '.($equipment->equipment_type ?: ''))
                 .($equipment->rent_end ? ' (반납 '.$equipment->rent_end->toDateString().')' : '');
         }
 
         if ($out === []) {
-            $summary = Str::limit((string) $document->summary, 120);
+            $summary = (string) $document->summary;
             $out[] = $summary !== '' ? '요약: '.$summary : '연결할 모듈이 없어 문서함에 보관했습니다.';
         }
 

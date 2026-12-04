@@ -226,10 +226,10 @@
                     </div>
                 </div>
                 <div class="chat-room-header-actions" style="display:flex;gap:6px;align-items:center">
-                    <button type="button" id="push-bell" class="peo" hidden aria-label="기기 알림 설정">🔕</button>
+
                     <a class="peo" href="{{ route('communication.search', ['room' => $room]) }}" aria-label="{{ __('이 방에서 찾기') }}" style="text-decoration:none">🔍</a>
                     {{-- 이 방 알림 — 🔔 모든 글 / @ 부를 때만 / 🔕 끄기. 누르면 고르는 시트가 뜬다. --}}
-                    <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ ['all' => '🔔', 'mentions' => '@', 'none' => '🔕'][$notifyLevel] ?? '🔔' }}</button>
+                    <button class="peo" type="button" id="btn-notify" aria-label="{{ __('이 방 알림') }}">{{ __('알림 설정') }}</button>
                     <button class="peo" type="button" id="btn-members" @if($room->type === 'assistant') hidden @endif>{{ __('참여자') }}</button>
                     @include('communication.partials.personal-menu', ['mobilePersonal' => true])
                     @if($canManageRoom)
@@ -282,7 +282,7 @@
                         {{-- 긴급은 알림을 꺼 둔 사람에게도 울린다. 그래서 켤 때마다 그 사실을 보여준다. --}}
                         <input type="hidden" name="urgent" id="urgent" value="0">
                         <div class="urgent-row" @if($room->type === 'assistant') hidden @endif>
-                            <button type="button" class="urgent-chip" id="btn-urgent" aria-pressed="false">🚨 {{ __('긴급') }}</button>
+                            <button type="button" class="urgent-chip" id="btn-urgent" aria-label="{{ __('긴급') }}" aria-pressed="false">🚨 {{ __('긴급') }}</button>
                             <span class="hint" id="urgent-hint" style="padding:0" hidden>{{ __('알림을 꺼 둔 사람에게도 울립니다.') }}</span>
                         </div>
                     @endif
@@ -380,6 +380,8 @@
     <div class="sheet" id="notify-sheet" role="dialog" aria-label="{{ __('이 방 알림') }}">
         <button type="button" class="sheet-close" data-chat-close aria-label="닫기">×</button>
         <h2>{{ __('이 방 알림') }}</h2>
+        <p>{{ __('이 기기의 알림 권한과 이 방의 수신 범위를 설정합니다.') }}</p>
+        <button type="button" id="push-bell" class="peo" hidden aria-label="기기 알림 설정">🔕</button>
         @include('partials.push-optin')
         <div role="radiogroup">
             <button type="button" class="opt" role="radio" data-level="all" aria-checked="{{ $notifyLevel === 'all' ? 'true' : 'false' }}">
@@ -460,7 +462,7 @@
     /** 원글 아래 "💬 답글 N개" — 누르면 스레드가 열린다. */
     function repliesHtml(m) {
         if (unifiedAi || !m.replyCount || m.parentId) return '';
-        return '<button type="button" class="replies" onclick="window.Chat.thread(' + m.id + ')">💬 ' + m.replyCount + t('개의 답글') + '</button>';
+        return '<button type="button" class="replies" aria-label="' + m.replyCount + esc(t('개의 답글')) + '" onclick="window.Chat.thread(' + m.id + ')">💬 ' + m.replyCount + t('개의 답글') + '</button>';
     }
 
     function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
@@ -530,6 +532,7 @@
         return '<details class="message-actions" data-chat-details="actions"' + (style ? ' style="' + style + '"' : '') + '><summary aria-label="' + esc(t('메시지 메뉴')) + '" title="' + esc(t('메시지 메뉴')) + '">···</summary><div class="tools">' +
             '<button type="button" onclick="window.Chat.reply(' + m.id + t(')">답글</button>') +
             '<button type="button" onclick="window.Chat.pick(' + m.id + ')" aria-label="' + t('반응') + '">☺</button>' +
+            (m.canPurchase ? '<button type="button" onclick="window.ChatPurchases.openSource(' + m.id + ')">' + esc(t('이 글로 구매신청')) + '</button>' : '') +
             (m.canPin ? '<button type="button" onclick="window.Chat.pin(' + m.id + ')">' + (m.pinned ? t('고정 해제') : t('고정')) + '</button>' : '') +
             (m.canEdit ? '<button type="button" onclick="window.Chat.edit(' + m.id + t(')">수정</button>') : '') +
             (m.canRemove ? '<button type="button" onclick="window.Chat.remove(' + m.id + t(')">삭제</button>') : '') +
@@ -570,6 +573,7 @@
         var content = '<div class="message-body">' + bodyHtml(m) + '</div>' + (ai ? quoteHtml(m) : '') + filesHtml(m.files) +
             reactionsHtml(m, true) + repliesHtml(m) + toolsHtml(m, 'margin-top:8px');
         return '<div class="notice-card ' + (ai ? 'ai' : '') + (m.priority === 'urgent' ? ' urgent' : '') + '" id="message-' + m.id + '">' +
+            (m.recordStatus ? '<div class="record-status">' + esc(m.recordStatus) + '</div>' + (m.recordAudit ? '<div class="record-audit">' + esc(m.recordAudit) + '</div>' : '') : '') +
             (ai ? urgentTag(m) + '<details class="ai-answer" data-chat-details="answer"><summary>' + (m.pinned ? '📌 ' : '') +
                 '<span class="ai-answer-closed">' + esc(label === 'AI' ? t('AI 답변 보기') : label) + '</span>' +
                 '<span class="ai-answer-open">' + esc(label === 'AI' ? t('AI 답변 접기') : label) + '</span></summary><div class="ai-answer-content">' + content + '</div></details>' :
@@ -580,9 +584,9 @@
     /** 무엇에 답한 글인지 한 줄로 — 답글이 어디에 달린 건지 모르면 대화가 엉킨다. */
     function quoteHtml(m) {
         if (unifiedAi || !m.parentId) return '';
-        var parent = byId[m.parentId];
+        var parent = m.parentContext || byId[m.parentId];
         var who = parent ? parent.sender : '';
-        var text = parent ? (parent.body || '') : t('(원본 메시지)');
+        var text = parent ? (parent.removed ? t('원문 삭제됨') : (parent.body || (parent.fileNames || (parent.files || []).map(function(f){return f.name;})).join(', ') || t('(원본 메시지)'))) : t('(원본 메시지)');
         var quote = '<div class="quote">↩ ' + esc(who ? who + ': ' : '') + esc(text.slice(0, 60)) + '</div>';
         return m.kind === 'system' ? '<details class="message-context" data-chat-details="question"><summary>' + esc(t('질문 보기')) + '</summary>' + quote + '</details>' : quote;
     }
@@ -591,7 +595,7 @@
         var tools = toolsHtml(m);
         var stamp = '<span class="stamp">' + (m.pinned ? '📌 ' : '') + (m.edited ? t('<span class="edited">수정됨 </span>') : '') + esc(m.sentAt || '') + '</span>';
         var bubble = '<div class="bubble' + (m.removed ? ' gone' : '') + (m.priority === 'urgent' ? ' urgent' : '') + '">' +
-            urgentTag(m) + quoteHtml(m) + bodyHtml(m) + '</div>';
+            (m.removed ? '' : urgentTag(m) + quoteHtml(m)) + bodyHtml(m) + '</div>';
         var body = m.removed ? bubble : bubble + filesHtml(m.files);
         if (!m.removed && m.files && m.files.length) {
             // Text and attachments form one column; sibling flex items squeezed text to one letter on phones.
@@ -606,12 +610,13 @@
 
         return '<div class="row' + (m.mentionsMe ? ' called' : '') + '" id="message-' + m.id + '">' +
             '<div class="face">' + esc(initials(m.sender)) + '</div>' +
-            '<div class="stack"><div class="who">' + esc(m.sender) + '</div>' +
+            '<div class="stack"><div class="who">' + esc(m.sender) + (m.senderRole ? ' · ' + esc(m.senderRole) : '') + '</div>' +
             '<div class="bundle">' + body + stamp + '</div>' + rx + tools + '</div></div>';
     }
 
     function htmlFor(m) {
         if (!unifiedAi && m.assistantAnswer) return '';
+        if (m.removed) return bubbleHtml(m);
         if (m.purchaseCard && !m.removed && window.ChatPurchases) return window.ChatPurchases.card(m, esc);
         var isNotice = m.kind === 'announcement' || m.kind === 'system' || m.kind === 'attendance_alert';
         return isNotice ? noticeHtml(m) : bubbleHtml(m);
@@ -754,7 +759,7 @@
                     Array.prototype.forEach.call(document.querySelectorAll('#notify-sheet .opt'), function (o) {
                         o.setAttribute('aria-checked', o === opt ? 'true' : 'false');
                     });
-                    document.getElementById('btn-notify').textContent = NOTIFY_ICON[level] || '🔔';
+                    document.getElementById('btn-notify').textContent = t('알림 설정');
                     setTimeout(closeSheets, 250);
                 })
                 .catch(function (e) { alert(e.message || t('알림 설정을 바꾸지 못했습니다.')); });

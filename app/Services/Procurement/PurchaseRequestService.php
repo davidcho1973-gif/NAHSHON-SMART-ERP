@@ -91,6 +91,36 @@ class PurchaseRequestService
         return $room;
     }
 
+    public function sourceMessage(int $id, CommunicationRoom $room, bool $lock = false): CommunicationMessage
+    {
+        return CommunicationMessage::where('communication_room_id', $room->id)->where('kind', CommunicationMessage::KIND_MESSAGE)
+            ->active()->whereNull('removed_at')->when($lock, fn ($q) => $q->lockForUpdate())->with('files')->findOrFail($id);
+    }
+
+    public function sourceContext(CommunicationMessage $message): array
+    {
+        return ['id' => $message->id, 'body' => $message->body,
+            'files' => $message->files->map(fn ($f) => ['name' => $f->original_name,
+                'url' => route('communication.file', ['room' => $message->communication_room_id, 'file' => $f->id], false)])->all(),
+            'fingerprint' => hash('sha256', json_encode([$message->body, $message->files->pluck('id')->all()]))];
+    }
+
+    /** Source linkage is explicit and recorded in the existing submission event, never inferred by proximity. */
+    private function origin(PurchaseRequest $request, User $viewer): ?array
+    {
+        $submission = $request->events->firstWhere('action', 'submit')?->data ?? [];
+        $id = $submission['source_message_id'] ?? null;
+        $room = $request->communication_room_id ? CommunicationRoom::find($request->communication_room_id) : null;
+        if (! $id || ! $room || ! app(CommunicationService::class)->canAccessRoom($viewer, $room)) {
+            return null;
+        }
+        $source = CommunicationMessage::where('communication_room_id', $request->communication_room_id)->with('files')->find($id);
+
+        return ['id' => (int) $id, 'removed' => ! $source || $source->isRemoved(),
+            'changed' => $source && ! $source->isRemoved() && ! hash_equals($submission['source_fingerprint'] ?? '', $this->sourceContext($source)['fingerprint']),
+            'url' => '/attendance-app/messages/'.$request->communication_room_id.'?focus='.$id];
+    }
+
     /** Room members see only the explicitly shared summary; full requests keep their existing permissions. */
     public function roomCards(array $ids, CommunicationRoom $room, User $viewer): array
     {
@@ -110,6 +140,9 @@ class PurchaseRequestService
 
                 return [$row->id => ['id' => $row->id, 'number' => $data['form_number'], 'title' => $line['name'] ?? '구매 신청',
                     'quantity' => $line['quantity'] ?? null, 'unit' => $line['unit'] ?? null, 'count' => count($data['lines']),
+                    'specification' => $line['specification'] ?? null, 'manufacturer' => $line['manufacturer'] ?? null,
+                    'model_number' => $line['model_number'] ?? null, 'product_confirmed' => $line['product_confirmed'] ?? false,
+                    'origin' => $data['origin'],
                     'status' => $data['status_label'], 'need_by' => $data['need_by'], 'url' => $url,
                     'print_url' => $canOpen ? '/purchase-requests/'.$row->id.'/print' : null]];
             })->all();
@@ -147,6 +180,9 @@ class PurchaseRequestService
             'note' => 'nullable|string|max:10000', 'request_key' => 'required|uuid',
             'analysis_job_id' => 'nullable|integer|min:1',
             'communication_room_id' => 'nullable|integer|min:1',
+            'source_message_id' => 'nullable|integer|min:1',
+            'source_fingerprint' => 'required_with:source_message_id|string|size:64',
+            'source_confirmed' => ! empty($input['source_message_id']) ? 'required|accepted' : 'nullable|boolean',
         ] + $this->lineRules())->validate();
         $site = PurchaseAccess::assertSite($user, (int) $data['site_id']);
         abort_unless($site->status === 'active', 422, '운영 중인 현장을 선택하세요.');
@@ -168,6 +204,12 @@ class PurchaseRequestService
                 abort_unless((! $room->company_id || (int) $room->company_id === (int) $site->company_id)
                     && (! $room->site_id || (int) $room->site_id === (int) $site->id), 422, '대화방과 같은 회사·현장을 선택하세요.');
             }
+            $source = null;
+            if (! empty($data['source_message_id'])) {
+                abort_unless($room, 422, '원문이 있는 대화방에서 신청하세요.');
+                $source = $this->sourceMessage((int) $data['source_message_id'], $room, true);
+                abort_unless(hash_equals($this->sourceContext($source)['fingerprint'], $data['source_fingerprint']), 409, '원문이 변경되었습니다. 다시 열어 제품·규격·수량을 확인하세요.');
+            }
             $row = PurchaseRequest::create([
                 'company_id' => $site->company_id, 'site_id' => $site->id, 'requested_by_id' => $user->id,
                 'request_key' => $key, 'request_fingerprint' => $fingerprint,
@@ -181,7 +223,9 @@ class PurchaseRequestService
             if (! empty($data['analysis_job_id'])) {
                 $this->attachAnalysis($row, (int) $data['analysis_job_id'], $user, 'request');
             }
-            $this->event($row, $user, 'submit', '구매 요청이 등록되었습니다.', ['analysis_job_id' => $data['analysis_job_id'] ?? null], notify: false);
+            $this->event($row, $user, 'submit', '구매 요청이 등록되었습니다.', ['analysis_job_id' => $data['analysis_job_id'] ?? null,
+                'source_message_id' => $source?->id, 'source_fingerprint' => $data['source_fingerprint'] ?? null,
+                'source_confirmed_by' => $source ? $user->id : null], notify: false);
             if ($room) {
                 app(CommunicationService::class)->postMessage($user, $room, '구매신청서 PR-'.str_pad((string) $row->id, 6, '0', STR_PAD_LEFT), [
                     'kind' => CommunicationMessage::KIND_SYSTEM, 'title' => '구매신청서', 'related_type' => PurchaseRequest::class, 'related_id' => $row->id,
@@ -472,6 +516,7 @@ class PurchaseRequestService
             'site_id' => $row->site_id, 'site_name' => $row->site?->name, 'site_address' => $row->site?->address, 'requester_name' => $row->requester?->name,
             'form_number' => 'PR-'.str_pad((string) $row->id, 6, '0', STR_PAD_LEFT),
             'communication_room_id' => $row->communication_room_id,
+            'origin' => $this->origin($row, $user),
             'requested_on' => $row->created_at?->setTimezone($row->site?->timezone ?: 'America/New_York')->toDateString(),
             'requested_by_id' => $row->requested_by_id, 'need_by' => $row->need_by?->toDateString(), 'note' => $row->note,
             'eta' => $row->eta?->toDateString(), 'reason' => $row->reason, 'lines' => $lines, 'orders' => $orders,
