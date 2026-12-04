@@ -243,7 +243,7 @@ class PurchaseRequestWorkflowTest extends TestCase
     public function test_requester_page_prioritizes_product_selection_and_versions_assets_by_content(): void
     {
         $this->actingAsPurchaseUser($this->requester)->get('/attendance-app/purchase-requests')
-            ->assertOk()->assertSee('AI로 제품 찾기')->assertSee('원하는 제품 확인')
+            ->assertOk()->assertSee('Gemini로 자재 검색')->assertSee('Gemini로 링크 읽기')->assertSee('링크 그대로 담기')->assertSee('원하는 제품 확인')
             ->assertDontSee('사무실에서 확인해 구매합니다.')
             ->assertSee('purchase-common.js?v='.substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16), false)
             ->assertSee('purchase-requests-mobile.js?v='.substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16), false);
@@ -548,6 +548,22 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->get($row['attachments'][0]['download_url'])->assertOk();
         $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['analysis_job_id' => $job->id]))->assertUnprocessable();
         $this->assertSame(1, PurchaseRequest::count(), 'Invalid AI provenance must roll back the request.');
+    }
+
+    public function test_link_research_submits_to_room_with_source_provenance_without_creating_an_order(): void
+    {
+        $room = $this->purchaseRoom();
+        $job = AiJob::create(['user_id' => $this->requester->id, 'kind' => 'purchase_draft', 'status' => 'done',
+            'params' => ['site_id' => $this->site->id, 'mode' => 'link', 'product_url' => 'https://example.com/elbow'],
+            'result' => ['engine' => 'gemini', 'sources' => [['url' => 'https://example.com/elbow']]]]);
+        $row = $this->createRequest(['analysis_job_id' => $job->id, 'communication_room_id' => $room->id]);
+        $this->assertSame('https://example.com/elbow', $row['lines'][0]['product_url']);
+        $event = PurchaseRequestEvent::where('purchase_request_id', $row['id'])->where('action', 'submit')->firstOrFail();
+        $this->assertSame($job->id, $event->data['analysis_job_id']);
+        $this->assertNotEmpty(app(PurchaseRequestService::class)->roomCards([$row['id']], $room, $this->requester));
+        $this->assertDatabaseCount('purchase_request_orders', 0);
+        $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['analysis_job_id' => $job->id]))->assertUnprocessable();
+        $this->assertDatabaseCount('purchase_requests', 1);
     }
 
     public function test_product_search_source_is_attached_after_requester_returns_to_the_completed_search(): void

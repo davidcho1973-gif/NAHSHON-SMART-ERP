@@ -888,5 +888,12 @@
     "처리 방식 미기록": "Action method not recorded",
     "당시 처리자·시각 미기록": "Original actor and time not recorded"
 ,
-    "방 이름이 일치하지 않습니다.": "The room name does not match."
+    "방 이름이 일치하지 않습니다.": "The room name does not match.",
+    "Gemini 자재 구매 도우미": "Gemini material purchasing assistant",
+    "외부 상품이나 이전에 구매한 제품의 공개 링크를 붙여 넣으세요.": "Paste a public link to a product, including one you purchased before.",
+    "Gemini로 링크 읽기": "Read link with Gemini",
+    "링크 그대로 담기": "Add link directly",
+    "Gemini로 자재 검색": "Search materials with Gemini",
+    "검색 조건 추가": "Refine search",
+    "조건을 더해 다시 찾기": "Search with added criteria"
 }

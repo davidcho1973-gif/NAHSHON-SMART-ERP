@@ -1,3 +1,8 @@
+## CODEX — 2026-12-04 Gemini purchase research and external product links
+- Root cause: product search chose the generic provider priority and discarded grounding; pasted URLs were text-only evidence. Use Gemini grounded search and URL context, then map extracted product fields to provider-owned source indices. Never infer purchases, quantities or product confirmation from a link.
+- Add visible link reading/direct attachment, source citations and sandboxed Google search suggestions, and iterative search criteria inside the existing room purchase form. Reuse current purchase permissions, durable jobs, selected-product lines and room submission cards; no schema changes.
+- Owner explicitly requested UI and integration changes. Focused PHP58/415, JS257, static build and actual 390px room-embedded link entry checked. Real NAHSHON Gemini probe returned HTTP402: Google AI Studio prepaid credits depleted; no key change or payment made. Application-authored billing errors are safe to show; search success remains blocked until credits are restored. Full staging/main CI and deployed version verification follow.
+
 ## CODEX — 2026-12-03 대화방 감사 추적·원문 연결·가독성 개선
 - Root cause: chat document replies copied a mutable ERP status into immutable text; purchase cards omitted specifications and had no explicit source linkage; derived messages outlived their withdrawn source in display/search.
 - Render document summaries from current ERP metadata (no receipt blobs), show current status and recorded reviewer/time while AI details stay folded. Preserve historical decision snapshots; label missing historical audit data honestly. Withdraw derived content from stream/search/pins/AI retrieval when its source is removed; retain underlying audit records.
@@ -629,6 +634,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-04 | CODEX | Gemini purchasing | Grounded product search, URL reading, direct link attachment and source-preserving candidate selection | codex/purchase-gemini-links | Focused PHP and browser/CI verification |
 | 2026-12-03 | CODEX | 대화방 감사 추적·원문 연결 | Live ERP status, explicit source-confirmed purchase requests, derived-content withdrawal, archive confirmation, accessible compact UI | codex/chat-audit-traceability → staging → main | PHP157, JS253, static build, 390px synthetic browser |
 | 2026-12-03 | CODEX (owner-directed) | Chat receipt inbox | Camera/PDF receipt intake, OneDrive filing and canonical ERP drafts with chart accounts and reviewable tax/items. | codex/chat-receipt-intake | PHP98/438; JS245; synthetic browser verified. |
 | 2026-12-03 | CODEX (owner-directed) | Chat camera / app notifications | Native photo capture into the canonical upload queue; app-wide invitation/message banners with approved tone 03. | codex/chat-camera-notification | PHP14/54; JS244; browser desktop/mobile verified; release gates in PR. |

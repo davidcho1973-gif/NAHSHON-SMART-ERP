@@ -24,8 +24,17 @@
   }
   function showCandidates(result) {
     const rows=result.candidates || [];const host=$('pr-candidates');host.hidden=false;
-    host.innerHTML='<h3>제품 후보 · 직접 확인 후 선택</h3>'+(rows.length?rows.map((c,i)=>'<div class="pr-request-card"><strong>'+e(c.product || c.name)+'</strong><p>'+e(c.maker || '제조사 미확인')+' · '+e(c.model_number || '모델 미확인')+'</p><p class="pr-note">'+e(c.specification || '규격 미확인')+'</p><p class="pr-help">'+e(c.why || '')+'</p><div class="pr-actions">'+(P.safeUrl(c.url)?'<a href="'+e(P.safeUrl(c.url))+'" target="_blank" rel="noopener">제품 원문 확인 ↗</a>':'')+'<button type="button" data-candidate="'+i+'">이 제품 선택</button></div></div>').join(''):'<p>확인된 후보가 없습니다. 라벨 사진·모델·제품 링크를 추가해 다시 찾아보세요.</p>');
+    host.innerHTML='<h3>Gemini 제품 후보 · 직접 확인 후 선택</h3>'+(rows.length?rows.map((c,i)=>'<div class="pr-request-card"><strong>'+e(c.product || c.name)+'</strong><p>'+e(c.maker || '제조사 미확인')+' · '+e(c.model_number || '모델 미확인')+'</p><p class="pr-note">'+e(c.specification || '규격 미확인')+'</p><p class="pr-help">'+e(c.why || '')+'</p><div class="pr-actions">'+(P.safeUrl(c.url)?'<a href="'+e(P.safeUrl(c.url))+'" target="_blank" rel="noopener">제품 원문 확인 ↗</a>':'')+'<button type="button" data-candidate="'+i+'">이 제품 선택</button></div></div>').join(''):'<p>확인된 후보가 없습니다. 라벨 사진·모델·제품 링크를 추가해 다시 찾아보세요.</p>');
+    renderResearchSources(result);$('pr-search-refine').hidden=false;
+    if(result.notice)message('pr-analysis-message',result.notice);
     host.querySelectorAll('[data-candidate]').forEach(b=>b.onclick=()=>{appendLine(P.candidateLine(rows[Number(b.dataset.candidate)]));message('pr-analysis-message','선택한 제품의 규격을 확인하고 수량을 적어주세요.');$('pr-draft').scrollIntoView({behavior:'smooth',block:'start'});});
+  }
+  function renderResearchSources(result) {
+    const host=$('pr-research-sources');host.replaceChildren();host.hidden=false;
+    const p=document.createElement('p');p.className='pr-help';p.textContent='Gemini · '+(result.checked_at?new Date(result.checked_at).toLocaleString():'')+' · 가격·재고·납기는 판매처에서 확인하세요.';host.append(p);
+    const list=document.createElement('div');list.className='pr-actions';
+    (result.sources || []).forEach(source=>{const url=P.safeUrl(source.url);if(!url)return;const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent=source.title || '검색 출처';list.append(a);});host.append(list);
+    if(result.search_entry_html){const frame=document.createElement('iframe');frame.title='Google Search suggestions';frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');frame.referrerPolicy='no-referrer';frame.className='pr-search-suggestions';frame.srcdoc='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src https: data:; base-uri \'none\'; form-action \'none\'">'+result.search_entry_html;host.append(frame);}
   }
   async function poll(job,mode,site,sourceFile=null) {
     for(let n=0;n<120;n++) {
@@ -34,25 +43,27 @@
       if(r.status==='failed'){localStorage.removeItem(pendingKey);throw new Error(r.error || '분석하지 못했습니다. 직접 입력할 수 있습니다.');}
       if(r.done || ['completed','complete','done','succeeded'].includes(r.status)) {
         localStorage.removeItem(pendingKey);if(site)$('pr-request-site').value=String(site);
-        analysisJobId=job;analyzedFile=sourceFile;if(mode==='search'){showCandidates(r.result || {});message('pr-analysis-message','후보를 확인하세요.');}else {adopt(r.result || {});}return;
+        analysisJobId=job;analyzedFile=sourceFile;if(['search','link'].includes(mode)){showCandidates(r.result || {});message('pr-analysis-message',r.result?.notice || '후보를 확인하세요.');}else {adopt(r.result || {});}return;
       }
     }
     message('pr-analysis-message','분석이 계속되고 있습니다. 다시 열면 이어서 확인합니다.');
   }
+  function researchBusy(disabled) { ['pr-analyze','pr-search','pr-link-read','pr-search-again','pr-link-add','pr-manual'].forEach(id=>$(id).disabled=disabled); }
   async function analyze(mode) {
     if(recordingActive){message('pr-analysis-message','녹음 종료 후 보내주세요.',true);return;}
     if(busy)return;const site=$('pr-request-site').value;if(!site){message('pr-analysis-message','현장을 선택하세요.',true);return;}
+    if(mode==='link'&&!/^https?:\/\//i.test($('pr-product-link').value.trim())){message('pr-analysis-message','제품 링크를 먼저 붙여 넣으세요.',true);$('pr-product-link').focus();return;}
     const text=[$('pr-input').value,$('pr-product-link').value].filter(Boolean).join('\n');
     if(!text.trim()&&!files.length){message('pr-analysis-message','내용을 적거나 파일을 선택하세요.',true);return;}
-    busy=true;$('pr-analyze').disabled=true;$('pr-search').disabled=true;message('pr-analysis-message','분석 중…');
+    busy=true;researchBusy(true);message('pr-analysis-message','분석 중…');
     try {
-      const fd=new FormData();fd.append('site_id',site);fd.append('mode',mode);fd.append('text',text);fd.append('request_key',P.uuid());if(files[0])fd.append('file',files[0]);
+      const fd=new FormData();fd.append('site_id',site);fd.append('mode',mode);fd.append('text',text);fd.append('request_key',P.uuid());if(mode==='link')fd.append('product_url',$('pr-product-link').value.trim());if(files[0])fd.append('file',files[0]);
       const sourceFile=files[0] || null;
       const start=await P.api('/analyze','POST',fd);
-      if(start.result){analysisJobId=null;analyzedFile=null;mode==='search'?showCandidates(start.result):adopt(start.result);return;}
+      if(start.result){analysisJobId=null;analyzedFile=null;['search','link'].includes(mode)?showCandidates(start.result):adopt(start.result);return;}
       localStorage.setItem(pendingKey,JSON.stringify({job:start.job_id,mode,site}));
       await poll(start.job_id,mode,site,sourceFile);
-    }catch(err){message('pr-analysis-message',err.message,true);}finally{busy=false;$('pr-analyze').disabled=false;$('pr-search').disabled=false;}
+    }catch(err){message('pr-analysis-message',err.message,true);}finally{busy=false;researchBusy(false);}
   }
   async function load() {
     const params=new URLSearchParams();if(config.roomId)params.set('room_id',config.roomId);if(config.siteId)params.set('site_id',config.siteId);
@@ -93,7 +104,7 @@
     try {
       if(!submittedId){const r=await P.api('','POST',{request_key:requestKey,...(config.source?{source_message_id:config.source.id,source_fingerprint:config.source.fingerprint,source_confirmed:true}:{}),analysis_job_id:analysisJobId,...(config.roomId?{communication_room_id:config.roomId}:{}),site_id:Number($('pr-request-site').value),need_by:$('pr-need-by').value || null,note:$('pr-note').value || $('pr-input').value,lines});submittedId=r.request?.id || r.id;if(!submittedId)throw new Error('요청 번호를 받지 못했습니다.');if(analysisJobId&&analyzedFile)files=files.filter(f=>f!==analyzedFile);}
       while(files.length){await P.upload(submittedId,files[0],'request');files.shift();fileList();}
-      const id=submittedId;config.source=null;if($('pr-source-context'))$('pr-source-context').hidden=true;if($('pr-source-check'))$('pr-source-check').hidden=true;submittedId=null;requestKey=P.uuid();analysisJobId=null;analyzedFile=null;lines=[];$('pr-request-form').reset();$('pr-input').value='';$('pr-draft').hidden=true;$('pr-candidates').hidden=true;fileList();message('pr-analysis-message','');message('pr-save-message','요청을 보냈습니다.');await load();await open(id);
+      const id=submittedId;config.source=null;if($('pr-source-context'))$('pr-source-context').hidden=true;if($('pr-source-check'))$('pr-source-check').hidden=true;submittedId=null;requestKey=P.uuid();analysisJobId=null;analyzedFile=null;lines=[];$('pr-request-form').reset();$('pr-input').value='';$('pr-draft').hidden=true;$('pr-candidates').hidden=true;$('pr-research-sources').hidden=true;$('pr-search-refine').hidden=true;fileList();message('pr-analysis-message','');message('pr-save-message','요청을 보냈습니다.');await load();await open(id);
     }catch(err){message('pr-save-message',(submittedId?'요청은 저장되었습니다. 첨부 전송을 완료하려면 다시 보내세요. ':'')+err.message,true);}finally{busy=false;$('pr-fields').disabled=false;}
   }
   function stopTracks() { clearTimeout(recordTimer);recordTimer=null;stream?.getTracks().forEach(t=>t.stop());stream=null; }
@@ -115,6 +126,9 @@
   $('pr-camera-button').onclick=()=>$('pr-camera-file').click();
   $('pr-source-files').onchange=ev=>{const added=Array.from(ev.target.files);files.push(...added);fileList();const photo=added.find(f=>f.type.startsWith('image/'));if(photo)window.PurchaseImageMarker.open(photo,$('pr-image-editor'),marked=>{files.unshift(marked);fileList();message('pr-analysis-message','표시 이미지로 분석합니다. 원본도 함께 첨부됩니다.');});ev.target.value='';};
   $('pr-camera-file').onchange=$('pr-source-files').onchange;
+  $('pr-link-read').onclick=()=>analyze('link');
+  $('pr-link-add').onclick=()=>{const value=$('pr-product-link').value.trim();if(!/^https?:\/\//i.test(value)||!P.safeUrl(value)){message('pr-analysis-message','공개 제품 페이지의 http/https 주소를 넣어주세요.',true);return;}appendLine({name:'',product_url:value,quantity:null,unit:'',specification:'링크 첨부 · 제품 정보 직접 확인 필요',product_confirmed:false});message('pr-analysis-message','링크를 담았습니다. 제품명과 필요한 수량을 입력하세요.');$('pr-draft').scrollIntoView({behavior:'smooth',block:'start'});};
+  $('pr-search-again').onclick=()=>{const value=$('pr-search-followup').value.trim();if(!value)return;$('pr-input').value+='\n추가 검색 조건: '+value;$('pr-search-followup').value='';analyze('search');};
   $('pr-link-button').onclick=()=>{$('pr-link-field').hidden=false;$('pr-product-link').focus();};
   $('pr-answer-send').onclick=()=>{const answer=$('pr-answer').value.trim();if(!answer)return;$('pr-input').value+='\n추가 답변: '+answer;$('pr-answer').value='';analyze('request');};
   $('pr-defer').onclick=()=>{$('pr-note').value+='\n미확인 사항: '+$('pr-questions').textContent;$('pr-conversation').hidden=true;message('pr-analysis-message','미확인 사항을 요청에 남겼습니다. 확인된 제품 정보만 보내세요.');};

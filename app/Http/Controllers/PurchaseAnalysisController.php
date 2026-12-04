@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\RunPurchaseAnalysis;
 use App\Models\AiJob;
 use App\Models\User;
+use App\Services\Procurement\GeminiProductResearch;
 use App\Support\PurchaseAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,17 +18,22 @@ class PurchaseAnalysisController extends Controller
         $user = $request->user();
         abort_unless(PurchaseAccess::canRequest($user) || PurchaseAccess::canBuy($user), 403);
         $data = $request->validate([
-            'site_id' => ['required', 'integer'], 'mode' => ['required', Rule::in(['request', 'order', 'search'])],
+            'site_id' => ['required', 'integer'], 'mode' => ['required', Rule::in(['request', 'order', 'search', 'link'])],
             'text' => ['nullable', 'string', 'max:12000'], 'request_key' => ['required', 'uuid'],
+            'product_url' => ['required_if:mode,link', 'nullable', 'string', 'max:2000', function ($attribute, $value, $fail) {
+                if ($value && ! GeminiProductResearch::publicUrl($value)) {
+                    $fail('공개 제품 페이지의 http/https 주소를 넣어주세요.');
+                }
+            }],
             'file' => ['nullable', 'file', 'max:15360', 'mimes:pdf,jpg,jpeg,png,webp,docx,xlsx,txt,mp3,m4a,wav,ogg,webm,mp4'],
         ]);
         $site = PurchaseAccess::assertSite($user, (int) $data['site_id']);
         if ($data['mode'] === 'order') {
             PurchaseAccess::assertBuyer($user);
         }
-        abort_if(blank($data['text'] ?? null) && ! $request->hasFile('file'), 422, '설명 또는 파일을 넣어주세요.');
+        abort_if(blank($data['text'] ?? null) && blank($data['product_url'] ?? null) && ! $request->hasFile('file'), 422, '설명 또는 파일을 넣어주세요.');
         $file = $request->file('file');
-        $fingerprint = hash('sha256', json_encode([$site->id, $data['mode'], $data['text'] ?? '', $file ? hash_file('sha256', $file->getRealPath()) : null]));
+        $fingerprint = hash('sha256', json_encode([$site->id, $data['mode'], $data['text'] ?? '', $data['product_url'] ?? '', $file ? hash_file('sha256', $file->getRealPath()) : null]));
         $job = DB::transaction(function () use ($user, $data, $site, $file, $fingerprint) {
             User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
             $previous = AiJob::query()->where('kind', 'purchase_draft')->where('user_id', $user->id)
@@ -37,7 +43,7 @@ class PurchaseAnalysisController extends Controller
 
                 return $previous;
             }
-            $params = array_intersect_key($data, array_flip(['site_id', 'mode', 'text', 'request_key']));
+            $params = array_intersect_key($data, array_flip(['site_id', 'mode', 'text', 'product_url', 'request_key']));
             $params['reference_date'] = now($site->timezone ?: 'America/New_York')->toDateString();
             $params['timezone'] = $site->timezone ?: 'America/New_York';
             $params['fingerprint'] = $fingerprint;
