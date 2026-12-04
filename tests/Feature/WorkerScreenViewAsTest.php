@@ -192,7 +192,7 @@ class WorkerScreenViewAsTest extends TestCase
     {
         // 인원관리에서 실제로 보게 되는 표는 "인원 마스터" 다. 여기에 여는 길이 없으면
         // 버튼을 다른 화면에 아무리 잘 달아 놔도 아무도 못 찾는다 — 실제로 못 찾았다.
-        $spa = file_get_contents(resource_path('views/smart-company/index.blade.php'));
+        $spa = $this->spaSource();
 
         $this->assertStringContainsString('window.workerScreenCell', $spa, '인원 마스터 표에 여는 칸이 없습니다.');
         // 전체 현장 표와 단일 현장 표 둘 다.

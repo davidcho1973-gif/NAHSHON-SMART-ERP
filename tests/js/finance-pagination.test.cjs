@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 test('finance renders metadata, pages and searches through the scoped API without fetching images', async () => {
-  const source=fs.readFileSync('resources/views/smart-company/index.blade.php','utf8');
+  const source=require('./spa-source.cjs');
   const start=source.indexOf('      var financePage =');
   const end=source.indexOf('      // ── INVENTORY',start);
   const nodes={},calls=[],errors=[];

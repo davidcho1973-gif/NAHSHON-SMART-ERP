@@ -78,7 +78,8 @@ class MobileExpense extends Model
     {
         $columns = array_diff($this->getFillable(), ['receipt_file', 'ocr_data']);
 
-        return $query->select(array_map(fn ($c) => 'mobile_expenses.'.$c, array_merge(['id'], $columns)))
+        // 시각도 메타데이터다 — 빠져 있으면 "마지막 갱신" 같은 표시가 조용히 비어 버린다.
+        return $query->select(array_map(fn ($c) => 'mobile_expenses.'.$c, array_merge(['id'], $columns, ['created_at', 'updated_at'])))
             ->selectRaw('(receipt_file IS NOT NULL AND octet_length(receipt_file) > 0) AS has_receipt');
     }
 
