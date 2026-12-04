@@ -121,7 +121,7 @@ class MobileHomeScopeTest extends TestCase
     public function test_explicit_room_list_still_provisions_rooms_for_an_authorized_legacy_employee(): void
     {
         $user = $this->actor();
-        $user->forceFill(['job_role' => null, 'access_role' => 'worker', 'access_scope' => 'self'])->save();
+        $user->forceFill(['job_role' => null, 'job_site_ids' => null, 'allowed_site_id' => null, 'allowed_team_id' => null, 'access_role' => 'worker', 'access_scope' => 'self'])->save();
         $newSite = Site::create(['code' => 'HOME-B', 'name' => 'Home B', 'company_id' => $user->allowed_company_id, 'status' => 'active']);
         $user->employee->update(['site_id' => $newSite->id]);
         $this->actingAsPersonalAppUser($user);

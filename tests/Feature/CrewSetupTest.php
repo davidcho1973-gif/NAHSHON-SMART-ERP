@@ -28,7 +28,7 @@ class CrewSetupTest extends TestCase
         parent::setUp();
         $this->company = Company::create(['code' => 'CREW', 'name' => 'Crew Company', 'status' => 'active']);
         $this->site = Site::create(['code' => 'CREW-SITE', 'name' => 'Crew Site', 'status' => 'active']);
-        $this->actingAs(User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']));
+        $this->actingAs(User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']));
     }
 
     private function service(): CrewSetupService

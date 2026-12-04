@@ -63,7 +63,7 @@ class SiteWorkspaceTest extends TestCase
         Storage::fake('local');
         Storage::disk('local')->put('secret.pdf', 'preserved');
         $this->actingAsPersonalAppUser($user);
-        $this->get(route('site-workspaces.index'))->assertOk()->assertSee($a->name)->assertDontSee($b->name);
+        $this->get(route('site-workspaces.index'))->assertRedirect(route('communication.index'));
         $this->get(route('site-workspaces.show', $b))->assertNotFound();
         $this->get(route('communication.index'))->assertOk()->assertSee($roomA->name)->assertDontSee($roomB->name);
         $this->get(route('communication.show', $roomB))->assertForbidden();
@@ -144,7 +144,8 @@ class SiteWorkspaceTest extends TestCase
         $docC = $this->document($c, $hq);
         $user->forceFill(JobAccess::grant(['jobRole' => 'engineering', 'companyId' => $company->id, 'scope' => 'site', 'siteIds' => [$a->id, $b->id]]))->save();
         $this->actingAsPersonalAppUser($user);
-        $this->get(route('site-workspaces.index'))->assertOk()->assertSee($a->name)->assertSee($b->name)->assertDontSee($c->name);
+        $this->get(route('site-workspaces.index'))->assertRedirect(route('communication.index'));
+        $this->get(route('site-workspaces.show', $c))->assertNotFound();
         $this->get(route('communication.assistant.site', $b))->assertOk();
         $this->get(route('communication.assistant.site', $c))->assertNotFound();
         $this->assertTrue(IntelligentDocument::visibleTo($user)->whereKey($docB->id)->exists());

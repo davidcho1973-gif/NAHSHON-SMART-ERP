@@ -61,7 +61,7 @@ class OpsBatchManageTest extends TestCase
 
     private function admin(string $role = 'admin'): User
     {
-        return User::factory()->create(['access_role' => $role, 'account_status' => 'active']);
+        return User::factory()->create(['access_role' => $role, 'access_scope' => 'all_sites', 'account_status' => 'active']);
     }
 
     private function api(string $method, array $args = []): TestResponse

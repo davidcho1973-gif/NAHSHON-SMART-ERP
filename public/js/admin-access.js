@@ -121,7 +121,7 @@
           render: function (r) {
             // 자기 계정은 스스로 잠그지 못하게 상태/삭제를 막는다(서버도 같이 막는다).
             if (r.isSelf) {
-              return (state.options.jobCatalog ? u.rowButton('직책·세부권한', 'window.AdminAccess.openJob(' + r.id + ')') + ' ' : '') + '<span style="font-size:11px;color:var(--text-tertiary)">본인 계정</span> ' +
+              return (state.options.jobCatalog ? u.rowButton('현장·업무 권한', 'window.AdminAccess.openJob(' + r.id + ')') + ' ' : '') + '<span style="font-size:11px;color:var(--text-tertiary)">본인 계정</span> ' +
                 u.rowButton('수정', 'window.AdminAccess.openForm(' + r.id + ')');
             }
             var toggle = r.status === 'active'
@@ -136,7 +136,7 @@
               erp = u.rowButton(r.invitationPending ? '초대 재발급' : '관리자로 초대', 'window.AdminAccess.invite(' + r.id + ')');
             }
             if (r.invitationPending && state.options && state.options.canIssueInvitations) erp += ' ' + u.rowButton('초대 취소', 'window.AdminAccess.revokeInvite(' + r.id + ')');
-            return (state.options.jobCatalog ? u.rowButton('직책·세부권한', 'window.AdminAccess.openJob(' + r.id + ')') + ' ' : '') + erp + ' ' + toggle + ' ' +
+            return (state.options.jobCatalog ? u.rowButton('현장·업무 권한', 'window.AdminAccess.openJob(' + r.id + ')') + ' ' : '') + erp + ' ' + toggle + ' ' +
               u.rowButton('수정', 'window.AdminAccess.openForm(' + r.id + ')') + ' ' +
               u.rowButton('삭제', 'window.AdminAccess.remove(' + r.id + ')', 'danger');
           },
@@ -308,7 +308,7 @@
     loadOptions().then(function(o){
       if(!o.jobCatalog || !row)return;
       var editor;
-      ui().formModal({title:'직책·세부권한 — '+row.name, subtitle:'기존 직원·출퇴근 기록은 유지됩니다. 소속 회사와 담당 범위를 확인하세요.',saveLabel:'직책·권한 적용',
+      ui().formModal({title:'현장·업무 권한 — '+row.name, subtitle:'수퍼관리자가 지정한 현장과 업무만 ERP·개인앱에 표시됩니다. 기존 자료는 유지됩니다.',saveLabel:'현장·권한 적용',
         fields:[
           {name:'jobRole',label:'직책',type:'select',required:true,value:row.jobRole||'site_manager',options:Object.entries(o.jobCatalog.jobs).map(function(e){return {value:e[0],label:e[1].label};})},
           {name:'scope',label:'담당 범위',type:'select',required:true,value:row.jobRole?row.scope:'site',options:o.scopes.filter(function(s){return s.value!=='all_sites';})},

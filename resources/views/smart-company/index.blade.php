@@ -62,6 +62,9 @@
        CSS 가 갈라져서, 한 곳을 고쳐 전부에 반영할 길이 막힌다.
        밝은 테마 규칙보다 뒤에 와야 두 테마 모두에서 이긴다. --}}
   <style>
+    /* Author display rules must not override permission-driven hidden state. */
+    [data-view][hidden], [data-mobile-view][hidden], .nav-section[hidden] { display: none !important; }
+    .nav-sub.permission-standalone { display: block; }
     :root, body[data-theme="light"], body[data-theme="dark"] {
       --brand-primary: {{ \App\Support\Org::color() }};
       --brand-primary-dim: {{ \App\Support\Org::colorDim() }};
@@ -431,10 +434,11 @@
                어두운 글자가 겹쳐 아무것도 안 보였다(테두리·바탕도 어두운 상단바 기준이었다). --}}
           <div class="site-switcher">
             <span>📍 현장</span>
-            <select id="project-context-switcher" onchange="window.setProjectContext(this.value)">
-               <option value="ALL" selected>Global</option>
+            @if($singleAssignedSite ?? false)<strong>{{ $siteNames[$initialSiteCode] }}</strong>@endif
+            <select id="project-context-switcher" @if($singleAssignedSite ?? false) hidden @endif onchange="window.setProjectContext(this.value)">
+               <option value="ALL" @selected(($initialSiteCode ?? 'ALL') === 'ALL')>{{ $siteNames['ALL'] }}</option>
                @foreach (($siteOptions ?? []) as $site)
-                 <option value="{{ $site['code'] }}" data-setup-pending="{{ ($site['setup_pending'] ?? false) ? 'true' : 'false' }}">{{ $site['label'] }}</option>
+                 <option value="{{ $site['code'] }}" @selected(($initialSiteCode ?? 'ALL') === $site['code']) data-setup-pending="{{ ($site['setup_pending'] ?? false) ? 'true' : 'false' }}">{{ $site['label'] }}</option>
                @endforeach
             </select>
           </div>
@@ -537,17 +541,23 @@
     // ============================================================
     // GLOBAL PROJECT CONTEXT
     // ============================================================
-    window.currentSiteId = 'ALL';
+    window.currentSiteId = @json($initialSiteCode ?? 'ALL');
 
     window.SITE_NAMES = @json($siteNames ?? ['ALL' => 'Global']);
     // 현장 코드 → 데이터베이스 id. ERP 안에 얹혀 열리는 화면(문서함)에 현장을 넘길 때 쓴다.
     window.SITE_DB_IDS = @json(collect($siteOptions ?? [])->pluck('id', 'code'));
+    window.normalizeErpSite = function(site) {
+      var fallback = @json($initialSiteCode ?? 'ALL');
+      if (!Object.prototype.hasOwnProperty.call(window.SITE_NAMES, site)) return fallback;
+      return site === 'ALL' && @json($singleAssignedSite ?? false) ? fallback : site;
+    };
 
     function _siteId() {
       return (window.currentSiteId && window.currentSiteId !== '') ? window.currentSiteId : 'ALL';
     }
 
     window.setProjectContext = function(siteId) {
+      siteId = window.normalizeErpSite(siteId);
       window.currentSiteId = siteId;
       console.log("Switched Global Context to:", siteId);
 
@@ -1401,9 +1411,13 @@
       const authenticatedAccount = @json($authUser);
       // 별도 스크립트 블록(출퇴근 모달 등)에서도 참조할 수 있도록 전역 노출.
       window.authenticatedAccount = authenticatedAccount;
-      const jobViewModules={'week-board':'progress','section-drawings':'progress',wbs:'progress',opsroom:'reports','daily-report':'reports',correspondence:'reports',safety:'safety','attendance-logs':'attendance',hr:'people','employee-admin':'people','applicant-admin':'people','access-control':'system',payroll:'payroll','pay-profiles':'payroll',inventory:'materials','purchase-requests':'purchasing','material-receipts':'materials','item-master':'materials','equipment-checks':'materials',boq:'progress',vendors:'purchasing',vehicle:'office',housing:'office',finance:'finance','billing-admin':'contracts','document-hub':'documents',docs:'documents','email-ai':'documents','contract-admin':'contracts',submittals:'progress','crew-setup':'system','kakao-reminders':'system','site-admin':'system','org-settings':'system','messenger-admin':'system',messenger:'messages',command:'reports'};
-      function jobViewAllowed(view){return !authenticatedAccount.job_role || authenticatedAccount.raw_role==='super_admin' || ['dashboard','my-attendance','alerts','account-profile','account-update-profile','account-ui-settings','account-password'].includes(view) || (authenticatedAccount.job_permissions && (authenticatedAccount.job_permissions[jobViewModules[view]]||[]).includes('view'));}
-      if(authenticatedAccount.job_role && authenticatedAccount.raw_role!=='super_admin')document.querySelectorAll('[data-view]').forEach(function(el){if(!jobViewAllowed(el.dataset.view))el.hidden=true;});
+      function jobViewAllowed(view){return (authenticatedAccount.allowed_views || []).includes(view);}
+      document.querySelectorAll('[data-view], [data-mobile-view]').forEach(function(el){el.hidden=!jobViewAllowed(el.dataset.view || el.dataset.mobileView);});
+      document.querySelectorAll('.nav-sub[data-sub]').forEach(function(list){
+        var parent=document.querySelector('[data-group="'+list.dataset.sub+'"]');
+        list.classList.toggle('permission-standalone',!!parent && parent.hidden && [...list.querySelectorAll('[data-view]')].some(function(el){return !el.hidden;}));
+      });
+      document.querySelectorAll('.nav-section').forEach(function(section){section.hidden=![...section.querySelectorAll('[data-view]')].some(function(el){return !el.hidden;});});
 
       const accountDefaults = {
         company: ORG_NAME,
@@ -1579,7 +1593,7 @@
       }
 
       function prepareViewNavigation(view) {
-        if ((view === 'hr' || view === 'attendance' || view === 'personnel') && window.currentSiteId !== 'ALL') {
+        if (authenticatedAccount.raw_role === 'super_admin' && (view === 'hr' || view === 'attendance' || view === 'personnel') && window.currentSiteId !== 'ALL') {
           var sel = document.getElementById('project-context-switcher');
           if (sel) sel.value = 'ALL';
           window.currentSiteId = 'ALL';
@@ -1792,6 +1806,7 @@
       var erpNavigation = window.ERPHistory.create({
         read: readNavigation, url: navigationUrl, capture: captureNavigation,
         render: function (state, snapshot) {
+          state.site = window.normalizeErpSite(state.site || 'ALL');
           if(!jobViewAllowed(state.view))state={view:'dashboard',site:window.currentSiteId||'ALL'};
           if (!routes[state.view]) state = { view: 'dashboard', site: window.currentSiteId || 'ALL' };
           var generation = ++navigationRender;
@@ -1859,7 +1874,7 @@
       };
       window.loadView = function loadView(viewKey) {
         if (!routes[viewKey]) return;
-        var site = ['hr','attendance','personnel'].includes(viewKey) ? 'ALL' : window.currentSiteId || 'ALL';
+        var site = authenticatedAccount.raw_role === 'super_admin' && ['hr','attendance','personnel'].includes(viewKey) ? 'ALL' : window.currentSiteId || 'ALL';
         erpNavigation.navigate({ view:viewKey, site:site, document:null, detail:null, code:null }, { refresh:window._currentView===viewKey });
       };
       window.erpBack = function(){erpNavigation.back({view:'dashboard',site:window.currentSiteId||'ALL',document:null,detail:null,code:null});};
