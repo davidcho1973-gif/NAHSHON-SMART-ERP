@@ -1,3 +1,8 @@
+## CODEX — 2026-12-04 New-site chat and OneDrive provisioning
+- Root cause: site-room provisioning was invoked only by employee/chat activity; cloud folders were created only during the first attachment archive. New active site registration now schedules existing canonical room provisioning and both existing general/receipt archive paths after commit. Late company-storage activation schedules its active sites too; no old files are refiled and no sharing permissions change.
+- Reuse current company storage selection and authorization, idempotent Graph folder creation, and existing archive-byte-verification → intake → AI → ERP flow. New jobs run on the existing finite chat-files worker with bounded retries. No schema migration, new UI, provider change, or automatic financial approval.
+- Validation and staging/NAHSHON release evidence recorded in the PR.
+
 ## CODEX — 2026-12-04 Gemini purchase research and external product links
 - Root cause: product search chose the generic provider priority and discarded grounding; pasted URLs were text-only evidence. Use Gemini grounded search and URL context, then map extracted product fields to provider-owned source indices. Never infer purchases, quantities or product confirmation from a link.
 - Add visible link reading/direct attachment, source citations and sandboxed Google search suggestions, and iterative search criteria inside the existing room purchase form. Reuse current purchase permissions, durable jobs, selected-product lines and room submission cards; no schema changes.

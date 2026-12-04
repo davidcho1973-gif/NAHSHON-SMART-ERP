@@ -232,6 +232,9 @@ class ResolveDuplicateDocumentTest extends TestCase
             'ai_payload' => ['key_facts' => ['Source analysis result']],
         ]);
 
+        // Read-only repair assertions begin after fixture site registration queues its workspace.
+        Bus::fake();
+
         return [$incoming, $existing, $project];
     }
 

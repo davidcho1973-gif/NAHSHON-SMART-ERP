@@ -51,6 +51,8 @@ class DocumentEvidenceBatchTest extends TestCase
         $this->project = Project::create(['company_id' => $company->id, 'site_id' => $site->id, 'project_code' => 'BULK', 'name' => 'Bulk', 'construction_type' => 'equipment_setting']);
         $this->contract = ProjectContract::create(['company_id' => $company->id, 'site_id' => $site->id, 'project_id' => $this->project->id, 'direction' => 'receivable', 'title' => 'Claim', 'status' => 'draft']);
         ContractBoqLine::create(['project_contract_id' => $this->contract->id, 'line_no' => '1', 'description' => 'Pipe', 'unit' => 'EA', 'contract_qty' => 10, 'unit_price' => 20, 'status' => 'accepted', 'recognition_basis' => 'quantity']);
+        // Ignore fixture-registration work; every job from the tested operation is still asserted.
+        Queue::fake();
     }
 
     private function service(): DocumentEvidenceBatchService
