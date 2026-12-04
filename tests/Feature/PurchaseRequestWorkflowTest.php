@@ -243,7 +243,7 @@ class PurchaseRequestWorkflowTest extends TestCase
     public function test_requester_page_prioritizes_product_selection_and_versions_assets_by_content(): void
     {
         $this->actingAsPurchaseUser($this->requester)->get('/attendance-app/purchase-requests')
-            ->assertOk()->assertSee('AI로 제품 찾기')->assertSee('원하는 제품 확인')
+            ->assertOk()->assertSee('Gemini로 자재 검색')->assertSee('Gemini로 링크 읽기')->assertSee('링크 그대로 담기')->assertSee('원하는 제품 확인')
             ->assertDontSee('사무실에서 확인해 구매합니다.')
             ->assertSee('purchase-common.js?v='.substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16), false)
             ->assertSee('purchase-requests-mobile.js?v='.substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16), false);
