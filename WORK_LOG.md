@@ -1,3 +1,10 @@
+## CODEX — 2026-12-03 대화방 감사 추적·원문 연결·가독성 개선
+- Root cause: chat document replies copied a mutable ERP status into immutable text; purchase cards omitted specifications and had no explicit source linkage; derived messages outlived their withdrawn source in display/search.
+- Render document summaries from current ERP metadata (no receipt blobs), show current status and recorded reviewer/time while AI details stay folded. Preserve historical decision snapshots; label missing historical audit data honestly. Withdraw derived content from stream/search/pins/AI retrieval when its source is removed; retain underlying audit records.
+- Add explicit message → purchase form with source fingerprint and requester comparison, specification/model on cards, source/changed/deleted links on detail/print. Existing unrelated requests are never inferred from neighboring messages or rewritten.
+- Clarify existing archive behavior: room management disclosure, exact room-name confirmation and actor/time. Retain owner/authorized-manager boundaries. Consolidate notification entry, increase secondary text contrast/size, distinguish deleted bubbles, show attachment names in quotes. Keep native keyboard-accessible disclosures and existing optional 업무·자료 panel.
+- User explicitly requested these cross-module UI fixes. Local PHP 157/928 and JS 253 passed; static build passed. Browser: 390px no horizontal overflow, source form and required comparison verified with synthetic local data. Production page redirected to login, so no production purchase/expense records were altered. CI and deployment validation follow below.
+
 ## CODEX — 2026-12-03 OneDrive-first chat uploads and image preview
 - Root cause: archive dispatch and storage both waited for AI completion; raw images were embedded as intrinsic-size iframe documents. Connected public-chat uploads now queue the original archive first, verify remote bytes, then release canonical document intake/AI/ERP connectors. Existing in-flight intake jobs also respect this gate. Disabled/failed destinations never release new analysis. Unconnected/private-room behavior and existing archive paths are preserved.
 - Image previews use one fit-to-container renderer for inline and modal views, with keyboard/click original-size toggling. No financial approval or payment is performed. Validation and deployment results follow in the PR.
@@ -622,6 +629,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-03 | CODEX | 대화방 감사 추적·원문 연결 | Live ERP status, explicit source-confirmed purchase requests, derived-content withdrawal, archive confirmation, accessible compact UI | codex/chat-audit-traceability → staging → main | PHP157, JS253, static build, 390px synthetic browser |
 | 2026-12-03 | CODEX (owner-directed) | Chat receipt inbox | Camera/PDF receipt intake, OneDrive filing and canonical ERP drafts with chart accounts and reviewable tax/items. | codex/chat-receipt-intake | PHP98/438; JS245; synthetic browser verified. |
 | 2026-12-03 | CODEX (owner-directed) | Chat camera / app notifications | Native photo capture into the canonical upload queue; app-wide invitation/message banners with approved tone 03. | codex/chat-camera-notification | PHP14/54; JS244; browser desktop/mobile verified; release gates in PR. |
 | 2026-12-03 | CODEX (owner-directed) | Product handoff / requisition printing | Preserve requester-selected product identity and evidence; generate branded A4 forms from saved requests. | codex/purchase-product-handoff | Related PHP 80/535; JS238; build/Pint and synthetic browser verified. Release evidence in PR. |

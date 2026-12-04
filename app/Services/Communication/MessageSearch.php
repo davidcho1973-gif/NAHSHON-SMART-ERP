@@ -51,7 +51,7 @@ class MessageSearch
             ->with(['room', 'senderEmployee', 'senderUser', 'files'])
             ->whereIn('communication_room_id', $roomIds->all())
             ->active()
-            ->whereNull('removed_at')
+            ->whereNull('removed_at')->withAvailableSource()
             ->where(function (Builder $q) use ($terms): void {
                 foreach ($terms as $term) {
                     $like = '%'.$this->escapeLike($term).'%';

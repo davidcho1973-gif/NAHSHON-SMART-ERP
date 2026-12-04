@@ -50,9 +50,13 @@ class MobileExpense extends Model
     protected static function booted(): void
     {
         static::saved(function (MobileExpense $expense): void {
-            if ($expense->wasChanged('status') && preg_match('/^document:(\d+)$/', (string) $expense->source_ref, $match)) {
-                CommunicationMessage::whereIn('id', CommunicationMessageFile::where('intelligent_document_id', $match[1])
-                    ->select('communication_message_id'))->update(['updated_at' => now()]);
+            if ($expense->wasChanged(['status', 'reviewed_by_user_id', 'reviewed_at', 'paid_by_user_id', 'paid_at', 'amount', 'accounting_account'])) {
+                CommunicationMessage::where('payload->expense_id', $expense->id)->update(['updated_at' => now()]);
+            }
+            if ($expense->wasChanged(['status', 'reviewed_by_user_id', 'reviewed_at', 'paid_by_user_id', 'paid_at', 'amount', 'accounting_account']) && preg_match('/^document:(\d+)$/', (string) $expense->source_ref, $match)) {
+                $parents = CommunicationMessageFile::where('intelligent_document_id', $match[1])->pluck('communication_message_id');
+                CommunicationMessage::where(fn ($q) => $q->whereIn('id', $parents)->orWhereIn('parent_id', $parents))
+                    ->update(['updated_at' => now()]);
             }
         });
         static::deleting(function (MobileExpense $expense): void {

@@ -636,7 +636,7 @@ class ChatKnowledgeTools
             ->where('company_id', $state['room']->company_id)->where('type', '!=', 'assistant')->get()
             ->filter(fn (CommunicationRoom $room): bool => $service->canAccessRoom($state['asker'], $room))->keyBy('id');
         $builder = CommunicationMessage::withoutGlobalScopes()->whereIn('communication_room_id', $rooms->keys())
-            ->where('company_id', $state['room']->company_id)->where('status', 'active')->whereNull('removed_at')
+            ->where('company_id', $state['room']->company_id)->where('status', 'active')->whereNull('removed_at')->withAvailableSource()
             ->whereIn('kind', [CommunicationMessage::KIND_MESSAGE, CommunicationMessage::KIND_ANNOUNCEMENT])
             ->where(fn (Builder $q) => $q->whereNotNull('sender_user_id')->orWhereNotNull('sender_employee_id'))
             ->whereRaw("COALESCE(payload->>'assistant_provider', '') = ''")
@@ -867,7 +867,7 @@ class ChatKnowledgeTools
     private function messages(CommunicationRoom $room): Builder
     {
         return CommunicationMessage::withoutGlobalScopes()->where('communication_room_id', $room->id)
-            ->where('company_id', $room->company_id)->where('status', 'active')->whereNull('removed_at');
+            ->where('company_id', $room->company_id)->where('status', 'active')->whereNull('removed_at')->withAvailableSource();
     }
 
     /** Hash scoped source rows in PostgreSQL; return only a digest, never raw financial columns. */

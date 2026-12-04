@@ -26,6 +26,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -607,9 +608,12 @@ class CommunicationController extends Controller
     public function destroyRoom(Request $request, CommunicationRoom $room): RedirectResponse
     {
         abort_unless($this->communicationService->canManageRoom($request->user(), $room), 403);
-        $room->update(['status' => 'archived']);
+        $request->validate(['confirmation_name' => ['required', 'string', Rule::in([$room->name])]]);
+        $room->update(['status' => 'archived', 'payload' => array_merge($room->payload ?? [], [
+            'archived_by_user_id' => $request->user()->id, 'archived_at' => now()->toIso8601String(),
+        ])]);
 
-        return redirect()->route('communication.index')->with('success', __('대화방을 목록에서 삭제했습니다. 기존 대화와 파일은 보존됩니다.'));
+        return redirect()->route('communication.index')->with('success', __('대화방을 보관했습니다. 기존 대화와 파일은 보존됩니다.'));
     }
 
     public function hideRoom(Request $request, CommunicationRoom $room): RedirectResponse

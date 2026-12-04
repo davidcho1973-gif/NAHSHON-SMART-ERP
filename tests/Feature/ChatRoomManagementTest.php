@@ -90,10 +90,24 @@ class ChatRoomManagementTest extends TestCase
         app(CommunicationService::class)->addMember($room, $manager, 'owner');
 
         $this->actingAsPersonalAppUser($manager)
-            ->delete(route('communication.room.destroy', ['room' => $room]))
+            ->delete(route('communication.room.destroy', ['room' => $room]), ['confirmation_name' => $room->name])
             ->assertRedirect(route('communication.index'));
 
         $this->assertSame('archived', $room->fresh()->status);
+    }
+
+    public function test_archiving_requires_the_exact_room_name_and_records_the_actor(): void
+    {
+        $manager = $this->user('site_manager');
+        $room = CommunicationRoom::create(['company_id' => $this->company->id, 'site_id' => $this->site->id,
+            'type' => CommunicationRoom::TYPE_GROUP, 'name' => '구매 기록', 'status' => 'active']);
+        app(CommunicationService::class)->addMember($room, $manager, 'owner');
+        $this->actingAsPersonalAppUser($manager)->deleteJson(route('communication.room.destroy', $room))->assertUnprocessable();
+        $this->deleteJson(route('communication.room.destroy', $room), ['confirmation_name' => '다른 방'])->assertUnprocessable();
+        $this->assertSame('active', $room->fresh()->status);
+        $this->delete(route('communication.room.destroy', $room), ['confirmation_name' => $room->name])->assertRedirect();
+        $this->assertSame($manager->id, $room->fresh()->payload['archived_by_user_id']);
+        $this->assertNotEmpty($room->fresh()->payload['archived_at']);
     }
 
     public function test_a_room_with_history_is_archived_not_erased(): void
@@ -114,7 +128,7 @@ class ChatRoomManagementTest extends TestCase
         ]);
 
         $this->actingAsPersonalAppUser($manager)
-            ->delete(route('communication.room.destroy', ['room' => $room]))
+            ->delete(route('communication.room.destroy', ['room' => $room]), ['confirmation_name' => $room->name])
             ->assertRedirect(route('communication.index'));
 
         $room->refresh();
@@ -140,7 +154,7 @@ class ChatRoomManagementTest extends TestCase
         ]);
 
         $this->actingAsPersonalAppUser($this->user('foreman'))
-            ->delete(route('communication.room.destroy', ['room' => $room]))
+            ->delete(route('communication.room.destroy', ['room' => $room]), ['confirmation_name' => $room->name])
             ->assertForbidden();
 
         $this->assertNotNull(CommunicationRoom::query()->find($room->id));
@@ -223,7 +237,7 @@ class ChatRoomManagementTest extends TestCase
         $this->get(route('communication.show', $theirs))->assertOk()
             ->assertDontSee('data-room-delete="'.$theirs->id.'"', false);
         $this->delete(route('communication.room.destroy', $theirs))->assertForbidden();
-        $this->delete(route('communication.room.destroy', $mine))->assertRedirect(route('communication.index'));
+        $this->delete(route('communication.room.destroy', $mine), ['confirmation_name' => $mine->name])->assertRedirect(route('communication.index'));
         $this->assertSame('active', $theirs->fresh()->status);
         $this->assertSame('archived', $mine->fresh()->status);
     }

@@ -89,7 +89,7 @@ class ChatPushNotifier
 
     public function shouldNotify(CommunicationMessage $message): bool
     {
-        if ($message->status !== 'active') {
+        if ($message->status !== 'active' || $message->isRemoved() || $message->hasWithdrawnSource()) {
             return false;
         }
 

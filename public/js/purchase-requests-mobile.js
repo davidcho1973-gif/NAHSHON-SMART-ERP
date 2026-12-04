@@ -6,7 +6,9 @@
   const e=P.esc;
   function message(id,text,error) { const el=$(id);el.textContent=text || '';el.classList.toggle('pr-error',Boolean(error)); }
   function fileList() { $('pr-file-list').textContent=files.map(f=>f.name).join(' · ')+(files.length>1?' — 첫 파일 분석 · 전체 파일 첨부':''); }
+  function invalidateSource() { if($('pr-source-confirm'))$('pr-source-confirm').checked=false; }
   function renderLines() {
+    invalidateSource();
     $('pr-draft').hidden=false;
     $('pr-edit-lines').innerHTML=P.editLinesHtml(lines,true);
   }
@@ -86,11 +88,12 @@
   }
   async function submit(ev) {
     ev.preventDefault();if(recordingActive){message('pr-save-message','녹음 종료 후 보내주세요.',true);return;}if(busy)return;lines=readLines();if(!lines.length){message('pr-save-message','품목을 추가하세요.',true);return;}
+    if(config.source&&!submittedId&&!$('pr-source-confirm')?.checked){message('pr-save-message','원문과 제품·재질·규격·수량을 대조한 뒤 확인해 주세요.',true);return;}
     busy=true;$('pr-fields').disabled=true;message('pr-save-message','보내는 중…');
     try {
-      if(!submittedId){const r=await P.api('','POST',{request_key:requestKey,analysis_job_id:analysisJobId,...(config.roomId?{communication_room_id:config.roomId}:{}),site_id:Number($('pr-request-site').value),need_by:$('pr-need-by').value || null,note:$('pr-note').value || $('pr-input').value,lines});submittedId=r.request?.id || r.id;if(!submittedId)throw new Error('요청 번호를 받지 못했습니다.');if(analysisJobId&&analyzedFile)files=files.filter(f=>f!==analyzedFile);}
+      if(!submittedId){const r=await P.api('','POST',{request_key:requestKey,...(config.source?{source_message_id:config.source.id,source_fingerprint:config.source.fingerprint,source_confirmed:true}:{}),analysis_job_id:analysisJobId,...(config.roomId?{communication_room_id:config.roomId}:{}),site_id:Number($('pr-request-site').value),need_by:$('pr-need-by').value || null,note:$('pr-note').value || $('pr-input').value,lines});submittedId=r.request?.id || r.id;if(!submittedId)throw new Error('요청 번호를 받지 못했습니다.');if(analysisJobId&&analyzedFile)files=files.filter(f=>f!==analyzedFile);}
       while(files.length){await P.upload(submittedId,files[0],'request');files.shift();fileList();}
-      const id=submittedId;submittedId=null;requestKey=P.uuid();analysisJobId=null;analyzedFile=null;lines=[];$('pr-request-form').reset();$('pr-draft').hidden=true;$('pr-candidates').hidden=true;fileList();message('pr-analysis-message','');message('pr-save-message','요청을 보냈습니다.');await load();await open(id);
+      const id=submittedId;config.source=null;if($('pr-source-context'))$('pr-source-context').hidden=true;if($('pr-source-check'))$('pr-source-check').hidden=true;submittedId=null;requestKey=P.uuid();analysisJobId=null;analyzedFile=null;lines=[];$('pr-request-form').reset();$('pr-input').value='';$('pr-draft').hidden=true;$('pr-candidates').hidden=true;fileList();message('pr-analysis-message','');message('pr-save-message','요청을 보냈습니다.');await load();await open(id);
     }catch(err){message('pr-save-message',(submittedId?'요청은 저장되었습니다. 첨부 전송을 완료하려면 다시 보내세요. ':'')+err.message,true);}finally{busy=false;$('pr-fields').disabled=false;}
   }
   function stopTracks() { clearTimeout(recordTimer);recordTimer=null;stream?.getTracks().forEach(t=>t.stop());stream=null; }
@@ -118,7 +121,7 @@
   $('pr-analyze').onclick=()=>analyze('request');$('pr-search').onclick=()=>analyze('search');
   $('pr-manual').onclick=()=>{if(!lines.length)appendLine({name:$('pr-input').value.slice(0,240),specification:'',quantity:'',unit:'',product_url:$('pr-product-link').value});else $('pr-draft').hidden=false;};
   $('pr-add-line').onclick=()=>appendLine();
-  $('pr-edit-lines').oninput=P.invalidateProductConfirmation;
+  $('pr-edit-lines').oninput=ev=>{P.invalidateProductConfirmation(ev);invalidateSource();};
   $('pr-edit-lines').onclick=ev=>{const b=ev.target.closest('[data-remove]');if(b){lines=readLines();lines.splice(Number(b.dataset.remove),1);renderLines();}};
   $('pr-request-form').onsubmit=submit;
   $('pr-refresh').onclick=()=>load().catch(err=>message('pr-save-message',err.message,true));

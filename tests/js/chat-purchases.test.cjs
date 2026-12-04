@@ -25,3 +25,11 @@ test('purchase cards remain compact, escape product text and only link to permit
   const linked=C.card({id:30,purchaseCard:{...c,url:'/attendance-app/purchase-requests?room_id=7&request=12',print_url:'/purchase-requests/12/print'}},esc);
   assert.ok(linked.includes('data-purchase-request="12"'));assert.ok(linked.includes('/purchase-requests/12/print'));
 });
+
+test('explicit source opens its own request and cards show specification and provenance',()=>{
+  const {C,frame}=harness();C.openSource(42);
+  assert.equal(frame.src,'/attendance-app/purchase-requests?room_id=7&embedded=1&source_message_id=42');
+  const html=C.card({id:4,purchaseCard:{id:3,title:'Reducer',specification:'1-1/2 × 3/4',quantity:1,origin:{url:'/attendance-app/messages/7?focus=42'}}},esc);
+  assert.match(html,/1-1\/2 × 3\/4/);assert.match(html,/요청 원문 보기/);
+  assert.match(C.card({id:4,purchaseCard:{id:3}},esc),/별도 작성 신청서 · 연결된 원문 없음/);
+});

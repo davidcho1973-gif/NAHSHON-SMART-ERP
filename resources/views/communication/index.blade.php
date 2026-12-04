@@ -70,7 +70,7 @@
                             : mb_strtoupper(mb_substr($label, 0, 2));
                         $preview = $latest?->removed_at
                             ? __('삭제된 메시지입니다.')
-                            : ($latest?->body ? \Illuminate\Support\Str::limit($latest->body, 40) : ($room->description ?: __('새 메시지가 없습니다.')));
+                            : ($latest?->visibleBody() ? \Illuminate\Support\Str::limit($latest->visibleBody(), 40) : ($room->description ?: __('새 메시지가 없습니다.')));
                     @endphp
                     <div class="room room-with-actions" data-room-label="{{ $label }}">
                         <a class="room-open" href="{{ route('communication.show', ['room' => $room]) }}">

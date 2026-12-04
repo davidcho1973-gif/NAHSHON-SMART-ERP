@@ -169,7 +169,10 @@ class ChatProductionSafetyTest extends TestCase
         $this->assertFalse(app(CommunicationService::class)->canAccessRoom($memberUser, $this->room));
 
         $message = app(CommunicationService::class)->postMessage($this->owner, $this->room, 'Keep this history');
-        $this->delete(route('communication.room.destroy', $this->room))->assertRedirect(route('communication.index'));
+        $this->deleteJson(route('communication.room.destroy', $this->room))->assertUnprocessable();
+        $this->deleteJson(route('communication.room.destroy', $this->room), ['confirmation_name' => $this->room->name])->assertUnprocessable();
+        $this->assertSame('active', $this->room->fresh()->status);
+        $this->delete(route('communication.room.destroy', $this->room), ['confirmation_name' => 'Updated name'])->assertRedirect(route('communication.index'));
         $this->assertSame('archived', $this->room->fresh()->status);
         $this->assertNotNull($message->fresh());
     }

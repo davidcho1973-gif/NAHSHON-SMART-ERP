@@ -6,6 +6,7 @@ use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\MobileExpense;
 use App\Models\OpsIntakeItem;
+use App\Services\Push\ChatPushNotifier;
 
 /**
  * 결정이 방(K-TALK)으로 돌아온다.
@@ -27,11 +28,16 @@ class DecisionReplyConnector
     {
         try {
             $parent = $this->originOf($expense);
-            if ($parent === null) {
+            if ($parent === null || $parent->isRemoved()) {
                 return; // 방에서 태어난 경비가 아니다 — 화면에서 직접 입력한 것.
             }
 
             $key = ['expense_id' => $expense->id, 'decision' => (string) $expense->status];
+            $at = $expense->status === 'paid' ? $expense->paid_at : $expense->reviewed_at;
+            $actor = $expense->status === 'paid' ? $expense->paidBy()->first(['id', 'name']) : $expense->reviewedBy()->first(['id', 'name']);
+            if ($at) {
+                $key['decision_at'] = $at->toIso8601String();
+            }
             if ($this->alreadyReplied($parent, $key)) {
                 return;
             }
@@ -52,7 +58,10 @@ class DecisionReplyConnector
                 $body .= "\n사유: ".$expense->rejection_reason;
             }
 
-            $this->reply($parent, $body, $key);
+            $this->reply($parent, $body, $key + ['decision_audit' => [
+                'actor_id' => $actor?->id, 'actor_name' => $actor?->name,
+                'at' => $at?->toIso8601String(), 'method' => $actor && $at ? 'staff_review' : 'unrecorded',
+            ]]);
         } catch (\Throwable $e) {
             report($e);
         }
@@ -66,7 +75,7 @@ class DecisionReplyConnector
                 return;
             }
             $parent = CommunicationMessage::query()->find($item->communication_message_id);
-            if ($parent === null) {
+            if ($parent === null || $parent->isRemoved()) {
                 return;
             }
 
@@ -151,7 +160,7 @@ class DecisionReplyConnector
         ]);
 
         try {
-            app(\App\Services\Push\ChatPushNotifier::class)->notify($reply);
+            app(ChatPushNotifier::class)->notify($reply);
         } catch (\Throwable $e) {
             report($e);
         }
