@@ -550,6 +550,22 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->assertSame(1, PurchaseRequest::count(), 'Invalid AI provenance must roll back the request.');
     }
 
+    public function test_link_research_submits_to_room_with_source_provenance_without_creating_an_order(): void
+    {
+        $room = $this->purchaseRoom();
+        $job = AiJob::create(['user_id' => $this->requester->id, 'kind' => 'purchase_draft', 'status' => 'done',
+            'params' => ['site_id' => $this->site->id, 'mode' => 'link', 'product_url' => 'https://example.com/elbow'],
+            'result' => ['engine' => 'gemini', 'sources' => [['url' => 'https://example.com/elbow']]]]);
+        $row = $this->createRequest(['analysis_job_id' => $job->id, 'communication_room_id' => $room->id]);
+        $this->assertSame('https://example.com/elbow', $row['lines'][0]['product_url']);
+        $event = PurchaseRequestEvent::where('purchase_request_id', $row['id'])->where('action', 'submit')->firstOrFail();
+        $this->assertSame($job->id, $event->data['analysis_job_id']);
+        $this->assertNotEmpty(app(PurchaseRequestService::class)->roomCards([$row['id']], $room, $this->requester));
+        $this->assertDatabaseCount('purchase_request_orders', 0);
+        $this->actingAsPurchaseUser($this->user())->postJson('/purchase-requests', $this->payload(['analysis_job_id' => $job->id]))->assertUnprocessable();
+        $this->assertDatabaseCount('purchase_requests', 1);
+    }
+
     public function test_product_search_source_is_attached_after_requester_returns_to_the_completed_search(): void
     {
         $path = 'purchase-analysis/'.$this->requester->id.'/label.jpg';

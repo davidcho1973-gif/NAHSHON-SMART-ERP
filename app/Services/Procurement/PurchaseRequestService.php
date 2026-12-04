@@ -605,7 +605,7 @@ class PurchaseRequestService
         $job = AiJob::whereKey($jobId)->lockForUpdate()->first();
         abort_unless($job && $job->kind === 'purchase_draft' && $job->status === 'done' && $job->user_id === $user->id
             && (int) ($job->params['site_id'] ?? 0) === $row->site_id
-            && in_array($job->params['mode'] ?? null, $mode === 'request' ? ['request', 'search'] : ['order'], true), 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
+            && in_array($job->params['mode'] ?? null, $mode === 'request' ? ['request', 'search', 'link'] : ['order'], true), 422, '이 요청에서 사용할 수 없는 분석 결과입니다.');
         if ($mode === 'order') {
             abort_unless(in_array($job->result['doc_kind'] ?? null, ['purchase_order', 'order_confirmation'], true), 422,
                 '견적·청구·배송 자료만으로 구매완료를 확인할 수 없습니다. 주문 확인서를 첨부하세요.');
