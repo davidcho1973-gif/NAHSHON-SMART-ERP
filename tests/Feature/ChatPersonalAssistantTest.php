@@ -16,6 +16,7 @@ use App\Services\Communication\ChatAssistant;
 use App\Services\Communication\CommunicationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
@@ -61,6 +62,7 @@ class ChatPersonalAssistantTest extends TestCase
 
     public function test_entry_reuses_one_owner_room_and_ignores_client_supplied_scope(): void
     {
+        $fixtureJobs = DB::table('jobs')->orderBy('id')->get()->toJson();
         $room = $this->open($this->owner);
         $this->get('/attendance-app/ai?company_id=999&created_by_id=999&site_id=999')
             ->assertOk();
@@ -72,7 +74,8 @@ class ChatPersonalAssistantTest extends TestCase
         $this->assertNull($room->team_id);
         $this->assertDatabaseHas('communication_room_members', ['communication_room_id' => $room->id,
             'user_id' => $this->owner->id, 'role' => 'owner', 'status' => 'active']);
-        $this->assertDatabaseCount('jobs', 0);
+        $this->assertSame($fixtureJobs, DB::table('jobs')->orderBy('id')->get()->toJson(),
+            'Opening a personal assistant must not enqueue or alter fixture site provisioning.');
         Http::assertNothingSent();
     }
 
