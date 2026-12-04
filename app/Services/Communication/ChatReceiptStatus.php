@@ -32,7 +32,14 @@ class ChatReceiptStatus
             }
             $expense = $document && (int) $document->company_id === (int) $room->company_id && $document->access_level !== 'private'
                 ? $expenses->get('document:'.$document->id) : null;
+            $archivePending = $file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified';
             $status = match (true) {
+                $archivePending => match ($file->cloud_archive['status'] ?? 'queued') {
+                    'failed' => __('OneDrive 저장 재시도 필요'),
+                    'paused' => __('OneDrive 보관 중지'),
+                    'saving' => __('OneDrive 저장 중'),
+                    default => __('OneDrive 보관 대기'),
+                },
                 $expense !== null => match ($expense->status) {
                     'pending', 'submitted' => __('ERP 초안 등록 · 담당자 확인 대기'),
                     'approved' => __('ERP 승인 완료'), 'paid' => __('ERP 지급 완료'),

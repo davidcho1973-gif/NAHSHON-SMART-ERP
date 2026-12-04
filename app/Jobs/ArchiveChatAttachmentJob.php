@@ -29,6 +29,11 @@ class ArchiveChatAttachmentJob implements ShouldQueue
     {
         if ($file = CommunicationMessageFile::find($this->attachmentId)) {
             $archive->store($file);
+            $file->refresh();
+            if (($file->cloud_archive['status'] ?? null) === 'verified'
+                && (! $file->intelligent_document_id || $file->document?->ai_status === 'queued')) {
+                ProcessChatAttachmentJob::dispatch($file->id)->afterCommit();
+            }
         }
     }
 

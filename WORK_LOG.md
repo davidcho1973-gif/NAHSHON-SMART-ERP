@@ -1,3 +1,7 @@
+## CODEX — 2026-12-03 OneDrive-first chat uploads and image preview
+- Root cause: archive dispatch and storage both waited for AI completion; raw images were embedded as intrinsic-size iframe documents. Connected public-chat uploads now queue the original archive first, verify remote bytes, then release canonical document intake/AI/ERP connectors. Existing in-flight intake jobs also respect this gate. Disabled/failed destinations never release new analysis. Unconnected/private-room behavior and existing archive paths are preserved.
+- Image previews use one fit-to-container renderer for inline and modal views, with keyboard/click original-size toggling. No financial approval or payment is performed. Validation and deployment results follow in the PR.
+
 ## Cowork (Claude) — 2026-12-03 AI 지휘실이 서버 전체를 재시작시키던 문제 · SPA 본체 분리
 - 증상: AI 현장 지휘실을 열면 503, 공정관리(이번 주 작업판)도 간헐 503. 운영(erp.nahshonmep.com)에서 재현 — 503 본문은 앱이 아니라 플랫폼 프록시의 `upstream connect error … connection termination`. 지휘실 호출 직후 `/up` 까지 30~60초 503 → 공정관리 503 은 별개 문제가 아니라 그 재시작 구간에 걸린 것.
 - 원인: `ConstructionCommandCenterService::snapshot()` 이 `MobileExpense::query()->get()` 로 영수증 원본(receipt_file, 건당 최대 10MB)·OCR 을 전 기간 메모리에 올리고, `IntelligentDocument` 도 전문(extracted_text·search_text)째 올렸다. 영수증이 쌓이자 요청 하나가 프로세스 메모리를 넘겨 강제 종료.

@@ -39,7 +39,12 @@ class ChatWorkController extends Controller
                 && (int) $doc->site_id === (int) $room->site_id;
             $canRead = $shared && (in_array($doc->id, $visible, true) || $this->ownsChatReceipt($doc, $file, $request->user()));
             $state = $shared ? $doc->ai_status : ($file->processing_status ?: 'stored');
-            $states = ['queued' => '분석 대기', 'analyzing' => 'AI 분석 중', 'ready' => '분석 완료',
+            $archivePending = $file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified';
+            if ($archivePending) {
+                $state = 'archive_'.($file->cloud_archive['status'] ?? 'queued');
+            }
+            $states = ['archive_queued' => 'OneDrive 보관 대기', 'archive_saving' => 'OneDrive 저장 중',
+                'archive_failed' => 'OneDrive 저장 재시도 필요', 'archive_paused' => 'OneDrive 보관 중지', 'queued' => '분석 대기', 'analyzing' => 'AI 분석 중', 'ready' => '분석 완료',
                 'review_required' => '내용 확인 필요', 'failed' => '처리 실패', 'stored' => '원본 저장', 'uploaded' => '원본 저장'];
 
             return [
