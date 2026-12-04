@@ -16,7 +16,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     rel="stylesheet">
-  <script src="https://unpkg.com/@phosphor-icons/web"></script>
+  @include('partials.phosphor-icons')
   <script src="{{ asset('js/admin-shell.js') }}?v={{ filemtime(public_path('js/admin-shell.js')) }}" defer></script>
   <link rel="stylesheet" href="{{ asset('css/purchase-requests.css') }}?v={{ substr(hash_file('sha256', public_path('css/purchase-requests.css')), 0, 16) }}">
   <script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
