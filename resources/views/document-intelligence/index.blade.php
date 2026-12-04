@@ -54,9 +54,10 @@
         .action-card{border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:8px}.action-card.critical,.action-card.high{border-left:3px solid var(--red)}.action-card.warning{border-left:3px solid var(--amber)}.action-card strong{font-size:12px}.action-card p{margin:4px 0}.action-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px}
         .toast{position:fixed;right:22px;bottom:22px;z-index:200;background:var(--navy);color:#fff;border-radius:10px;padding:11px 15px;box-shadow:var(--shadow);display:none}.toast.show{display:block}.toast.error{background:#991b1b}
         .viewer-bg{display:none;position:fixed;inset:0;background:rgba(2,8,23,.72);z-index:300;padding:22px}.viewer-bg.open{display:grid;place-items:center}
-        .viewer{width:min(1240px,97vw);height:92vh;background:#fff;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.45);display:flex;flex-direction:column;overflow:hidden}
-        .viewer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:#fbfcfe}.viewer-head .vh-title{font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.viewer-head .vh-actions{display:flex;gap:8px;flex-shrink:0}
-        .viewer-body{flex:1;overflow:auto;background:#f3f6fb}.viewer-body iframe{width:100%;height:100%;border:0;background:#fff}.viewer-body img{max-width:100%;display:block;margin:0 auto}
+        .viewer{width:min(1240px,calc(100vw - 44px));height:min(92vh,calc(100dvh - 44px));background:#fff;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.45);display:flex;flex-direction:column;overflow:hidden}
+        .viewer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:#fbfcfe}.viewer-head .vh-title{min-width:0;flex:1;font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.viewer-head .vh-actions{display:flex;gap:8px;flex-shrink:0}
+        .viewer-body{flex:1;min-height:0;overflow:auto;background:#f3f6fb}.viewer-body iframe{width:100%;height:100%;border:0;background:#fff}.viewer-body img{max-width:100%;display:block;margin:0 auto}
+        .inline-preview-body:has(.image-preview-stage){height:330px}.image-preview-stage{height:100%;min-height:0;overflow:auto;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;padding:12px;box-sizing:border-box}.image-preview-stage img{display:block;width:100%;height:100%;min-width:0;min-height:0;max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in}.image-preview-stage.zoomed{display:block}.image-preview-stage.zoomed img{width:auto;height:auto;max-width:none;max-height:none;margin:0;cursor:zoom-out}
         .viewer-doc{background:#fff;max-width:900px;margin:20px auto;padding:38px 46px;box-shadow:0 2px 12px rgba(0,0,0,.08);font-size:14px;line-height:1.7;color:#1f2937}.viewer-doc h1,.viewer-doc h2,.viewer-doc h3{line-height:1.3}.viewer-doc img{max-width:100%}.viewer-doc table{border-collapse:collapse;margin:10px 0}.viewer-doc td,.viewer-doc th{border:1px solid #cbd5e1;padding:5px 9px}
         .viewer-pre{white-space:pre-wrap;word-break:break-word;padding:24px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;color:#1f2937}
         .xls-wrap{padding:14px}.xls-wrap table{border-collapse:collapse;font-size:12px;background:#fff}.xls-wrap td,.xls-wrap th{border:1px solid #d0d7e2;padding:4px 8px;white-space:nowrap;max-width:360px;overflow:hidden;text-overflow:ellipsis;vertical-align:top}.xls-wrap tr:first-child td{background:#f1f5fb;font-weight:700}
@@ -392,7 +393,7 @@ async function openDocument(id,remember=true){
 function openInlinePreview(details){
     if(!details.open||!currentDoc)return;
     const box=details.querySelector('.inline-preview-body');if(box.childElementCount)return;
-    const frame=document.createElement('iframe');frame.src=currentDoc.previewUrl;frame.title=currentDoc.fileName||'원본 문서';box.appendChild(frame);
+    mountDocumentPreview(box,currentDoc);
 }
 function renderMemory(actions){
     const box=document.getElementById('memory-list');const open=actions.filter(a=>!['completed','ignored'].includes(a.status));
@@ -702,6 +703,22 @@ if(canManage){
    처음에는 CDN 라이브러리(SheetJS·mammoth)를 브라우저에서 내려받아 그렸지만 걷어냈다 —
    현장 인터넷에서 CDN 이 막히면 매번 다운로드로 후퇴했고, 변환기가 서버·브라우저 두 벌이
    되면 같은 파일이 화면마다 다르게 보인다. 변환 규칙은 한 곳에만 둔다. */
+// Images need viewport constraints; a raw-image iframe uses the browser's intrinsic-size viewer.
+const VIEWER_IMAGES=['jpg','jpeg','png','webp'];
+function mountDocumentPreview(host,doc){
+    host.replaceChildren();
+    if(VIEWER_IMAGES.includes((doc.extension||'').toLowerCase())){
+        const stage=document.createElement('div');stage.className='image-preview-stage';
+        const image=document.createElement('img');image.src=doc.previewUrl;image.alt=doc.fileName||'원본 이미지';
+        image.tabIndex=0;image.setAttribute('role','button');image.setAttribute('aria-pressed','false');
+        const toggle=()=>{const zoom=stage.classList.toggle('zoomed');image.setAttribute('aria-pressed',String(zoom));image.title=zoom?'클릭: 화면에 맞춤':'클릭: 원본 크기로 확대';};
+        image.title='클릭: 원본 크기로 확대';image.onclick=toggle;
+        image.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}};
+        stage.appendChild(image);host.appendChild(stage);
+    }else{
+        const frame=document.createElement('iframe');frame.src=doc.previewUrl;frame.title=doc.fileName||'원본 문서';host.appendChild(frame);
+    }
+}
 const VIEWER_INLINE=['pdf','jpg','jpeg','png','webp','tif','tiff','txt','csv','xlsx','xls','docx','pptx'];
 function closeViewer(remember=true){const bg=document.getElementById('viewer-bg');const wasOpen=bg.classList.contains('open');bg.classList.remove('open');document.getElementById('viewer-body').innerHTML='';if(wasOpen&&remember)rememberDocumentNavigation();}
 function openViewer(remember=true){
@@ -717,7 +734,7 @@ function openViewer(remember=true){
     // 스크립트로 살아날 수 있는 건 오피스→HTML 변환뿐이고, 그 방어는 서버 응답의
     // CSP(OfficePreview::safeHeaders — default-src 'none' + sandbox)가 이미 한다.
     // 보호는 위험이 있는 곳(서버 변환 응답)에 두지, 모든 미리보기를 깨는 곳에 두지 않는다.
-    body.innerHTML=`<iframe src="${esc(previewUrl)}" title="${esc(fileName||'문서')}"></iframe>`;
+    mountDocumentPreview(body,currentDoc);
 }
 function viewerFallback(ext,downloadUrl){return `<div class="viewer-msg">이 형식(.${esc(ext||'?')})은 화면 미리보기를 지원하지 않습니다.<br>원본을 내려받아 확인해 주세요.<br><br><a class="btn primary" href="${esc(downloadUrl)}">원본 다운로드</a></div>`}
 document.getElementById('viewer-close').onclick=closeViewer;

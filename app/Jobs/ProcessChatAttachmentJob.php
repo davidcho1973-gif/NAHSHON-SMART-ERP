@@ -37,6 +37,13 @@ class ProcessChatAttachmentJob implements ShouldQueue
         if (! $file || $file->message?->isRemoved() || ! ChatAttachmentService::shouldFileToHub($file->message?->room)) {
             return;
         }
+        // Never let intake/AI race ahead of the verified OneDrive original.
+        // Also protects jobs already queued before the upload-first release.
+        if ($file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified') {
+            ArchiveChatAttachmentJob::dispatch($file->id)->afterCommit();
+
+            return;
+        }
         if ($file->intelligent_document_id) {
             if ($file->document?->ai_status === 'queued') {
                 AnalyzeIntelligentDocumentJob::dispatchDocument($file->document);
