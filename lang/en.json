@@ -887,4 +887,6 @@
     "시각 미기록": "Time not recorded",
     "처리 방식 미기록": "Action method not recorded",
     "당시 처리자·시각 미기록": "Original actor and time not recorded"
+,
+    "방 이름이 일치하지 않습니다.": "The room name does not match."
 }
