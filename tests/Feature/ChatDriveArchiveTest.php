@@ -153,7 +153,36 @@ class ChatDriveArchiveTest extends TestCase
         $file = $this->file();
         $this->assertSame($this->destination->id, $file->chat_drive_destination_id);
         $this->assertNull($file->intelligent_document_id);
-        Queue::assertPushed(ProcessChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id && $job->queue === 'chat-files');
+        Queue::assertPushed(ArchiveChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id && $job->queue === 'chat-files');
+        Queue::assertNotPushed(ProcessChatAttachmentJob::class);
+        Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
+        Http::assertNothingSent();
+    }
+
+    public function test_only_verified_archive_releases_document_intake(): void
+    {
+        $file = $this->file();
+        (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
+        $this->assertNull($file->fresh()->intelligent_document_id);
+        Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
+        Queue::assertNotPushed(ProcessChatAttachmentJob::class);
+        $this->graph();
+        (new ArchiveChatAttachmentJob($file->id))->handle(app(ChatDriveArchive::class));
+        $this->assertSame('verified', $file->fresh()->cloud_archive['status']);
+        Queue::assertPushed(ProcessChatAttachmentJob::class);
+        (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
+        $this->assertNotNull($file->fresh()->intelligent_document_id);
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class);
+    }
+
+    public function test_paused_archive_never_releases_analysis(): void
+    {
+        $file = $this->file();
+        $this->destination->update(['enabled' => false]);
+        (new ArchiveChatAttachmentJob($file->id))->handle(app(ChatDriveArchive::class));
+        $this->assertSame('paused', $file->fresh()->cloud_archive['status']);
+        Queue::assertNotPushed(ProcessChatAttachmentJob::class);
+        Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
         Http::assertNothingSent();
     }
 
@@ -193,12 +222,12 @@ class ChatDriveArchiveTest extends TestCase
         $this->assertSame(['회사공통', '확인필요', $file->created_at->format('Y'), $file->created_at->format('m')], app(ChatDriveArchive::class)->segments($file));
     }
 
-    public function test_analysis_completion_queues_archiving_without_running_graph_inside_analysis(): void
+    public function test_archiving_does_not_wait_for_analysis_completion(): void
     {
         $file = $this->file();
         $document = $this->document($file, 'queued');
         ChatDriveArchive::queueWhenReady($file);
-        Queue::assertNotPushed(ArchiveChatAttachmentJob::class);
+        Queue::assertPushed(ArchiveChatAttachmentJob::class);
         $document->update(['ai_status' => 'ready']);
         Queue::assertPushed(ArchiveChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id);
         Http::assertNothingSent();
@@ -312,6 +341,8 @@ class ChatDriveArchiveTest extends TestCase
         $file = $this->file();
         $document = $this->document($file, 'queued');
         $document->update(['source' => 'dropzone']);
+        $this->graph();
+        (new ArchiveChatAttachmentJob($file->id))->handle(app(ChatDriveArchive::class));
         (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
         Queue::assertPushed(AnalyzeIntelligentDocumentJob::class, fn ($job) => $job->documentId === $document->id && $job->queue === 'chat-analysis');
         $this->assertSame('dropzone', $document->fresh()->source);

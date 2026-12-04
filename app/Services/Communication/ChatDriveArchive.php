@@ -21,10 +21,9 @@ class ChatDriveArchive
     public static function queueWhenReady(CommunicationMessageFile $file): void
     {
         $document = $file->document;
-        if ($document && ! in_array($document->ai_status, ['ready', 'review_required', 'failed'], true)) {
-            return;
+        if ($document && in_array($document->ai_status, ['ready', 'review_required', 'failed'], true)) {
+            $file->update(['processing_status' => $document->ai_status === 'failed' ? 'failed' : 'stored']);
         }
-        $file->update(['processing_status' => $document?->ai_status === 'failed' ? 'failed' : 'stored']);
         if ($file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified') {
             ArchiveChatAttachmentJob::dispatch($file->id)->afterCommit();
         }
@@ -124,10 +123,7 @@ class ChatDriveArchive
             throw new RuntimeException('OneDrive 보관 담당자의 회사 권한을 확인해 주세요.');
         }
         $this->assertConnection($connection);
-        $document = $file->document;
-        if ($document && ! in_array($document->ai_status, ['ready', 'review_required', 'failed'], true)) {
-            return;
-        }
+        // Archive raw bytes first: classification must never block durable storage.
         $bytes = Storage::disk($file->disk)->get($file->path);
         if (! is_string($bytes) || strlen($bytes) !== $file->file_size) {
             throw new RuntimeException('Chat archive source size mismatch.');
