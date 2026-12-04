@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\AnalyzeIntelligentDocumentJob;
 use App\Jobs\ArchiveChatAttachmentJob;
 use App\Jobs\ProcessChatAttachmentJob;
+use App\Jobs\ProvisionSiteChatWorkspaceJob;
 use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
@@ -13,6 +14,7 @@ use App\Models\Company;
 use App\Models\IntelligentDocument;
 use App\Models\MailboxConnection;
 use App\Models\MobileExpense;
+use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\ChatDriveArchive;
@@ -57,6 +59,82 @@ class ChatDriveArchiveTest extends TestCase
             'access_token' => 'fake-test-only', 'token_expires_at' => now()->addHour()]);
         $this->destination = ChatDriveDestination::create(['company_id' => $this->company->id, 'mailbox_connection_id' => $this->connection->id,
             'created_by' => $this->owner->id, 'drive_id' => 'drive', 'folder_id' => 'shared', 'folder_name' => '회사 공용', 'enabled' => true]);
+    }
+
+    public function test_new_site_provisions_rooms_and_upload_paths_before_any_employee_or_file(): void
+    {
+        $site = Site::create(['company_id' => $this->company->id, 'code' => 'NEW704',
+            'name' => 'Synthetic Site', 'timezone' => 'America/New_York', 'status' => 'active']);
+        Queue::assertPushed(ProvisionSiteChatWorkspaceJob::class, fn ($job) => $job->siteId === $site->id
+            && $job->afterCommit && $job->queue === 'chat-files');
+        Http::assertNothingSent();
+        $folders = [];
+        Http::fake(function ($request) use (&$folders) {
+            if ($request->method() === 'PUT') {
+                return Http::response(['id' => 'archived'], 201);
+            }
+            if (str_ends_with($request->url(), '/content')) {
+                return Http::response('original receipt bytes');
+            }
+            if ($request->method() === 'POST') {
+                $id = 'folder-'.count($folders);
+                $item = ['id' => $id, 'folder' => new \stdClass];
+                $folders[str_replace('/children', '', $request->url()).':/'.rawurlencode($request['name'])] = $item;
+
+                return Http::response($item, 201);
+            }
+
+            return isset($folders[$request->url()]) ? Http::response($folders[$request->url()]) : Http::response([], 404);
+        });
+        $job = new ProvisionSiteChatWorkspaceJob($site->id);
+        $job->handle(app(CommunicationService::class), app(ChatDriveArchive::class));
+        $job->handle(app(CommunicationService::class), app(ChatDriveArchive::class));
+        $this->assertSame(3, $site->communicationRooms()->count());
+        $this->assertCount(5, $folders, 'Retry reuses the general and receipt site folders.');
+        Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
+
+        $room = $site->communicationRooms()->where('type', CommunicationRoom::TYPE_SITE_CHAT)->firstOrFail();
+        $message = CommunicationMessage::create(['communication_room_id' => $room->id, 'company_id' => $site->company_id,
+            'sender_user_id' => $this->owner->id, 'body' => 'synthetic receipt', 'kind' => 'message', 'status' => 'active',
+            'payload' => ['receipt_intake' => true]]);
+        $file = app(ChatAttachmentService::class)->attach($message,
+            UploadedFile::fake()->createWithContent('receipt.pdf', 'original receipt bytes'), $this->owner);
+        $this->assertSame($this->destination->id, $file->chat_drive_destination_id);
+        $this->assertSame(['영수증접수', '현장자료', 'NEW704-Synthetic Site'],
+            array_slice(app(ChatDriveArchive::class)->segments($file), 0, 3));
+        Queue::assertNotPushed(ProcessChatAttachmentJob::class);
+        (new ArchiveChatAttachmentJob($file->id))->handle(app(ChatDriveArchive::class));
+        $this->assertSame('verified', $file->fresh()->cloud_archive['status']);
+        Queue::assertPushed(ProcessChatAttachmentJob::class, fn ($job) => $job->attachmentId === $file->id);
+        (new ProcessChatAttachmentJob($file->id))->handle(app(DocumentIntake::class));
+        $this->assertSame($site->id, $file->fresh()->document->site_id);
+        Queue::assertPushed(AnalyzeIntelligentDocumentJob::class);
+    }
+
+    public function test_connecting_storage_later_provisions_only_active_sites_of_that_company(): void
+    {
+        $site = Site::create(['company_id' => $this->company->id, 'code' => 'LATE', 'name' => 'Late', 'status' => 'active']);
+        Site::create(['company_id' => $this->company->id, 'code' => 'CLOSED', 'name' => 'Closed', 'status' => 'inactive']);
+        $other = Company::create(['code' => 'OTHER', 'name' => 'Other']);
+        Site::create(['company_id' => $other->id, 'code' => 'OTHER', 'name' => 'Other', 'status' => 'active']);
+        Queue::fake();
+        $this->destination->update(['enabled' => false]);
+        Queue::assertNotPushed(ProvisionSiteChatWorkspaceJob::class);
+        $this->destination->update(['enabled' => true]);
+        Queue::assertPushed(ProvisionSiteChatWorkspaceJob::class, 1);
+        Queue::assertPushed(ProvisionSiteChatWorkspaceJob::class, fn ($job) => $job->siteId === $site->id);
+        Http::assertNothingSent();
+    }
+
+    public function test_site_without_storage_still_gets_rooms_and_disabled_or_foreign_storage_is_untouched(): void
+    {
+        $site = Site::create(['company_id' => $this->company->id, 'code' => 'WAIT', 'name' => 'Waiting', 'status' => 'active']);
+        $this->destination->update(['enabled' => false]);
+        (new ProvisionSiteChatWorkspaceJob($site->id))->handle(app(CommunicationService::class), app(ChatDriveArchive::class));
+        $this->assertSame(3, $site->communicationRooms()->count());
+        $this->destination->update(['enabled' => true, 'company_id' => Company::create(['code' => 'OTHER', 'name' => 'Other'])->id]);
+        app(ChatDriveArchive::class)->initializeSite($this->destination, $site);
+        Http::assertNothingSent();
     }
 
     private function file(string $type = 'company'): CommunicationMessageFile

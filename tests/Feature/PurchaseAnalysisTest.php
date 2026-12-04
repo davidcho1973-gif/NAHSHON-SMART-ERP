@@ -61,6 +61,7 @@ class PurchaseAnalysisTest extends TestCase
         Queue::fake();
         $site = Site::create(['code' => 'PUR-B', 'name' => 'A', 'status' => 'active']);
         $other = Site::create(['code' => 'PUR-C', 'name' => 'B', 'status' => 'active']);
+        Queue::fake(); // Begin observing after site fixtures schedule their workspaces.
         $this->actingAsPurchaseUser($this->requester($site));
         $payload = ['site_id' => $site->id, 'mode' => 'order', 'text' => 'PO', 'request_key' => (string) Str::uuid()];
         $this->postJson('/purchase-requests/analyze', $payload)->assertForbidden();

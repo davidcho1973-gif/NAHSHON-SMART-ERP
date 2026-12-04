@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Jobs\AnswerChatQuestionJob;
 use App\Jobs\ReadOpsRoomMessageJob;
 use App\Mail\Transport\GraphTransport;
+use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationRoom;
 use App\Models\Employee;
@@ -14,6 +15,7 @@ use App\Models\MobileExpense;
 use App\Models\ProcurementItem;
 use App\Models\ProjectContractDocument;
 use App\Models\Scopes\JobDataScope;
+use App\Models\Site;
 use App\Models\User;
 use App\Observers\ChatDocumentArchiveObserver;
 use App\Observers\EmployeeOffboardingObserver;
@@ -21,6 +23,7 @@ use App\Observers\EmployeePayrollProfileObserver;
 use App\Observers\EmployeeTimesheetPolicyObserver;
 use App\Observers\LinkedDocumentFilingObserver;
 use App\Observers\MobileExpenseReceiptObserver;
+use App\Observers\SiteChatWorkspaceObserver;
 use App\Services\Communication\CommunicationService;
 use App\Services\Documents\IntegratedToIntelligentBridge;
 use App\Services\Documents\IntelligentToIntegratedBridge;
@@ -71,6 +74,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Site::observe(SiteChatWorkspaceObserver::class);
+        ChatDriveDestination::observe(SiteChatWorkspaceObserver::class);
         IntelligentDocument::observe(ChatDocumentArchiveObserver::class);
         // One actor boundary protects lists, record lookups and direct file routes. Console jobs retain their trusted scope.
         $jobScope = new JobDataScope;

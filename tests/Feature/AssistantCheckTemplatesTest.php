@@ -49,6 +49,8 @@ class AssistantCheckTemplatesTest extends TestCase
         $this->company = Company::create(['code' => 'CHECK-CO', 'name' => 'Checks Co', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'CHECK-SITE', 'name' => 'Site', 'status' => 'active', 'timezone' => 'America/New_York']);
         $this->owner = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active', 'allowed_company_id' => $this->company->id]);
+        // Observe the operation under test, not workspace jobs from fixture registration.
+        Queue::fake();
     }
 
     private function expense(array $extra = []): MobileExpense

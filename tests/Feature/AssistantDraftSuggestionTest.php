@@ -60,6 +60,8 @@ class AssistantDraftSuggestionTest extends TestCase
         $this->actor = User::factory()->create(['account_status' => 'active', 'access_role' => 'site_manager', 'access_scope' => 'site',
             'allowed_company_id' => $this->company->id, 'allowed_site_id' => $this->site->id]);
         $this->actor->companies()->attach($this->company);
+        // Site fixture registration now queues workspace preparation.
+        Queue::fake();
     }
 
     private function input(array $overrides = []): array

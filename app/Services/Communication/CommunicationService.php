@@ -35,57 +35,62 @@ class CommunicationService
      */
     public function ensureSiteRooms(Site $site): array
     {
-        $site->loadMissing('company');
+        return DB::transaction(function () use ($site): array {
+            // The background provisioner and an employee's first visit can race.
+            // Serialize the canonical creation path instead of creating duplicate rooms.
+            Site::whereKey($site->id)->lockForUpdate()->firstOrFail();
+            $site->loadMissing('company');
 
-        $chat = CommunicationRoom::query()->firstOrCreate(
-            [
-                'site_id' => $site->id,
-                'type' => CommunicationRoom::TYPE_SITE_CHAT,
-            ],
-            [
-                'company_id' => $site->company_id,
-                'scope' => 'site',
-                'name' => $this->roomName($site, '현장방'),
-                'description' => '같은 현장 직원끼리 소통하는 내부 채팅방입니다.',
-                'status' => 'active',
-                'is_read_only' => false,
-            ],
-        );
+            $chat = CommunicationRoom::query()->firstOrCreate(
+                [
+                    'site_id' => $site->id,
+                    'type' => CommunicationRoom::TYPE_SITE_CHAT,
+                ],
+                [
+                    'company_id' => $site->company_id,
+                    'scope' => 'site',
+                    'name' => $this->roomName($site, '현장방'),
+                    'description' => '같은 현장 직원끼리 소통하는 내부 채팅방입니다.',
+                    'status' => 'active',
+                    'is_read_only' => false,
+                ],
+            );
 
-        $announcements = CommunicationRoom::query()->firstOrCreate(
-            [
-                'site_id' => $site->id,
-                'type' => CommunicationRoom::TYPE_SITE_ANNOUNCEMENT,
-            ],
-            [
-                'company_id' => $site->company_id,
-                'scope' => 'site',
-                'name' => $this->roomName($site, '공지방'),
-                'description' => '관리자와 현장관리자가 주요 공지를 등록하는 알림방입니다.',
-                'status' => 'active',
-                'is_read_only' => true,
-            ],
-        );
+            $announcements = CommunicationRoom::query()->firstOrCreate(
+                [
+                    'site_id' => $site->id,
+                    'type' => CommunicationRoom::TYPE_SITE_ANNOUNCEMENT,
+                ],
+                [
+                    'company_id' => $site->company_id,
+                    'scope' => 'site',
+                    'name' => $this->roomName($site, '공지방'),
+                    'description' => '관리자와 현장관리자가 주요 공지를 등록하는 알림방입니다.',
+                    'status' => 'active',
+                    'is_read_only' => true,
+                ],
+            );
 
-        // 현장 상황실 — 형식 없이 올린 글·사진을 AI 가 읽고 공정표·조달에 반영한다.
-        $ops = CommunicationRoom::query()->firstOrCreate(
-            [
-                'site_id' => $site->id,
-                'type' => CommunicationRoom::TYPE_SITE_OPS,
-            ],
-            [
-                'company_id' => $site->company_id,
-                'scope' => 'site',
-                'name' => $this->roomName($site, '현장 상황실'),
-                'description' => '오늘 한 일 · 내일 할 일 · 자재 · 영수증 · 이슈를 그냥 올리세요. AI 가 읽고 공정표에 반영합니다.',
-                'status' => 'active',
-                'is_read_only' => false,
-            ],
-        );
+            // 현장 상황실 — 형식 없이 올린 글·사진을 AI 가 읽고 공정표·조달에 반영한다.
+            $ops = CommunicationRoom::query()->firstOrCreate(
+                [
+                    'site_id' => $site->id,
+                    'type' => CommunicationRoom::TYPE_SITE_OPS,
+                ],
+                [
+                    'company_id' => $site->company_id,
+                    'scope' => 'site',
+                    'name' => $this->roomName($site, '현장 상황실'),
+                    'description' => '오늘 한 일 · 내일 할 일 · 자재 · 영수증 · 이슈를 그냥 올리세요. AI 가 읽고 공정표에 반영합니다.',
+                    'status' => 'active',
+                    'is_read_only' => false,
+                ],
+            );
 
-        $this->syncSiteRoomMembers($site, collect([$chat, $announcements, $ops]));
+            $this->syncSiteRoomMembers($site, collect([$chat, $announcements, $ops]));
 
-        return ['chat' => $chat->fresh(), 'announcements' => $announcements->fresh(), 'ops' => $ops->fresh()];
+            return ['chat' => $chat->fresh(), 'announcements' => $announcements->fresh(), 'ops' => $ops->fresh()];
+        });
     }
 
     /**

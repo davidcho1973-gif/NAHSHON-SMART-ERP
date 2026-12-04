@@ -6,6 +6,7 @@ use App\Jobs\ArchiveChatAttachmentJob;
 use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessageFile;
 use App\Models\MailboxConnection;
+use App\Models\Site;
 use App\Services\Mail\MicrosoftMailboxClient;
 use App\Support\AccessPolicy;
 use Illuminate\Support\Facades\Storage;
@@ -115,14 +116,7 @@ class ChatDriveArchive
 
             return;
         }
-        $connection = $destination->connection;
-        if (! $connection || (int) $connection->company_id !== (int) $destination->company_id
-            || $connection->user?->account_status !== 'active' || ! AccessPolicy::canManageSystem($connection->user)
-            || ! $connection->user->canAccessCompany($destination->company_id)
-            || ! AccessPolicy::canSeeCompany($connection->user, $destination->company_id)) {
-            throw new RuntimeException('OneDrive 보관 담당자의 회사 권한을 확인해 주세요.');
-        }
-        $this->assertConnection($connection);
+        $connection = $this->authorizedConnection($destination);
         // Archive raw bytes first: classification must never block durable storage.
         $bytes = Storage::disk($file->disk)->get($file->path);
         if (! is_string($bytes) || strlen($bytes) !== $file->file_size) {
@@ -173,7 +167,7 @@ class ChatDriveArchive
             $file->isImage() && ! in_array($document?->category, ['drawing_spec', 'contract'], true) => '사진',
             default => '문서',
         };
-        $scope = $room->site_id ? ['현장자료', $this->segment(($room->site?->code ?: $room->site_id).'-'.($room->site?->name ?: '현장'))] : ['회사공통'];
+        $scope = $room->site_id ? $this->siteSegments($room->site) : ['회사공통'];
         $date = ! $review && $document?->document_date ? $document->document_date : $file->created_at;
 
         if ($file->message->payload['receipt_intake'] ?? false) {
@@ -181,6 +175,41 @@ class ChatDriveArchive
         }
 
         return [...$scope, $category, $date->format('Y'), $date->format('m')];
+    }
+
+    public function initializeSite(ChatDriveDestination $destination, Site $site): void
+    {
+        if (! $destination->enabled || (int) $site->company_id !== (int) $destination->company_id) {
+            return;
+        }
+        $connection = $this->authorizedConnection($destination);
+        // The same paths are used by uploads, including the explicit receipt entry point.
+        // Creating folders never changes SharePoint ACLs or uploads historical files.
+        foreach ([$this->siteSegments($site), ['영수증접수', ...$this->siteSegments($site)]] as $segments) {
+            $parent = $destination->folder_id;
+            foreach ($segments as $segment) {
+                $parent = $this->folder($connection, $destination->drive_id, $parent, $segment)['id'];
+            }
+        }
+    }
+
+    private function siteSegments(Site $site): array
+    {
+        return ['현장자료', $this->segment(($site->code ?: $site->id).'-'.($site->name ?: '현장'))];
+    }
+
+    private function authorizedConnection(ChatDriveDestination $destination): MailboxConnection
+    {
+        $connection = $destination->connection;
+        if (! $connection || (int) $connection->company_id !== (int) $destination->company_id
+            || $connection->user?->account_status !== 'active' || ! AccessPolicy::canManageSystem($connection->user)
+            || ! $connection->user->canAccessCompany($destination->company_id)
+            || ! AccessPolicy::canSeeCompany($connection->user, $destination->company_id)) {
+            throw new RuntimeException('OneDrive 보관 담당자의 회사 권한을 확인해 주세요.');
+        }
+        $this->assertConnection($connection);
+
+        return $connection;
     }
 
     private function folder(MailboxConnection $connection, string $drive, string $parent, string $name): array

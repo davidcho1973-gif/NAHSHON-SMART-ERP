@@ -2,6 +2,7 @@
 
 /** Synthetic local CI only. Never register this helper as a route, command, or production seeder. */
 
+use App\Jobs\ProvisionSiteChatWorkspaceJob;
 use App\Models\AssistantProposal;
 use App\Models\Company;
 use App\Models\IntelligentDocument;
@@ -131,6 +132,13 @@ if ($command === 'seed') {
             'stale' => $stale['id'], 'expired' => $expired['id'], 'stale_record' => $todo->id];
     });
     $fixture['baseline'] = baseline();
+    // Site registration now schedules workspaces. Browser-only assistant operations
+    // must leave these exact seeded jobs untouched, not add or process any work.
+    $seedJobs = DB::table('jobs')->orderBy('id')->get();
+    check($seedJobs->count() === 2 && $seedJobs->every(fn ($job) => $job->queue === 'chat-files'
+        && (json_decode($job->payload, true)['displayName'] ?? null) === ProvisionSiteChatWorkspaceJob::class),
+        'Unexpected fixture registration work.');
+    $fixture['queued_baseline'] = hash('sha256', $seedJobs->toJson());
     file_put_contents($fixturePath, json_encode($fixture, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
     echo "Seeded only synthetic users, two scopes, documents, WBS and proposal edge cases.\n";
     exit(0);
@@ -159,7 +167,7 @@ if ($command === 'assert-final') {
     }
     check(AssistantProposal::findOrFail($fixture['expired'])->status === 'expired', 'Expired state not observed.');
     check(AssistantProposal::findOrFail($fixture['stale'])->status === 'stale', 'Stale state not observed.');
-    check(DB::table('jobs')->count() === 0, 'Unexpected queued work.');
+    check(hash('sha256', DB::table('jobs')->orderBy('id')->get()->toJson()) === $fixture['queued_baseline'], 'Unexpected queued work.');
     echo "Final database assertions passed; only two explicitly confirmed synthetic todos were added.\n";
     exit(0);
 }
