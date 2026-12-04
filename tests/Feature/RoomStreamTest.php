@@ -7,11 +7,17 @@ use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\Company;
 use App\Models\Employee;
+use App\Models\IntelligentDocument;
+use App\Models\MobileExpense;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\ChatAssistant;
+use App\Services\Communication\ChatDocumentReplyConnector;
 use App\Services\Communication\CommunicationService;
+use App\Services\Communication\DecisionReplyConnector;
+use App\Services\Communication\MessageSearch;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
@@ -75,6 +81,70 @@ class RoomStreamTest extends TestCase
     {
         return $this->actingAsPersonalAppUser($this->user)
             ->getJson(route('communication.stream', ['room' => $this->room, 'after' => $after]));
+    }
+
+    public function test_deleted_source_retracts_ai_content_but_preserves_the_audit_record(): void
+    {
+        $parent = $this->say('원문');
+        $reply = CommunicationMessage::create(['communication_room_id' => $this->room->id, 'parent_id' => $parent->id,
+            'kind' => 'system', 'status' => 'active', 'body' => 'Sensitive receipt analysis', 'payload' => ['bot' => 'chat_document_reply']]);
+        $first = $this->stream(0)->assertOk()->json();
+        $this->travel(3)->seconds();
+        app(CommunicationService::class)->removeMessage($this->user, $parent);
+        $delta = $this->getJson(route('communication.stream', ['room' => $this->room, 'after' => $reply->id, 'changed' => $first['cursor']]))->assertOk();
+        $row = collect($delta->json('messages'))->firstWhere('id', $reply->id);
+        $this->assertTrue($row['removed']);
+        $this->assertTrue($row['sourceWithdrawn']);
+        $this->assertStringNotContainsString('Sensitive', $row['body']);
+        $this->assertSame('Sensitive receipt analysis', $reply->fresh()->body);
+        $this->assertSame([], $row['files']);
+        $this->assertSame([], app(MessageSearch::class)->search($this->user, 'Sensitive', $this->room));
+        $this->assertStringNotContainsString('Sensitive', $reply->fresh()->visibleBody());
+    }
+
+    public function test_file_only_parent_context_is_available_outside_the_current_page(): void
+    {
+        $parent = $this->say('');
+        CommunicationMessageFile::create(['communication_message_id' => $parent->id, 'original_name' => 'receipt.pdf', 'kind' => 'document']);
+        $reply = CommunicationMessage::create(['communication_room_id' => $this->room->id, 'parent_id' => $parent->id,
+            'kind' => 'system', 'status' => 'active', 'body' => '분석', 'payload' => ['bot' => 'chat_document_reply']]);
+        $this->stream($parent->id)->assertOk()->assertJsonPath('messages.0.parentContext.fileNames.0', 'receipt.pdf');
+    }
+
+    public function test_document_summary_uses_live_expense_status_and_keeps_decision_snapshot(): void
+    {
+        $parent = $this->say('영수증');
+        $document = IntelligentDocument::create(['uuid' => (string) Str::uuid(),
+            'company_id' => $this->company->id, 'site_id' => $this->site->id, 'source' => 'chat', 'disk' => 'local',
+            'file_path' => 'receipt.pdf', 'original_file_name' => 'receipt.pdf', 'stored_file_name' => 'receipt.pdf',
+            'mime_type' => 'application/pdf', 'extension' => 'pdf', 'file_size' => 100, 'sha256' => hash('sha256', 'test'),
+            'title' => 'Receipt', 'document_type' => 'receipt', 'received_at' => now(), 'ai_status' => 'ready', 'access_level' => 'company']);
+        CommunicationMessageFile::create(['communication_message_id' => $parent->id, 'intelligent_document_id' => $document->id,
+            'original_name' => 'receipt.pdf', 'kind' => 'document']);
+        $expense = MobileExpense::create(['company_id' => $this->company->id, 'site_id' => $this->site->id,
+            'employee_id' => $this->employee->id, 'payment_type' => 'corporate', 'category' => 'Material', 'description' => 'Receipt',
+            'amount' => 83.60, 'expense_date' => now()->toDateString(), 'status' => 'pending', 'source_ref' => 'document:'.$document->id]);
+        app(ChatDocumentReplyConnector::class)->sync($document);
+        $bot = CommunicationMessage::where('parent_id', $parent->id)->sole();
+        $this->assertStringContainsString('승인대기', $bot->body);
+        $first = $this->stream(0)->assertOk()->json();
+        $this->travel(3)->seconds();
+        $expense->update(['status' => 'approved', 'reviewed_by_user_id' => $this->user->id, 'reviewed_at' => now()]);
+        app(DecisionReplyConnector::class)->expenseDecided($expense);
+        app(DecisionReplyConnector::class)->expenseDecided($expense);
+        $decision = CommunicationMessage::where('payload->bot', 'decision_reply')->sole();
+        $this->assertSame($this->user->name, $decision->payload['decision_audit']['actor_name']);
+        $delta = $this->getJson(route('communication.stream', ['room' => $this->room, 'after' => $bot->id, 'changed' => $first['cursor']]))->assertOk();
+        $row = collect($delta->json('messages'))->firstWhere('id', $bot->id);
+        $this->assertSame('ERP 승인 완료', $row['recordStatus']);
+        $this->assertStringContainsString($this->user->name, $row['recordAudit']);
+        $this->assertStringContainsString('승인완료', $row['body']);
+        $this->assertStringNotContainsString('승인대기', $row['body']);
+        $this->assertStringContainsString('승인대기', $bot->fresh()->body);
+        $expense->update(['status' => 'paid', 'paid_at' => now(), 'paid_by_user_id' => $this->user->id]);
+        $rows = collect($this->stream(0)->assertOk()->json('messages'));
+        $this->assertSame('ERP 지급 완료', $rows->firstWhere('id', $decision->id)['recordStatus']);
+        $this->assertStringContainsString('처리 당시 기록', $rows->firstWhere('id', $decision->id)['body']);
     }
 
     public function test_only_what_arrived_after_the_last_one_comes_back(): void

@@ -22,11 +22,19 @@
             @if($purchaseRoom ?? null)<p class="pr-help">{{ __('제출하면 이 방에 제품·수량·진행상태 카드가 공유됩니다.') }}</p>@endif
             <form id="pr-request-form" class="pr-intake">
                 <fieldset id="pr-fields" class="pr-intake">
+                    @if($purchaseSource ?? null)
+                    <section id="pr-source-context" class="pr-request-card">
+                        <h3>{{ __('요청 원문') }}</h3>
+                        <p style="white-space:pre-wrap">{{ $purchaseSource['body'] }}</p>
+                        @foreach($purchaseSource['files'] as $file)<p><a href="{{ $file['url'] }}" target="_blank" rel="noopener">{{ $file['name'] }}</a></p>@endforeach
+                        <p>{{ __('첨부 원문을 열어 제품 정보를 확인하세요. 필요한 자료는 아래에서 첨부할 수 있습니다.') }}</p>
+                    </section>
+                    @endif
                     <div class="pr-pair">
                         <label>{{ __('현장') }}<select id="pr-request-site" required><option value="">{{ __('선택하세요') }}</option></select></label>
                         <label>{{ __('필요일') }}<input id="pr-need-by" type="date"></label>
                     </div>
-                    <label>{{ __('어떤 제품이 필요한가요?') }}<textarea id="pr-input" placeholder="제품명·모델·크기 등 아는 정보를 적거나 제품 라벨 사진·링크를 넣으세요."></textarea></label>
+                    <label>{{ __('어떤 제품이 필요한가요?') }}<textarea id="pr-input" placeholder="제품명·모델·크기 등 아는 정보를 적거나 제품 라벨 사진·링크를 넣으세요.">{{ $purchaseSource['body'] ?? '' }}</textarea></label>
                     <p class="pr-help">{{ __('원하는 제품은 요청자가 확인하고, 견적·주문·배송은 구매 담당자가 처리합니다.') }}</p>
                     <div class="pr-actions">
                         <button id="pr-camera-button" type="button">{{ __('사진 찍기') }}</button>
@@ -52,6 +60,7 @@
                         <p class="pr-help">{{ __('제품 원문과 모델·규격을 대조해 주세요. 모르는 정보는 비워두면 미확인으로 전달됩니다.') }}</p><div id="pr-edit-lines"></div>
                         <button id="pr-add-line" type="button">{{ __('+ 품목 추가') }}</button>
                         <details><summary>{{ __('메모') }}</summary><label><textarea id="pr-note" maxlength="5000"></textarea></label></details>
+                        @if($purchaseSource ?? null)<label id="pr-source-check"><span><input id="pr-source-confirm" type="checkbox"> {{ __('원문과 신청서의 제품·재질·규격·수량을 대조했습니다.') }}</span></label>@endif
                         <button id="pr-submit" type="submit" class="pr-primary" style="width:100%;margin-top:18px">{{ __('구매신청서 제출') }}</button>
                     </div>
                 </fieldset>
@@ -66,7 +75,7 @@
     </main>
     @unless($embedded ?? false)@include('partials.field-app-nav')@endunless
 </div>
-<script>window.purchaseRequestConfig = {userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null), siteId: @json($selectedSite->id ?? null)};</script>
+<script>window.purchaseRequestConfig = {source: @json($purchaseSource ?? null), userId: @json(auth()->id()), initialId: @json(request()->integer('request') ?: null), roomId: @json($purchaseRoom->id ?? null), siteId: @json($selectedSite->id ?? null)};</script>
 <script src="{{ asset('js/purchase-common.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-common.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-image-marker.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-image-marker.js')), 0, 16) }}" defer></script>
 <script src="{{ asset('js/purchase-requests-mobile.js') }}?v={{ substr(hash_file('sha256', public_path('js/purchase-requests-mobile.js')), 0, 16) }}" defer></script>

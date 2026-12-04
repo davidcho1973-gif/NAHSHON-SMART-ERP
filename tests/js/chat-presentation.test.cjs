@@ -94,3 +94,13 @@ test('employee rooms hide legacy AI cards while unified questions show readable 
     assert.equal(ai.toolsHtml({id:8,canEdit:true,canRemove:true}), '');
     assert.match(chat.htmlFor({id:10,kind:'attendance_alert',body:'출근 공지'}), /출근 공지/);
 });
+
+test('live ERP status is visible while prose stays folded and file-only quotes have a name',()=>{
+    const r=renderer();
+    const html=r.htmlFor({id:4,kind:'system',body:'Full detail',parentId:3,parentContext:{sender:'David',body:'',fileNames:['receipt.pdf']},recordStatus:'ERP 승인 완료',recordAudit:'담당자 처리: David'});
+    assert.ok(html.indexOf('ERP 승인 완료')<html.indexOf('<details class="ai-answer"'));
+    assert.match(html,/David: receipt.pdf/);
+    assert.match(html,/담당자 처리: David/);
+    const removed=r.htmlFor({id:4,kind:'system',removed:true,body:'원문 삭제됨',parentId:3,parentContext:{body:'secret'}});
+    assert.match(removed,/bubble gone/);assert.doesNotMatch(removed,/secret|ai-answer/);
+});

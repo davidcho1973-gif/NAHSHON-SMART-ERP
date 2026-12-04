@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class CommunicationMessage extends Model
 {
@@ -139,7 +140,28 @@ class CommunicationMessage extends Model
     /** 화면에 보일 내용. 지워진 글은 내용 대신 지워졌다는 사실만 보인다. */
     public function visibleBody(): string
     {
-        return $this->isRemoved() ? '삭제된 메시지입니다.' : (string) $this->body;
+        if ($this->isRemoved()) {
+            return '삭제된 메시지입니다.';
+        }
+
+        return $this->hasWithdrawnSource() ? '원문 삭제됨 · 자동 처리 내용은 대화방에서 숨겼습니다.' : (string) $this->body;
+    }
+
+    public const DERIVED_BOTS = ['chat_document_reply', 'decision_reply', 'chat_ask'];
+
+    public function scopeWithAvailableSource(Builder $query): Builder
+    {
+        $table = $this->getTable();
+
+        return $query->where(fn ($q) => $q->whereNull($table.'.parent_id')
+            ->orWhereNotIn(DB::raw("COALESCE({$table}.payload->>'bot', '')"), self::DERIVED_BOTS)
+            ->orWhereHas('parent', fn ($p) => $p->whereNull('removed_at')));
+    }
+
+    /** Derived text must not keep disclosing a withdrawn source in streams, search or previews. */
+    public function hasWithdrawnSource(): bool
+    {
+        return $this->parent_id && in_array($this->payload['bot'] ?? null, self::DERIVED_BOTS, true) && (! $this->parent || $this->parent->isRemoved());
     }
 
     /** Also enforce the stored audience when a background job has no authenticated query scope. */

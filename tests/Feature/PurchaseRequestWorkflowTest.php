@@ -86,6 +86,36 @@ class PurchaseRequestWorkflowTest extends TestCase
         return $room;
     }
 
+    public function test_explicit_source_requires_confirmation_and_rejects_changed_or_cross_room_sources(): void
+    {
+        $room = $this->purchaseRoom();
+        $source = CommunicationMessage::create(['communication_room_id' => $room->id, 'sender_user_id' => $this->requester->id,
+            'kind' => 'message', 'status' => 'active', 'body' => 'Copper elbow 3/4 inch 10 EA']);
+        $context = app(PurchaseRequestService::class)->sourceContext($source);
+        $payload = $this->payload(['communication_room_id' => $room->id, 'source_message_id' => $source->id, 'source_fingerprint' => $context['fingerprint']]);
+        $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests', $payload)->assertUnprocessable();
+        $payload['source_confirmed'] = true;
+        $row = $this->postJson('/purchase-requests', $payload)->assertOk()->json('request');
+        $this->assertSame($source->id, $row['origin']['id']);
+        $this->assertSame('3/4 inch', $row['lines'][0]['specification']);
+        $this->assertEquals(10, $row['lines'][0]['quantity']);
+        $card = app(PurchaseRequestService::class)->roomCards([$row['id']], $room, $this->requester)[$row['id']];
+        $this->assertSame('3/4 inch', $card['specification']);
+        $this->assertStringContainsString('?focus='.$source->id, $card['origin']['url']);
+        $source->update(['body' => 'Updated quantity']);
+        $this->assertTrue(app(PurchaseRequestService::class)->roomCards([$row['id']], $room, $this->requester)[$row['id']]['origin']['changed']);
+        $payload['request_key'] = (string) Str::uuid();
+        $this->postJson('/purchase-requests', $payload)->assertConflict();
+        $other = $this->purchaseRoom();
+        $payload['communication_room_id'] = $other->id;
+        $this->postJson('/purchase-requests', $payload)->assertNotFound();
+        $payload['communication_room_id'] = $room->id;
+        $source->update(['removed_at' => now()]);
+        $this->postJson('/purchase-requests', $payload)->assertNotFound();
+        $this->assertTrue(app(PurchaseRequestService::class)->roomCards([$row['id']], $room, $this->requester)[$row['id']]['origin']['removed']);
+        $this->assertDatabaseCount('purchase_requests', 1);
+    }
+
     public function test_room_submission_posts_one_card_and_updates_it_from_the_canonical_request(): void
     {
         $room = $this->purchaseRoom();

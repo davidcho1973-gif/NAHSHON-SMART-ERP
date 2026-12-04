@@ -23,8 +23,10 @@ class PurchaseRequestController extends Controller
 
         $room = $request->integer('room_id') ? $this->service->roomContext($request->integer('room_id'), $request->user()) : null;
         $selectedSite = $request->integer('site_id') ? PurchaseAccess::assertSite($request->user(), $request->integer('site_id')) : null;
+        $source = $request->integer('source_message_id') && $room
+            ? $this->service->sourceContext($this->service->sourceMessage($request->integer('source_message_id'), $room)) : null;
 
-        return view('attendance-app.purchase-requests', ['purchaseRoom' => $room, 'selectedSite' => $selectedSite, 'embedded' => $room && $request->boolean('embedded')]);
+        return view('attendance-app.purchase-requests', ['purchaseRoom' => $room, 'purchaseSource' => $source, 'selectedSite' => $selectedSite, 'embedded' => $room && $request->boolean('embedded')]);
     }
 
     public function index(Request $request): JsonResponse

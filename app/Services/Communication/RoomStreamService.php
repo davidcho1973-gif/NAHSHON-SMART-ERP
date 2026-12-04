@@ -9,6 +9,8 @@ use App\Models\PurchaseRequest;
 use App\Models\User;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\AccessPolicy;
+use App\Support\JobAccess;
+use App\Support\PurchaseAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -217,15 +219,16 @@ class RoomStreamService
         $ids = $messages->where('related_type', PurchaseRequest::class)->pluck('related_id')->all();
         $cards = $ids === [] ? [] : app(PurchaseRequestService::class)->roomCards($ids, $room, $user);
         $receipts = app(ChatReceiptStatus::class)->forMessages($messages, $room, $user);
+        $records = app(ChatRecordPresentation::class)->forMessages($messages, $room);
 
-        return $messages->map(fn (CommunicationMessage $m): array => $this->row($m, $room, $user, $canPostHere, $receipts)
+        return $messages->map(fn (CommunicationMessage $m): array => array_replace($this->row($m, $room, $user, $canPostHere, $receipts), $records[$m->id] ?? [])
             + ['purchaseCard' => ! $m->isRemoved() && $m->related_type === PurchaseRequest::class ? ($cards[$m->related_id] ?? null) : null])->values()->all();
     }
 
     private function baseQuery(CommunicationRoom $room)
     {
         return CommunicationMessage::query()
-            ->with(['senderEmployee', 'senderUser', 'files', 'room', 'reactions.employee:id,name', 'reactions.user:id,name'])
+            ->with(['senderEmployee', 'senderUser.employee', 'parent.files', 'parent.senderEmployee', 'parent.senderUser', 'files', 'room', 'reactions.employee:id,name', 'reactions.user:id,name'])
             // 원글 아래 "답글 N개" — 지운 답글은 세지 않는다.
             ->withCount(['replies as reply_count' => fn ($q) => $q->where('status', 'active')->whereNull('removed_at')
                 ->when($room->type !== CommunicationRoom::TYPE_ASSISTANT, fn ($q) => $q->whereRaw("COALESCE(payload->>'bot', '') != ?", [ChatAssistant::BOT_MARKER]))])
@@ -335,7 +338,8 @@ class RoomStreamService
      */
     private function row(CommunicationMessage $message, CommunicationRoom $room, ?User $viewer = null, ?bool $canPostHere = null, array $receipts = []): array
     {
-        $removed = $message->isRemoved();
+        $withdrawn = $message->hasWithdrawnSource();
+        $removed = $message->isRemoved() || $withdrawn;
         $mentions = $removed ? [] : (array) ($message->payload['mentions'] ?? []);
         $everyone = ! $removed && (bool) ($message->payload['mention_everyone'] ?? false);
 
@@ -346,9 +350,17 @@ class RoomStreamService
             'assistantAnswer' => ($message->payload['bot'] ?? null) === ChatAssistant::BOT_MARKER,
             'title' => $removed ? null : $message->title,
             'body' => $message->visibleBody(),
+            'sourceWithdrawn' => $withdrawn,
+            'parentContext' => $message->parent_id ? [
+                'removed' => ! $message->parent || $message->parent->isRemoved(),
+                'sender' => $message->parent?->senderEmployee?->name ?? $message->parent?->senderUser?->name,
+                'body' => $message->parent?->visibleBody(),
+                'fileNames' => $message->parent && ! $message->parent->isRemoved() ? $message->parent->files->pluck('original_name')->all() : [],
+            ] : null,
             'sources' => $removed ? [] : $this->assistantSources($message),
             'priority' => (string) $message->priority,
             'sender' => $message->senderEmployee?->name
+                ?? $message->senderUser?->employee?->name
                 ?? $message->senderUser?->name
                 ?? ($message->kind === CommunicationMessage::KIND_SYSTEM ? '🤖 AI' : 'SMART ERP'),
             // 내 말풍선은 오른쪽 노란색, 남의 것은 왼쪽 흰색 — 카카오톡과 같은 규칙.
@@ -357,6 +369,9 @@ class RoomStreamService
             'sentOn' => $message->sent_at?->toDateString(),
             'edited' => $message->edited_at !== null && ! $removed,
             'removed' => $removed,
+            'senderRole' => $message->sender_user_id ? JobAccess::label($message->senderUser) : null,
+            'canPurchase' => ! $removed && $message->kind === CommunicationMessage::KIND_MESSAGE && $canPostHere && PurchaseAccess::canRequest($viewer)
+                && in_array($room->type, ['topic', 'group', 'site_chat', 'site_ops', 'company', 'team'], true),
             'canEdit' => $this->communication->canEdit($viewer, $message),
             'canRemove' => $this->communication->canRemove($viewer, $message),
             // 부른 이름 — 화면이 "@이름" 을 강조한다. 나를 부른 글은 말풍선째 눈에 띄게.
