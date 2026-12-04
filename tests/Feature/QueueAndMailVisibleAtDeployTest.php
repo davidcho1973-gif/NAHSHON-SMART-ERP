@@ -39,7 +39,7 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
 
         $snapshot = QueueHealth::snapshot();
 
-        $this->assertFalse($snapshot['working'], '오래 기다린 작업이 있으면 일꾼이 없다고 봐야 한다.');
+        $this->assertFalse($snapshot['working'], '오래 기다린 작업은 처리 지연으로 알려야 한다.');
         $this->assertSame(1, $snapshot['pending']);
         $this->assertGreaterThanOrEqual(QueueHealth::STALE_MINUTES, $snapshot['oldest_pending_minutes']);
         $this->assertStringContainsString('queue:work', $snapshot['message']);
@@ -70,8 +70,8 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
 
     public function test_a_backlog_nobody_listens_to_is_not_a_dead_worker(): void
     {
-        // 2026-08-27 에 default 로 들어간 옛 작업 85건. 일꾼은 documents 만 듣기로
-        // 되어 있으므로(그렇게 하라고 docs 에 적혀 있다), 이 더미가 아무리 오래돼도
+        // 2026-08-27 에 default 로 들어간 옛 작업 85건. default 는 처리 대상이
+        // 아니므로, 이 더미가 아무리 오래돼도
         // «일꾼이 죽었다» 는 뜻이 아니다. 처음엔 줄을 가리지 않고 세어서 일꾼이
         // 정상으로 돌아도 영원히 «일꾼 없음» 이라고 말했다 — 거짓말하는 경고는
         // 곧 통째로 무시당하고, 그때는 진짜 고장도 같이 묻힌다.
@@ -92,7 +92,7 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
         $this->assertStringContainsString('별개', $snapshot['message']);
     }
 
-    public function test_a_stalled_worker_is_still_called_out_while_a_legacy_pile_sits_there(): void
+    public function test_a_served_queue_delay_is_still_called_out_while_a_legacy_pile_sits_there(): void
     {
         // 두 가지가 동시에 참일 수 있다. 하나가 다른 하나를 가리면 안 된다.
         $this->queueJob(QueueHealth::DOCUMENT_QUEUE, minutesAgo: 90);
@@ -164,8 +164,10 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
 
         $this->assertStringContainsString('json queue.pending', $script);
         $this->assertStringContainsString('json queue.working', $script);
+        $this->assertStringContainsString('json queue.message', $script);
         // 판정에 쓰는 숫자는 «일꾼이 듣는 줄» 것이어야 한다. 세 칸짜리 경로다.
         $this->assertStringContainsString('json queue.served.pending', $script);
+        $this->assertStringContainsString('json queue.served.queues', $script);
         $this->assertStringContainsString('json queue.unserved.pending', $script);
         $this->assertStringContainsString('json mail.ready', $script);
         $this->assertStringContainsString('json mail.scheme_ok', $script);
@@ -187,18 +189,20 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
         // 요약은 접혀 있을 수 있다. 한 줄 로그에 남아야 나중에 되짚을 수 있다.
         $script = (string) file_get_contents(base_path('scripts/deploy/check-scheduler.sh'));
 
-        foreach (['queue_working=', 'queue_pending=', 'queue_oldest_min=', 'queue_failed=', 'mail_ready=', 'mail_recipients='] as $field) {
+        foreach (['queue_working=', 'queue_pending=', 'queue_oldest_min=', 'queue_failed=', 'queue_served_pending=', 'queue_served_oldest_min=', 'queue_served_queues=', 'mail_ready=', 'mail_recipients='] as $field) {
             $this->assertStringContainsString($field, $script);
         }
     }
 
-    public function test_the_script_warns_loudly_enough_to_act_on(): void
+    public function test_the_script_reports_delay_without_claiming_a_dead_worker(): void
     {
         $script = (string) file_get_contents(base_path('scripts/deploy/check-scheduler.sh'));
 
-        // 경고는 «무엇이 멈췄고 무엇을 눌러야 하는가» 까지 말해야 한다.
-        $this->assertStringContainsString('큐 일꾼이 멈춤', $script);
-        $this->assertStringContainsString('Scale to Zero', $script);
+        // 대기 시간은 지연 증거이며, 워커 사망이나 특정 인프라 변경의 근거가 아니다.
+        $this->assertStringContainsString('title=큐 처리 지연', $script);
+        $this->assertStringNotContainsString('큐 일꾼이 멈춤', $script);
+        $this->assertStringNotContainsString('Scale to Zero', $script);
+        $this->assertStringNotContainsString('문서 AI 분석이 전부 멈춰', $script);
         $this->assertStringContainsString('MAIL_SCHEME', $script);
         // 설정은 맞는데 받는 사람이 0명이면 발송은 «성공» 하고 아무 데도 안 간다.
         $this->assertStringContainsString('받는 사람이 없음', $script);
@@ -206,20 +210,19 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
 
     public function test_the_two_conditions_get_two_different_warnings(): void
     {
-        // «일꾼이 죽었다» 와 «아무도 안 듣는 줄에 옛 작업이 남았다» 는 고칠 자리가 다르다.
+        // «처리 대상 큐가 지연됐다» 와 «처리 대상 밖의 큐에 작업이 남았다» 는 다르다.
         // 한 경고로 뭉쳐 놓으면, 일꾼을 제대로 만들어 놓고도 경고가 안 사라져서
         // 사장님이 «고쳐도 안 되네» 로 읽고 되돌리게 된다.
         $script = (string) file_get_contents(base_path('scripts/deploy/check-scheduler.sh'));
 
-        $this->assertStringContainsString('title=큐 일꾼이 멈춤', $script);
+        $this->assertStringContainsString('title=큐 처리 지연', $script);
         $this->assertStringContainsString('title=아무도 듣지 않는 큐', $script);
         $this->assertStringContainsString('일꾼 문제가 아니라', $script);
 
-        // 일꾼 경고의 숫자는 전체 합계가 아니라 documents 줄의 숫자여야 한다.
-        $workerWarning = (string) strstr($script, 'title=큐 일꾼이 멈춤');
-        $workerWarning = substr($workerWarning, 0, (int) strpos($workerWarning, "\n"));
-        $this->assertStringContainsString('q_served', $workerWarning, '일꾼 경고는 일꾼이 듣는 줄의 숫자로 말해야 한다.');
-        $this->assertStringNotContainsString('${q_pending', $workerWarning, '전체 합계로 일꾼을 판정하면 옛 작업 때문에 영원히 빨개진다.');
+        // 실패 기록은 모든 큐의 누적 이력이며 현재 미완료 문서 수가 아니다.
+        $this->assertStringContainsString('::notice title=실패 기록 누적', $script);
+        $this->assertStringNotContainsString('그 문서들은 다시 돌리지 않으면', $script);
+        $this->assertStringNotContainsString('queue_documents_pending=', $script);
     }
 
     public function test_a_failed_read_does_not_turn_the_deploy_red(): void
