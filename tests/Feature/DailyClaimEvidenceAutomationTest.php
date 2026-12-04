@@ -58,6 +58,7 @@ class DailyClaimEvidenceAutomationTest extends TestCase
         Queue::fake();
         $contract = $this->contract();
         $worker = User::factory()->create(['access_role' => 'worker', 'account_status' => 'active']);
+        Queue::fake(); // Site fixture provisioning is outside the operation being tested.
         $this->actingAs($worker);
         $this->assertFalse(app(ClaimEvidenceAutomation::class)->enqueue($contract->id)['success']);
         $this->getJson('/billing-export/contracts/'.$contract->id.'/daily-evidence/expense/1')->assertForbidden();
@@ -75,6 +76,7 @@ class DailyClaimEvidenceAutomationTest extends TestCase
         $contract = $this->contract();
         ContractBoqLine::create(['project_contract_id' => $contract->id, 'line_no' => '1', 'description' => 'Pipe',
             'unit' => 'LF', 'contract_qty' => 1, 'unit_price' => 1, 'status' => 'draft', 'recognition_basis' => 'quantity']);
+        Queue::fake(); // Start the scheduler assertion after creating the site fixture.
         $this->artisan('claims:sync-evidence')->assertSuccessful();
         Queue::assertNothingPushed();
         $this->artisan('claims:sync-evidence', ['--user' => $actor->id, '--contract' => $contract->id])->assertSuccessful();

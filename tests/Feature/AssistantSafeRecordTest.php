@@ -56,6 +56,8 @@ class AssistantSafeRecordTest extends TestCase
             'access_scope' => 'all_sites', 'allowed_company_id' => $this->company->id, 'allowed_site_id' => $this->site->id]);
         $this->actor->companies()->attach($this->company);
         $this->service = app(AssistantProposalService::class);
+        // Keep the no-outbound assertion focused on proposals, after fixture setup.
+        Queue::fake();
     }
 
     private function reject(callable $callback, int $status): void
