@@ -30,7 +30,8 @@ class MobileNavAdminScreensTest extends TestCase
             'access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active',
         ]);
 
-        return $this->actingAs($admin)->get('/')->assertOk()->getContent();
+        // 화면 등록부는 본체 스크립트(erp-app.js)에 있다 — HTML 과 함께 본다.
+        return $this->spaPage($this->actingAs($admin)->get('/')->assertOk());
     }
 
     public function test_every_admin_screen_has_a_mobile_tile(): void

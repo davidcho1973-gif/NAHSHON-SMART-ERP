@@ -14,9 +14,11 @@ class ErpHistoryNavigationTest extends TestCase
     {
         $user = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
         $response = $this->actingAsPersonalAppUser($user)->get('/?view=wbs');
-        $response->assertOk()->assertSee('js/erp-history.js', false)
-            ->assertSee('erpNavigation.start()', false)->assertSee('ERPDocumentNavigate', false)
-            ->assertSee("newUrl.searchParams.delete('team_code')", false);
+        $response->assertOk()->assertSee('js/erp-history.js', false);
+        $page = $this->spaPage($response);
+        $this->assertStringContainsString('erpNavigation.start()', $page);
+        $this->assertStringContainsString('ERPDocumentNavigate', $page);
+        $this->assertStringContainsString("newUrl.searchParams.delete('team_code')", $page);
         // Rendered fixture enables JavaScript syntax and browser navigation checks without production data.
         file_put_contents(storage_path('app/navigation-shell-fixture.html'), $response->getContent());
     }

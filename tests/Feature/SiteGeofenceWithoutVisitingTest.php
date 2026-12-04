@@ -181,7 +181,7 @@ class SiteGeofenceWithoutVisitingTest extends TestCase
     public function test_the_screen_offers_a_way_that_does_not_need_being_there(): void
     {
         // 서버가 받을 준비가 돼 있어도 화면에 길이 없으면 아무도 못 쓴다.
-        $html = (string) file_get_contents(base_path('resources/views/smart-company/index.blade.php'));
+        $html = $this->spaSource();
 
         $this->assertStringContainsString('현장에 갈 수 없을 때', $html);
         $this->assertStringContainsString('autoAttSetGeofenceManual', $html);

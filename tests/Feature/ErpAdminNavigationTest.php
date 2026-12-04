@@ -95,11 +95,10 @@ class ErpAdminNavigationTest extends TestCase
 
     public function test_erp_home_redirects_expired_api_sessions_to_login(): void
     {
-        $this->actingAs($this->admin())
-            ->get('/')
-            ->assertOk()
-            ->assertSee("credentials: 'same-origin'", escape: false)
-            ->assertSee('status !== 401 && status !== 419', escape: false)
-            ->assertSee("window.location.replace('/login?expired=1')", escape: false);
+        $page = $this->spaPage($this->actingAs($this->admin())->get('/')->assertOk());
+
+        $this->assertStringContainsString("credentials: 'same-origin'", $page);
+        $this->assertStringContainsString('status !== 401 && status !== 419', $page);
+        $this->assertStringContainsString("window.location.replace('/login?expired=1')", $page);
     }
 }

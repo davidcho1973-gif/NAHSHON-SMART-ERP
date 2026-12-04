@@ -314,7 +314,7 @@ class EquipmentSheetTest extends TestCase
     public function test_the_screen_offers_all_of_this(): void
     {
         // 서버가 받을 준비가 돼 있어도 화면에 길이 없으면 아무도 못 쓴다.
-        $html = (string) file_get_contents(base_path('resources/views/smart-company/index.blade.php'));
+        $html = $this->spaSource();
 
         foreach (['api_exportEquipment', 'api_clearEquipment', 'api_deleteEquipmentMany',
             '표로 내보내기(백업)', '전체 비우기', '선택 삭제', 'toggleEquipmentPick'] as $needle) {

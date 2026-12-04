@@ -320,8 +320,14 @@ class ConstructionCommandCenterTest extends TestCase
         $this->assertTrue($snapshot['success']);
         $this->assertSame(3, $snapshot['finance']['pendingExpenseCount']);
         $this->assertEqualsWithDelta(300.0, $snapshot['finance']['pendingExpenseAmount'], 0.001);
-        $this->assertSame(1, $snapshot['documents']['total']);
-        $this->assertSame(1, $snapshot['documents']['reviewPending']);
+        // 영수증이 있는 비용은 옵저버가 문서함에도 편철하므로 문서 수는 DB 와 맞춰 본다.
+        $visibleDocuments = IntelligentDocument::query()->visibleTo($admin);
+        $this->assertGreaterThanOrEqual(1, $snapshot['documents']['total']);
+        $this->assertSame((clone $visibleDocuments)->count(), $snapshot['documents']['total']);
+        $this->assertSame(
+            (clone $visibleDocuments)->where('ai_status', 'ready')->whereNull('reviewed_at')->count(),
+            $snapshot['documents']['reviewPending'],
+        );
         // 칼럼을 줄여도 «마지막 갱신» 은 그대로 나와야 한다.
         $costSource = collect($snapshot['sources'])->firstWhere('label', '비용·급여');
         $this->assertNotNull($costSource['latestAt']);
