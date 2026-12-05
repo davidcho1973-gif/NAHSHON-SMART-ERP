@@ -140,7 +140,9 @@ class MicrosoftFileClient
         $folder = $this->folder($connection, $folderId ?: 'root');
         $base = $this->itemUrl($connection, (string) $folder['id']).'/children';
         $url = $base.'?'.http_build_query(['$select' => 'id,name,folder,root,parentReference,webUrl,remoteItem', '$top' => 200]);
-        $items = []; $seen = []; $count = 0;
+        $items = [];
+        $seen = [];
+        $count = 0;
         while ($url) {
             if (! $this->isPageUrl($url, $base) || isset($seen[$url])) {
                 throw new RuntimeException('OneDrive 폴더 목록 주소를 확인하지 못했습니다.');
@@ -184,9 +186,14 @@ class MicrosoftFileClient
         }
         foreach ($payload['value'] as $permission) {
             $identities = $permission['grantedToIdentitiesV2'] ?? $permission['grantedToIdentities'] ?? [];
-            if (isset($permission['grantedToV2'])) $identities[] = $permission['grantedToV2'];
-            elseif (isset($permission['grantedTo'])) $identities[] = $permission['grantedTo'];
-            if (isset($permission['link']) || isset($permission['invitation']) || $identities === []) {
+            if (isset($permission['grantedToV2'])) {
+                $identities[] = $permission['grantedToV2'];
+            } elseif (isset($permission['grantedTo'])) {
+                $identities[] = $permission['grantedTo'];
+            }
+            $ownerNavigation = count($payload['value']) === 1
+                && $this->isPersonalOwnerNavigation($connection, $item, $permission);
+            if ((isset($permission['link']) && ! $ownerNavigation) || isset($permission['invitation']) || $identities === []) {
                 throw new RuntimeException('OneDrive 보관 위치에 공유 권한이 있거나 소유자를 확인할 수 없습니다.');
             }
             foreach ($identities as $identity) {
@@ -198,6 +205,63 @@ class MicrosoftFileClient
                 }
             }
         }
+    }
+
+    private function isPersonalOwnerNavigation(MicrosoftFileConnection $connection, array $item, array $permission): bool
+    {
+        // Personal Graph returns this owner-only URL even for a newly created
+        // private item. Independently verified in OneDrive: one owner, no other
+        // people, no sharing links, and no shared facet on the full driveItem.
+        // Accept only that observed shape; missing scope alone proves nothing.
+        $link = $permission['link'] ?? null;
+        if (isset($item['shared']) || ($permission['roles'] ?? null) !== ['owner']
+            || isset($permission['invitation'])
+            || ! is_array($link) || array_keys($link) !== ['webUrl']
+            || ! is_string($link['webUrl'])) {
+            return false;
+        }
+        $url = parse_url($link['webUrl']);
+        if (! is_array($url) || ($url['scheme'] ?? '') !== 'https' || ($url['host'] ?? '') !== '1drv.ms'
+            || empty($url['path']) || isset($url['user']) || isset($url['pass']) || isset($url['fragment'])
+            || (isset($url['port']) && $url['port'] !== 443)) {
+            return false;
+        }
+        $identities = [];
+        foreach (['grantedToIdentities', 'grantedToIdentitiesV2'] as $field) {
+            if (isset($permission[$field])) {
+                if (! is_array($permission[$field]) || ! array_is_list($permission[$field])) {
+                    return false;
+                }
+                $identities = array_merge($identities, $permission[$field]);
+            }
+        }
+        foreach (['grantedTo', 'grantedToV2'] as $field) {
+            if (isset($permission[$field])) {
+                $identities[] = $permission[$field];
+            }
+        }
+        if ($identities === []) {
+            return false;
+        }
+        foreach ($identities as $identity) {
+            if (! is_array($identity) || ! in_array(array_keys($identity), [['user'], ['siteUser']], true)) {
+                return false;
+            }
+            $user = $identity['user'] ?? $identity['siteUser'];
+            if (! is_array($user)) {
+                return false;
+            }
+            // Both representations can have IDs different from the profile ID.
+            // Prefer the exact owner email; only user.id can be a fallback.
+            $id = (string) ($identity['user']['id'] ?? '');
+            $email = mb_strtolower((string) ($user['email'] ?? ''));
+            if ($email !== '' ? $email !== mb_strtolower((string) $connection->email)
+                : ($id === '' || $id !== $connection->provider_user_id)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function current(MicrosoftFileConnection $connection, bool $lock = false): MicrosoftFileConnection
@@ -273,7 +337,9 @@ class MicrosoftFileClient
             // Passing an empty query array discards an opaque Graph pagination query.
             $request->withoutRedirecting();
             $response = ($query === null ? $request->get($url) : $request->get($url, $query))->throw()->json();
-            if (! is_array($response)) throw new RuntimeException;
+            if (! is_array($response)) {
+                throw new RuntimeException;
+            }
 
             return $response;
         } catch (Throwable) {
