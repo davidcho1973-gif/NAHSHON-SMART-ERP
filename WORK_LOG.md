@@ -1,3 +1,7 @@
+## CODEX — 2026-12-04 Redirected purchase product links
+- Root cause: URL-context retrieval metadata can contain a canonical/redirected address, but purchase research required exact equality with the input and discarded successful reads. Use successful public tool-retrieved URLs as source links and preserve requested_url alongside them; never trust URLs invented in model text. No server-side arbitrary URL fetching, schema changes, purchase submissions or orders.
+- Regression coverage includes same-host canonical changes, cross-host redirects, original-address preservation, model/spec preservation, forged model links, failed retrievals and non-public/credential-bearing destination rejection. Local focused PHP 14/86 passed; release CI and actual room search/select verification follow.
+
 ## CODEX — 2026-12-04 Accurate deployment queue diagnostics
 - Root cause: the deployment script reinterpreted QueueHealth's backlog signal as a dead documents worker and total AI outage, even when the delayed queue was mail-intake/chat/meetings. It also treated cumulative failed_jobs records as currently unanalyzed documents and instructed unnecessary retries/infrastructure changes.
 - Reuse the canonical queue.message and served.queues in deployment annotations and summaries; label the aggregate log fields queue_served_* and historical failures as cumulative records. Preserve the existing backlog warning, scheduler diagnostics, queue selection and all workers. No queue retry/deletion, database mutation, AI call, file transfer or financial action.
@@ -652,6 +656,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-04 | CODEX | Product link redirects | Accept successful public retrieved URLs and retain original input | codex/purchase-redirect-links | Regression tests and actual room verification |
 | 2026-12-04 | CODEX | Queue diagnostic accuracy | Reuse canonical queue diagnosis and actual names; distinguish backlog from worker death and cumulative failures from current failed documents | `codex/queue-diagnostic-accuracy-20261204` | Local PHP 25/119; actual Bash regression 8/8; full PR checks required |
 | 2026-12-04 | CODEX | Proactive ERP oversight | Record owner-delegated coordination and current integration backlog; correct mail auto-analysis and archive-before-analysis docs; activate local recurring oversight | `codex/erp-proactive-oversight-20261204` | Local documentation checks: 10 tests / 27 assertions; full PR checks required |
 | 2026-12-04 | CODEX | Gemini purchasing | Grounded product search, URL reading, direct link attachment and source-preserving candidate selection | codex/purchase-gemini-links | Focused PHP and browser/CI verification |

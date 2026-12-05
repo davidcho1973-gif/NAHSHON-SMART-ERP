@@ -42,8 +42,12 @@ class GeminiProductResearch
         $sources = [];
         if ($url) {
             foreach (data_get($candidate, 'urlContextMetadata.urlMetadata', []) as $metadata) {
-                if (($metadata['urlRetrievalStatus'] ?? '') === 'URL_RETRIEVAL_STATUS_SUCCESS' && ($metadata['retrievedUrl'] ?? '') === $url) {
-                    $sources[] = ['url' => $url, 'title' => parse_url($url, PHP_URL_HOST)];
+                // URL context reports the retrieved/canonical URL after redirects, not necessarily the input.
+                // Trust successful tool metadata (never a URL invented in model text), and keep both addresses.
+                $retrievedUrl = $metadata['retrievedUrl'] ?? null;
+                if (($metadata['urlRetrievalStatus'] ?? '') === 'URL_RETRIEVAL_STATUS_SUCCESS'
+                    && is_string($retrievedUrl) && self::publicUrl($retrievedUrl)) {
+                    $sources[] = ['url' => $retrievedUrl, 'title' => parse_url($retrievedUrl, PHP_URL_HOST), 'requested_url' => $url];
                 }
             }
         } else {
