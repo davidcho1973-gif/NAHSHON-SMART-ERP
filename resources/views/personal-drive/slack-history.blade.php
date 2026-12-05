@@ -4,10 +4,11 @@
     <p class="drive-note">{{ __('표시된 확인 시점에 저장본을 원본과 대조한 기록입니다. 이 화면을 열 때 다시 검증하지는 않습니다.') }}</p>
     @forelse($slackHistory['archives'] as $archive)
         @php
+            $receivedVerified = $archive['counts']['total'] > 0 && $archive['counts']['total'] === $archive['counts']['verified'];
             $archiveLabel = $archive['source_complete'] ? __('원본 일치 확인 완료') : match ($archive['status']) {
-                'stored_verified' => __('접수된 원본 확인 완료'),
+                'stored_verified' => $receivedVerified ? __('접수된 원본 확인 완료') : __('보관 기록 확인 필요'),
                 'collecting', 'saving' => __('원본 보관·검증 중'),
-                'partial' => __('일부 원본 보관 완료'),
+                'partial' => $archive['counts']['verified'] > 0 ? __('일부 원본 보관 완료') : __('보관 기록 확인 필요'),
                 'failed' => __('보관 실패 · 확인 필요'),
                 default => __('보관 기록 확인 필요'),
             };
@@ -24,7 +25,7 @@
             </summary>
             <p class="drive-note">{{ __('첨부 원본 :files개 · 대화 원문 :threads개 (이전 버전 포함)', ['files' => $archive['counts']['file'], 'threads' => $archive['counts']['thread']]) }}</p>
             @if($lastVerified)<p class="drive-note">{{ __('마지막 보관 확인: :time', ['time' => $lastVerified]) }}</p>@endif
-            @if($archive['status'] === 'stored_verified')<p class="drive-note">{{ __('접수된 원본의 저장본을 확인했습니다. Slack 대화 전체를 수집했는지는 별도 확인이 필요합니다.') }}</p>@endif
+            @if($archive['status'] === 'stored_verified' && $receivedVerified)<p class="drive-note">{{ __('접수된 원본의 저장본을 확인했습니다. Slack 대화 전체를 수집했는지는 별도 확인이 필요합니다.') }}</p>@endif
             @forelse($archive['items'] as $item)
                 @php
                     $verified = $item['status'] === 'verified' && $item['verified_at'] !== null;

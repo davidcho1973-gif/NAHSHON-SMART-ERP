@@ -288,6 +288,44 @@ class SlackArchiveHistoryTest extends TestCase
         $this->assertSame([], $result['items']);
     }
 
+    public static function storedEvidenceStates(): array
+    {
+        return [
+            'stored without items' => ['stored_verified', [], '보관 기록 확인 필요', false],
+            'stored without verification time' => ['stored_verified', [['status' => 'verified', 'verified_at' => null]], '보관 기록 확인 필요', false],
+            'stored with failed item' => ['stored_verified', [['status' => 'failed', 'verified_at' => '2026-12-05T15:00:00+00:00']], '보관 기록 확인 필요', false],
+            'stored with incomplete set' => ['stored_verified', [['status' => 'verified'], ['status' => 'local', 'verified_at' => null]], '보관 기록 확인 필요', false],
+            'stored with complete evidence' => ['stored_verified', [['status' => 'verified']], '접수된 원본 확인 완료', true],
+            'partial without items' => ['partial', [], '보관 기록 확인 필요', false],
+            'partial without verified item' => ['partial', [['status' => 'verified', 'verified_at' => null]], '보관 기록 확인 필요', false],
+            'partial with some verified evidence' => ['partial', [['status' => 'verified'], ['status' => 'local', 'verified_at' => null]], '일부 원본 보관 완료', false],
+        ];
+    }
+
+    #[DataProvider('storedEvidenceStates')]
+    public function test_page_does_not_claim_stored_or_partial_completion_without_item_evidence(
+        string $status, array $items, string $label, bool $storedComplete
+    ): void {
+        $archive = $this->archive(['status' => $status]);
+        foreach ($items as $item) {
+            $this->item($archive, $item);
+        }
+
+        $response = $this->actingAs($this->owner)->get(route('personal-drive.index'))->assertOk();
+
+        $response->assertSee($label);
+        $this->assertFalse($response->viewData('slackHistory')['archives'][0]['source_complete']);
+        if ($storedComplete) {
+            $response->assertSee('접수된 원본의 저장본을 확인했습니다. Slack 대화 전체를 수집했는지는 별도 확인이 필요합니다.');
+        } else {
+            $response->assertDontSee('접수된 원본 확인 완료')
+                ->assertDontSee('접수된 원본의 저장본을 확인했습니다.');
+        }
+        if ($label !== '일부 원본 보관 완료') {
+            $response->assertDontSee('일부 원본 보관 완료');
+        }
+    }
+
     public static function oneDriveUrls(): array
     {
         return [
