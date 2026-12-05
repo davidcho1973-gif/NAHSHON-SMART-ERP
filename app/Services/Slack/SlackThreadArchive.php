@@ -35,7 +35,8 @@ class SlackThreadArchive
         $key = $this->lockKey($anchor, $actor);
 
         try {
-            return Cache::lock('slack-original-archive:'.$key, 3600)->block(3, function () use ($anchor, $connection, $actor): array {
+            // A host-local application cache cannot serialize archives across servers.
+            return Cache::store('database')->lock('slack-original-archive:'.$key, 3600)->block(3, function () use ($anchor, $connection, $actor): array {
                 $archive = $this->receipt($anchor, $connection, $actor);
                 try {
                     $archive->update(['status' => 'collecting', 'error' => null]);
@@ -120,7 +121,7 @@ class SlackThreadArchive
         $key = $this->lockKey($anchor, $actor);
 
         try {
-            return Cache::lock('slack-original-archive:'.$key, 3600)->block(3, function () use ($anchor, $connection, $actor): array {
+            return Cache::store('database')->lock('slack-original-archive:'.$key, 3600)->block(3, function () use ($anchor, $connection, $actor): array {
                 $archive = $this->receipt($anchor, $connection, $actor, create: false);
                 try {
                     if (! $archive->items()->exists()) {
