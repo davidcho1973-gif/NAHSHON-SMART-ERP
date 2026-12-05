@@ -321,7 +321,9 @@ class MicrosoftFileClientTest extends TestCase
         $connection = $this->connection();
         $nextLinks = ['https://untrusted.example/children', MicrosoftFileClient::GRAPH.'/drives/other-drive/items/folder/children'];
         $pages = Http::sequence();
-        foreach ($nextLinks as $next) $pages->push(['value' => [], '@odata.nextLink' => $next]);
+        foreach ($nextLinks as $next) {
+            $pages->push(['value' => [], '@odata.nextLink' => $next]);
+        }
         Http::fake([
             MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder' => Http::response($this->folderItem()),
             MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder/children*' => $pages,
@@ -337,10 +339,13 @@ class MicrosoftFileClientTest extends TestCase
         $connection = $this->connection();
         $next = MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder/children?$skiptoken=opaque%2Btoken%3D';
         Http::fake(function ($request) use ($next) {
-            if ($request->url() === $next) return Http::response(['value' => [$this->folderItem('second')]]);
+            if ($request->url() === $next) {
+                return Http::response(['value' => [$this->folderItem('second')]]);
+            }
             if (str_contains($request->url(), '/children')) {
                 return Http::response(['value' => [$this->folderItem('first')], '@odata.nextLink' => $next]);
             }
+
             return Http::response($this->folderItem());
         });
         $result = $this->client->folders($connection, 'folder');
@@ -370,7 +375,9 @@ class MicrosoftFileClientTest extends TestCase
             ['value' => [], '@odata.nextLink' => 'https://graph.microsoft.com/more'],
         ];
         $responses = Http::sequence();
-        foreach ($permissions as $payload) $responses->push($payload);
+        foreach ($permissions as $payload) {
+            $responses->push($payload);
+        }
         Http::fake([
             MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder' => Http::response($this->folderItem()),
             MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder/permissions' => $responses,
@@ -392,6 +399,91 @@ class MicrosoftFileClientTest extends TestCase
         ]);
         $this->client->assertPrivate($connection, 'folder');
         $this->assertTrue(true);
+    }
+
+    public function test_unshared_personal_owner_permission_can_contain_a_navigation_url(): void
+    {
+        $connection = $this->connection();
+        Http::fake([
+            MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder' => Http::response($this->folderItem()),
+            MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder/permissions' => Http::response(['value' => [
+                $this->personalOwnerPermission(),
+            ]]),
+        ]);
+
+        $this->client->assertPrivate($connection, 'folder');
+
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
+    public static function ambiguousOwnerLinks(): array
+    {
+        return [
+            'shared item' => [[], ['shared' => ['scope' => 'users']]],
+            'empty shared facet' => [[], ['shared' => []]],
+            'read role' => [['roles' => ['read']], []],
+            'extra role' => [['roles' => ['owner', 'write']], []],
+            'missing role' => [['roles' => null], []],
+            'anonymous scope' => [['link' => ['scope' => 'anonymous']], []],
+            'users scope' => [['link' => ['scope' => 'users']], []],
+            'edit type without scope' => [['link' => ['type' => 'edit']], []],
+            'unknown link field' => [['link' => ['unknown' => true]], []],
+            'null scope still unknown' => [['link' => ['scope' => null]], []],
+            'empty link url' => [['link' => ['webUrl' => '']], []],
+            'non Microsoft link' => [['link' => ['webUrl' => 'https://example.test/link']], []],
+            'http link' => [['link' => ['webUrl' => 'http://1drv.ms/f/synthetic-owner-link']], []],
+            'credential URL' => [['link' => ['webUrl' => 'https://user:pass@1drv.ms/f/synthetic-owner-link']], []],
+            'fragment URL' => [['link' => ['webUrl' => 'https://1drv.ms/f/synthetic-owner-link#fragment']], []],
+            'non standard port' => [['link' => ['webUrl' => 'https://1drv.ms:8443/f/synthetic-owner-link']], []],
+            'invitation' => [['invitation' => ['email' => 'owner@example.test']], []],
+            'different owner' => [['grantedTo' => ['user' => ['email' => 'other@example.test']]], []],
+            'different v2 owner' => [['grantedToV2' => ['siteUser' => ['email' => 'other@example.test']]], []],
+            'unknown identity' => [['grantedToV2' => ['siteUser' => ['email' => null]]], []],
+            'additional group' => [['grantedToV2' => ['group' => ['id' => 'other-group']]], []],
+            'additional application' => [['grantedToV2' => ['application' => ['id' => 'other-app']]], []],
+            'other recipient in collection' => [['grantedToIdentitiesV2' => [['user' => ['email' => 'other@example.test']]]], []],
+            'empty v2 cannot hide legacy recipient' => [['grantedToIdentitiesV2' => [], 'grantedToIdentities' => [['user' => ['email' => 'other@example.test']]]], []],
+            'owner v2 cannot hide legacy recipient' => [['grantedToIdentitiesV2' => [['user' => ['email' => 'owner@example.test']]], 'grantedToIdentities' => [['user' => ['email' => 'other@example.test']]]], []],
+            'owner legacy cannot hide v2 recipient' => [['grantedToIdentities' => [['user' => ['email' => 'owner@example.test']]], 'grantedToIdentitiesV2' => [['user' => ['email' => 'other@example.test']]]], []],
+            'malformed legacy collection' => [['grantedToIdentitiesV2' => [], 'grantedToIdentities' => 'unknown'], []],
+            'remote item' => [[], ['remoteItem' => ['id' => 'foreign']]],
+            'foreign drive' => [[], ['parentReference' => ['driveId' => 'foreign-drive']]],
+            'another permission' => [[], [], true],
+            'incomplete permissions' => [[], [], false, true],
+        ];
+    }
+
+    #[DataProvider('ambiguousOwnerLinks')]
+    public function test_owner_navigation_url_never_exempts_shared_or_unknown_access(
+        array $permissionChanges, array $itemChanges, bool $extraPermission = false, bool $nextPage = false
+    ): void {
+        $connection = $this->connection();
+        $permissions = [array_replace_recursive($this->personalOwnerPermission(), $permissionChanges)];
+        if ($extraPermission) {
+            $permissions[] = ['roles' => ['read'], 'grantedTo' => ['user' => ['email' => 'other@example.test']]];
+        }
+        $payload = ['value' => $permissions];
+        if ($nextPage) {
+            $payload['@odata.nextLink'] = MicrosoftFileClient::GRAPH.'/more';
+        }
+        Http::fake([
+            MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder' => Http::response(array_replace_recursive($this->folderItem(), $itemChanges)),
+            MicrosoftFileClient::GRAPH.'/drives/own-drive/items/folder/permissions' => Http::response($payload),
+        ]);
+
+        $this->assertRuntimeFailure(fn () => $this->client->assertPrivate($connection, 'folder'));
+        Http::assertNotSent(fn ($request) => $request->method() !== 'GET');
+    }
+
+    private function personalOwnerPermission(): array
+    {
+        // Sanitized shape returned for a newly created folder: the OneDrive UI
+        // independently showed one owner, no other people and no sharing links.
+        return ['id' => 'synthetic-owner-permission', 'roles' => ['owner'], 'shareId' => 'synthetic-owner-navigation-id',
+            'grantedToV2' => ['siteUser' => ['displayName' => 'Owner', 'email' => 'owner@example.test', 'id' => '1', 'loginName' => 'synthetic-login']],
+            'grantedTo' => ['user' => ['displayName' => 'Owner', 'email' => 'owner@example.test', 'id' => '1']],
+            'link' => ['webUrl' => 'https://1drv.ms/f/synthetic-owner-link']];
     }
 
     private function connection(array $changes = []): MicrosoftFileConnection

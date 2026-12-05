@@ -12,6 +12,8 @@
 
 Microsoft 공식 문서: [지원 계정 유형](https://learn.microsoft.com/en-us/entra/identity-platform/supported-accounts-validation), [인증 코드와 PKCE](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow), [Files.ReadWrite 권한](https://learn.microsoft.com/en-us/graph/permissions-reference#filesreadwrite), [파일 권한 조회](https://learn.microsoft.com/en-us/graph/api/driveitem-list-permissions?view=graph-rest-1.0).
 
+개인 Graph의 실제 응답에서는 공유하지 않은 새 폴더의 소유자 권한에도 `shareId`와 `link.webUrl`이 포함될 수 있다. OneDrive 접근 관리 화면에서 소유자 1명·공유 링크 없음, 전체 항목에서 `shared` 없음으로 독립 확인한 형태에 한해 처리한다. 완전한 권한 목록이 정확히 `owner` 1개이고 모든 신·구 수신자 표현이 연결 소유자와 일치하며, 링크가 HTTPS `1drv.ms`의 `webUrl` 한 필드만 가져야 한다. 다른 사람·그룹·앱, 공유 항목, 초대, 추가 역할·권한·링크 필드가 있으면 거부한다. `scope`가 없다는 이유만으로 비공개로 판단하지 않는다. 이 형태는 공식 스키마의 보장으로 일반화하지 않고 실제 공급자 호환 사례로 검사한다.
+
 ## 보관과 재시도
 
 - 파일당 50MB까지 지원한다. 원본은 ERP에 그대로 보존하며 개인 OneDrive에 복사한다. 연결하거나 폴더를 선택하는 것만으로 파일 복사·AI 분석·메일 동기화가 시작되지 않는다.
