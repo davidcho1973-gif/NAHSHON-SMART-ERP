@@ -69,8 +69,8 @@ class SlackHistoryWindowTest extends TestCase
         try {
             parent::tearDown();
         } finally {
-            // PHPUnit retains test instances for the suite. Release HTTP requests,
-            // fake callbacks and their captured fixture graph after assertions finish.
+            // Release HTTP requests, fake callbacks and captured fixtures after
+            // framework teardown and all assertions have finished.
             $this->calls = [];
             $this->pages = [];
             $this->overrides = [];

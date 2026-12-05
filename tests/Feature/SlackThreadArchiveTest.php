@@ -19,6 +19,8 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -81,8 +83,8 @@ class SlackThreadArchiveTest extends TestCase
         try {
             parent::tearDown();
         } finally {
-            // Retained test instances must not keep 50MB originals, remote copies,
-            // or fake callbacks alive after all framework assertions have finished.
+            // Release fixture originals, remote copies and fake callbacks after
+            // all framework assertions have finished.
             $this->messages = [];
             $this->files = [];
             $this->fileReads = [];
@@ -398,6 +400,10 @@ class SlackThreadArchiveTest extends TestCase
         Http::assertNothingSent();
     }
 
+    // Like DocumentEvidenceAnalysisTest, real byte-limit tests need an independent
+    // memory budget instead of the headroom left by preceding full-suite tests.
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_an_attachment_over_fifty_megabytes_is_not_recorded_as_a_stored_original(): void
     {
         $this->attach('FBIG', 'large.zip', str_repeat('x', SlackThreadArchive::MAX_FILE_BYTES + 1));
@@ -407,6 +413,8 @@ class SlackThreadArchiveTest extends TestCase
         Http::assertNothingSent();
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_aggregate_limit_includes_snapshot_and_rejects_two_fifty_megabyte_files_before_remote_writes(): void
     {
         $bytes = str_repeat('x', SlackThreadArchive::MAX_FILE_BYTES);
@@ -695,6 +703,8 @@ class SlackThreadArchiveTest extends TestCase
         $this->assertSame(0, SlackOriginalArchiveItem::where('status', '!=', 'verified')->count());
     }
 
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function test_stored_retry_limits_total_bytes_and_leaves_the_next_original_pending(): void
     {
         $this->graphOptions['shared_folder'] = true;
