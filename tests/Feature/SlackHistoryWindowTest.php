@@ -64,6 +64,40 @@ class SlackHistoryWindowTest extends TestCase
         $this->client = app(SlackOriginalClient::class);
     }
 
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            // PHPUnit retains test instances for the suite. Release HTTP requests,
+            // fake callbacks and their captured fixture graph after assertions finish.
+            $this->calls = [];
+            $this->pages = [];
+            $this->overrides = [];
+            unset($this->client);
+        }
+    }
+
+    public function test_completed_window_does_not_retain_its_client_until_cycle_collection(): void
+    {
+        $client = new SlackOriginalClient;
+        $weak = \WeakReference::create($client);
+        $gcWasEnabled = gc_enabled();
+        gc_disable();
+        try {
+            $result = $client->historyWindow(self::CHANNEL, self::OLDEST, self::LATEST);
+            $this->assertSame(2, $result['message_count']);
+            unset($client);
+            $this->assertNull($weak->get(), 'Canonical comparison must not leave self-capturing closures retaining the client.');
+        } finally {
+            unset($client);
+            if ($gcWasEnabled) {
+                gc_enable();
+            }
+            gc_collect_cycles();
+        }
+    }
+
     public function test_complete_window_returns_only_sorted_root_ids_and_exact_bounds(): void
     {
         $this->pages = [$this->page([$this->message(self::LATEST, ['user' => 'UOWNER01', 'thread_ts' => self::LATEST]),

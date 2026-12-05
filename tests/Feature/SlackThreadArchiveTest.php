@@ -76,6 +76,22 @@ class SlackThreadArchiveTest extends TestCase
         $this->fakeGraph();
     }
 
+    protected function tearDown(): void
+    {
+        try {
+            parent::tearDown();
+        } finally {
+            // Retained test instances must not keep 50MB originals, remote copies,
+            // or fake callbacks alive after all framework assertions have finished.
+            $this->messages = [];
+            $this->files = [];
+            $this->fileReads = [];
+            $this->remote = [];
+            $this->graphOptions = [];
+            unset($this->owner, $this->connection, $this->slack);
+        }
+    }
+
     public function test_exact_dwg_zip_and_empty_bytes_are_private_and_verified_without_creating_business_records(): void
     {
         $disk = Mockery::mock(Storage::disk('local'))->makePartial();

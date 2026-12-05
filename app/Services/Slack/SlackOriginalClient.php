@@ -229,24 +229,26 @@ class SlackOriginalClient
 
     private function historyFingerprint(array $value): string
     {
-        $normalize = function (array $values) use (&$normalize): array {
-            if (! array_is_list($values)) {
-                ksort($values, SORT_STRING);
-            }
-            foreach ($values as &$item) {
-                if (is_array($item)) {
-                    $item = $normalize($item);
-                }
-            }
-
-            return $values;
-        };
-
         try {
-            return hash('sha256', json_encode($normalize($value), JSON_THROW_ON_ERROR));
+            return hash('sha256', json_encode(self::normalizeHistory($value), JSON_THROW_ON_ERROR));
         } catch (Throwable) {
             throw new RuntimeException(self::HISTORY_FAILURE);
         }
+    }
+
+    private static function normalizeHistory(array $values): array
+    {
+        // A self-capturing bound closure would retain this client until cyclic GC.
+        if (! array_is_list($values)) {
+            ksort($values, SORT_STRING);
+        }
+        foreach ($values as $key => $item) {
+            if (is_array($item)) {
+                $values[$key] = self::normalizeHistory($item);
+            }
+        }
+
+        return $values;
     }
 
     private function assertIdentity(string $channel): void
