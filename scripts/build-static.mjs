@@ -32,14 +32,12 @@ const version = {
   commit: process.env.LARAVEL_CLOUD_COMMIT_SHA
     || process.env.GIT_COMMIT
     || shell('git rev-parse HEAD'),
-  branch: process.env.LARAVEL_CLOUD_BRANCH
-    || shell('git rev-parse --abbrev-ref HEAD'),
-  subject: shell('git log -1 --pretty=%s'),
-  committed_at: shell('git log -1 --pretty=%cI'),
+  // This artifact is served directly by the web server. Keep the same public
+  // boundary here as the version endpoint, not only in the PHP projection.
   built_at: new Date().toISOString(),
 };
 
 await writeFile('public/build/version.json', JSON.stringify(version, null, 2) + '\n');
 
 console.log('SMART COMPANY static assets are ready.');
-console.log(`  build version: ${version.commit ? version.commit.slice(0, 7) : 'unknown'} (${version.branch || '?'})`);
+console.log(`  build version: ${version.commit ? version.commit.slice(0, 7) : 'unknown'}`);

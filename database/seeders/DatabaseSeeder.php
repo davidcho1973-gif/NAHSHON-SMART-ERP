@@ -4,27 +4,16 @@ namespace Database\Seeders;
 
 use App\Models\Company;
 use App\Models\SmartRecord;
-use App\Models\User;
+use App\Services\Auth\InitialAdministrator;
+use App\Support\Org;
 use App\Support\SmartCompanyData;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
-use App\Support\Org;
 
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        User::query()->updateOrCreate(
-            ['email' => config('smart_company.admin_email') ?: (config('org.admin_email') ?: 'admin@example.test')],
-            [
-                'name' => config('smart_company.admin_name', 'Admin User'),
-                'password' => Hash::make(config('smart_company.admin_password', 'change-this-password')),
-                'access_role' => 'super_admin',
-                'access_scope' => 'all_sites',
-                'account_status' => 'active',
-                'email_verified_at' => now(),
-            ]
-        );
+        app(InitialAdministrator::class)->seedLocal();
 
         foreach (SmartCompanyData::seedRecords() as $record) {
             SmartRecord::query()->updateOrCreate(

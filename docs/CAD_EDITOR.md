@@ -70,7 +70,9 @@ CAD_STORAGE_DISK=s3
 
 운영 파일은 비공개 영구 디스크가 필요하다. `CAD_STORAGE_DISK`가 비어 있으면 문서함의 `document-intelligence.disk`를 사용한다. 공개 디스크나 운영 임시 로컬 디스크에는 업로드를 허용하지 않는다. 스토리지 읽기/쓰기는 권한 검증 후 서버에서 수행한다. 원본·변환 입력/출력·편집 DXF 한도는 `config/cad.php`의 `max_bytes` 한 곳을 사용하며 PHP가 변환기 프로세스에 전달한다. DWG가 DXF로 풀리면서 64MiB를 넘으면 변환을 거절한다. 서버는 한도를 검사한 뒤 DXF 코드 쌍을 순차 검사해 거대한 줄 배열을 만들지 않는다.
 
-`public/.user.ini`는 파일 64M, 요청 전체 144M로 설정한다. 요청 한도는 DXF 줄바꿈 등의 JSON 이스케이프와 표시 데이터를 수용하기 위해 파일 한도보다 크다. 프록시 한도도 이에 맞춰야 하며 `/build-version`에서 실제 PHP 적용값을 확인한다. `/admin-api/cad/capabilities`의 `limits`는 유효 업로드·편집 DXF·요청 본문 한도를 제공한다. 초과 파일은 PDF 처리/업로드 전에 한국어로 안내하고, 초과 저장 요청은 현재 미저장 편집을 유지한다. 파일 크기가 한도 안이어도 지원되지 않는 객체나 변환 시간 제한 때문에 실패할 수 있다.
+`public/.user.ini`는 파일 64M, 요청 전체 144M로 설정한다. 요청 한도는 DXF 줄바꿈 등의 JSON 이스케이프와 표시 데이터를 수용하기 위해 파일 한도보다 크다. 프록시 한도도 이에 맞춰야 하며 실제 PHP 적용값은 `/system/diagnostics`의 `uploads`에서 확인한다. 이 상세 진단에는 `active`·`all_sites`인 관리자(`super_admin` 또는 `admin`)의 시스템·재무 권한과 Google 또는 암호를 통한 강한 로그인이 필요하다. 공개 `/build-version`은 DB 조회 없이 `commit`·`commit_short`·`built_at`·`checked_at`과 `diagnostics.restricted` 안내만 제공하므로 업로드 한도는 확인할 수 없다. CI의 `check-scheduler`도 제한된 공개 응답의 상세 상태를 미확인으로 남기고 관리자 확인을 안내한다.
+
+`/admin-api/cad/capabilities`의 `limits`는 유효 업로드·편집 DXF·요청 본문 한도를 제공한다. 초과 파일은 PDF 처리/업로드 전에 한국어로 안내하고, 초과 저장 요청은 현재 미저장 편집을 유지한다. 파일 크기가 한도 안이어도 지원되지 않는 객체나 변환 시간 제한 때문에 실패할 수 있다.
 
 루트 Dockerfile에는 Linux 변환기 빌드와 `/opt/cad` 설치가 포함되어 있다. Laravel Cloud에서는 기존 Build commands 끝에 `bash scripts/build-cad-converter.sh`를 추가한다. 이 스크립트는 .NET SDK가 없으면 Microsoft 공식 고정 버전 아카이브를 SHA512로 검증해 임시 폴더에 설치하고, 자체 포함 Linux 실행 파일을 `services/cad-converter/publish`에 빌드한다. PHP 설정은 이 경로를 기본으로 찾으므로 별도 비밀값 수정이 필요 없다. `capabilities` 실행이 실패하면 빌드도 실패한다. 코드 병합만으로 기존 Laravel Cloud의 DWG 엔진이 준비되었다고 간주하지 않는다. 파일 다운로드·변환은 20초 HTTP 제한을 넘길 수 있으므로 현장 도면으로 확인 후 서버 timeout과 PHP 한도를 조정한다.
 

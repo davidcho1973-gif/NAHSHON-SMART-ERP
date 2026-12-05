@@ -85,12 +85,17 @@ use App\Http\Controllers\JobApprovalController;
 use App\Http\Controllers\JobWorkspaceController;
 use App\Http\Controllers\MailIntakeController;
 use App\Http\Controllers\Mcp\CadConnectionController;
+use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
 use App\Http\Controllers\SiteWorkspaceController;
+use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequireCadAiActor;
+use App\Services\Auth\EmailPasswordAuthService;
+use App\Support\BuildVersion;
 use App\Support\Org;
 use App\Support\QueueHealth;
 use App\Support\UploadLimits;
+use App\Support\WorkerDeviceSession;
 use Aws\Ses\SesClient;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -436,17 +441,17 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/document-hub/documents/{document}/preview', [DocumentIntelligenceController::class, 'preview'])->name('document-intelligence.preview');
 
     // Personal file consent is independent of Outlook and company chat storage.
-    Route::get('/personal-drive', [\App\Http\Controllers\PersonalDriveController::class, 'index'])->name('personal-drive.index');
-    Route::post('/personal-drive/microsoft/connect', [\App\Http\Controllers\PersonalDriveController::class, 'connect'])->middleware('throttle:10,1')->name('personal-drive.connect');
-    Route::get('/personal-drive/microsoft/callback', [\App\Http\Controllers\PersonalDriveController::class, 'callback'])
+    Route::get('/personal-drive', [PersonalDriveController::class, 'index'])->name('personal-drive.index');
+    Route::post('/personal-drive/microsoft/connect', [PersonalDriveController::class, 'connect'])->middleware('throttle:10,1')->name('personal-drive.connect');
+    Route::get('/personal-drive/microsoft/callback', [PersonalDriveController::class, 'callback'])
         // Consume the nonce before the controller rejects an inactive user; auth/session remain required.
-        ->withoutMiddleware(\App\Http\Middleware\RequireActiveAccount::class)
+        ->withoutMiddleware(RequireActiveAccount::class)
         ->name('personal-drive.callback');
-    Route::get('/personal-drive/connections/{connection}/folders', [\App\Http\Controllers\PersonalDriveController::class, 'folders'])->middleware('throttle:30,1')->name('personal-drive.folders');
-    Route::post('/personal-drive/connections/{connection}/folder', [\App\Http\Controllers\PersonalDriveController::class, 'selectFolder'])->middleware('throttle:10,1')->name('personal-drive.folder');
-    Route::delete('/personal-drive/connections/{connection}', [\App\Http\Controllers\PersonalDriveController::class, 'disconnect'])->name('personal-drive.disconnect');
-    Route::post('/personal-drive/documents/{document}/archive', [\App\Http\Controllers\PersonalDriveController::class, 'archive'])->middleware('throttle:20,1')->name('personal-drive.archive');
-    Route::get('/personal-drive/documents/{document}/archive', [\App\Http\Controllers\PersonalDriveController::class, 'archiveStatus'])->name('personal-drive.archive-status');
+    Route::get('/personal-drive/connections/{connection}/folders', [PersonalDriveController::class, 'folders'])->middleware('throttle:30,1')->name('personal-drive.folders');
+    Route::post('/personal-drive/connections/{connection}/folder', [PersonalDriveController::class, 'selectFolder'])->middleware('throttle:10,1')->name('personal-drive.folder');
+    Route::delete('/personal-drive/connections/{connection}', [PersonalDriveController::class, 'disconnect'])->name('personal-drive.disconnect');
+    Route::post('/personal-drive/documents/{document}/archive', [PersonalDriveController::class, 'archive'])->middleware('throttle:20,1')->name('personal-drive.archive');
+    Route::get('/personal-drive/documents/{document}/archive', [PersonalDriveController::class, 'archiveStatus'])->name('personal-drive.archive-status');
     // Personal Outlook analysis: each signed-in user owns the connection and private source.
     Route::get('/email-ai', [EmailAiInboxController::class, 'index'])->name('email-ai.index');
     Route::post('/email-ai/connections/{connection}/pilot', [MailIntakeController::class, 'pilot'])->name('email-ai.pilot');
@@ -830,14 +835,23 @@ Route::get('/debug-logs-sec-53298bfd9a', function (Request $request) {
  * 배포 서버에는 .git 이 없을 수 있고 shell_exec 가 막혀 있을 수도 있어, 런타임에
  * 알아내려는 시도는 조용히 빈 값이 된다.
  *
- * 로그인 없이 열리지만 커밋 해시와 기능 유무만 보여준다 — 배포가 됐는지 확인하는 데
+ * 로그인 없이 열리지만 공개용 빌드 정보만 보여준다 — 배포가 됐는지 확인하는 데
  * 로그인을 요구하면, 정작 배포가 깨져 로그인이 안 될 때 쓸 수 없다.
  */
-Route::get('/build-version', function (Request $request) {
-    $path = public_path('build/version.json');
-    $version = is_readable($path)
-        ? (json_decode((string) file_get_contents($path), true) ?: [])
-        : [];
+Route::get('/build-version', fn () => response()
+    ->json(BuildVersion::publicSnapshot())
+    ->header('Cache-Control', 'no-store'))
+    ->withoutMiddleware('web')
+    ->name('build.version');
+
+// Detailed diagnostics were being computed for anonymous health probes, exposing
+// tenant metadata and financial aggregates. Authorize before any diagnostic query.
+Route::get('/system/diagnostics', function (Request $request) {
+    abort_unless(AccessPolicy::canViewSystemDiagnostics($request->user())
+        && EmailPasswordAuthService::hasStrongAuthentication($request, $request->user())
+        && ! WorkerDeviceSession::isDeviceOnly($request), 403);
+
+    $version = BuildVersion::read();
 
     $spa = resource_path('views/smart-company/index.blade.php');
     $spaSource = is_readable($spa) ? (string) file_get_contents($spa) : '';
@@ -974,7 +988,7 @@ Route::get('/build-version', function (Request $request) {
         // 메일러가 `log` 라서, 설정이 없어도 발송이 <b>예외 없이 성공</b>한다는 점이다.
         // 로그 파일에만 쌓이고 원청은 영원히 못 받는데 화면에는 "발송했습니다" 가 뜬다.
         //
-        // 값은 절대 내보내지 않는다 — 이 주소는 로그인 없이 열리므로 비밀번호는 물론이고
+        // 관리자 진단에도 비밀값은 내보내지 않는다 — 비밀번호는 물론이고
         // 발신 주소도 통째로는 안 적고 도메인만 적는다.
         'mail' => (function (): array {
             $mailer = (string) config('mail.default', 'log');
@@ -1122,5 +1136,5 @@ Route::get('/build-version', function (Request $request) {
             'ops_room' => str_contains($spaSource, 'data-view="opsroom"'),
             'old_company_name' => str_contains($spaSource, 'NASON'),
         ],
-    ]);
-});
+    ])->header('Cache-Control', 'private, no-store')->header('Vary', 'Cookie');
+})->middleware(['auth', RequireApprovedErpAccess::class])->name('system.diagnostics');

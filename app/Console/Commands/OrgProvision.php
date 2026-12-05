@@ -5,8 +5,10 @@ namespace App\Console\Commands;
 use App\Models\Company;
 use App\Models\OrgSetting;
 use App\Models\User;
+use App\Services\Auth\InitialAdministrator;
 use App\Support\Org;
 use Illuminate\Console\Command;
+use Illuminate\Validation\ValidationException;
 
 /**
  * 새 고객 배포를 세우는 명령.
@@ -27,7 +29,7 @@ use Illuminate\Console\Command;
 class OrgProvision extends Command
 {
     protected $signature = 'org:provision
-        {--admin= : 최고 관리자로 만들 구글 로그인 이메일}
+        {--admin= : 최초 최고 관리자로 새로 등록할 구글 로그인 이메일 (기존 계정은 변경하지 않음)}
         {--dry-run : 무엇을 할지만 보여주고 아무것도 바꾸지 않는다}';
 
     protected $description = '새 고객 배포를 세운다 (자사 회사 · 최고 관리자 · 설정 확인)';
@@ -49,6 +51,7 @@ class OrgProvision extends Command
         }
 
         $steps = [];
+        $adminBlocked = false;
 
         // ① 자사 회사 — 이게 없으면 직원 등록에서 소속 회사를 고를 수 없다.
         $own = Company::query()->where('code', Org::code())->first();
@@ -74,29 +77,24 @@ class OrgProvision extends Command
         $existing = User::query()->where('access_role', 'super_admin')->count();
 
         if ($email !== '') {
-            $user = User::query()->whereRaw('lower(email) = ?', [mb_strtolower($email)])->first();
-            if ($user) {
-                $steps[] = ['최고 관리자', $dry ? '올릴 예정' : '올림', $user->email];
-                if (! $dry) {
-                    $user->forceFill([
-                        'access_role' => 'super_admin',
-                        'access_scope' => 'all_sites',
-                        'account_status' => 'active',
-                    ])->save();
-                }
-            } else {
-                $steps[] = ['최고 관리자', $dry ? '만들 예정' : '만듦', $email];
-                if (! $dry) {
-                    User::query()->create([
-                        'name' => strtok($email, '@') ?: $email,
-                        'email' => mb_strtolower($email),
-                        'password' => bcrypt(bin2hex(random_bytes(16))),
-                        'access_role' => 'super_admin',
-                        'access_scope' => 'all_sites',
-                        'account_status' => 'active',
-                    ]);
-                }
+            try {
+                $result = app(InitialAdministrator::class)->provision(
+                    $email, strtok($email, '@') ?: $email, dryRun: $dry,
+                );
+            } catch (ValidationException) {
+                $this->error('관리자 이메일 형식이 올바르지 않습니다. 관리자 계정은 변경하지 않았습니다.');
+
+                return self::FAILURE;
             }
+            $user = $result['user'];
+            $steps[] = ['최고 관리자', match ($result['status']) {
+                'created' => '만듦 (Google 로그인)',
+                'would_create' => '만들 예정 (Google 로그인)',
+                'existing_account' => '기존 계정 보존',
+                default => '이미 초기 설정됨',
+            }, $email];
+            $adminBlocked = $result['status'] === 'already_initialized'
+                || ($user && ($user->access_role !== 'super_admin' || $user->account_status !== 'active'));
         } elseif ($existing === 0) {
             $steps[] = ['최고 관리자', '없음', '--admin=이메일 을 주세요'];
         } else {
@@ -114,6 +112,10 @@ class OrgProvision extends Command
 
         $this->table(['항목', '상태', '값'], $steps);
 
+        if ($adminBlocked) {
+            $this->warn('최초 관리자 설정은 기존 계정을 승격·재활성화하거나 관리자를 추가하지 않습니다. 기존 관리자에게 계정 접근 권한 검토를 요청하세요.');
+        }
+
         if ($dry) {
             $this->line('');
             $this->comment('  --dry-run 이라 아무것도 바꾸지 않았습니다.');
@@ -127,6 +129,6 @@ class OrgProvision extends Command
 
         $this->line('');
 
-        return self::SUCCESS;
+        return $adminBlocked ? self::FAILURE : self::SUCCESS;
     }
 }
