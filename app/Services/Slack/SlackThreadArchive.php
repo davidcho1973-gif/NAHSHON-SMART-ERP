@@ -307,7 +307,7 @@ class SlackThreadArchive
         }
         usort($safe, fn (array $left, array $right): int => strcmp($left['ts'], $right['ts']));
 
-        return ['format' => 'nahshon-slack-thread-snapshot-v1', 'team_id' => $archive->team_id,
+        return ['format' => 'slack-thread-snapshot-v1', 'team_id' => $archive->team_id,
             'channel_id' => $archive->channel_id, 'anchor_ts' => $archive->anchor_ts, 'messages' => $safe,
             'unsupported_content' => $unsupported];
     }
