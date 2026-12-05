@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -33,6 +34,7 @@ use Tests\TestCase;
  */
 class DocumentUploadBatchTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -177,7 +179,7 @@ class DocumentUploadBatchTest extends TestCase
     {
         // 「최대 50MB」라고 적어 두고 2MB 도 못 받는 상태를 화면으로는 알 수 없다.
         // 배포 확인이 매번 숫자를 읽어 오게 해서, 다음부터는 추측하지 않는다.
-        $body = $this->get('/build-version')->assertOk()->json();
+        $body = $this->getSystemDiagnostics()->assertOk()->json();
 
         $this->assertArrayHasKey('uploads', $body);
         $uploads = $body['uploads'];

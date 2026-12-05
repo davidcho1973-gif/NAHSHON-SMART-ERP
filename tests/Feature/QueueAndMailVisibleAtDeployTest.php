@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Support\QueueHealth;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -20,6 +21,7 @@ use Tests\TestCase;
  */
 class QueueAndMailVisibleAtDeployTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     public function test_an_empty_queue_does_not_claim_a_worker_is_running(): void
@@ -113,7 +115,7 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
 
     public function test_the_deploy_check_reads_the_queue_and_mail(): void
     {
-        $body = $this->get('/build-version')->assertOk()->json();
+        $body = $this->getSystemDiagnostics()->assertOk()->json();
 
         $this->assertArrayHasKey('queue', $body);
         foreach (['known', 'working', 'pending', 'failed', 'oldest_pending_minutes', 'message', 'served', 'unserved', 'served_queues'] as $key) {

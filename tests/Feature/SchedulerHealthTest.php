@@ -8,6 +8,7 @@ use App\Support\SmartCompanyData;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -21,13 +22,14 @@ use Tests\TestCase;
  */
 class SchedulerHealthTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     public function test_it_reports_a_healthy_scheduler(): void
     {
         SystemHeartbeat::create(['key' => SystemHeartbeat::SCHEDULER, 'beat_at' => now()]);
 
-        $this->get('/build-version')
+        $this->getSystemDiagnostics()
             ->assertOk()
             ->assertJsonPath('scheduler.running', true);
     }
@@ -36,7 +38,7 @@ class SchedulerHealthTest extends TestCase
     {
         SystemHeartbeat::create(['key' => SystemHeartbeat::SCHEDULER, 'beat_at' => now()->subMinutes(90)]);
 
-        $res = $this->get('/build-version')->assertOk();
+        $res = $this->getSystemDiagnostics()->assertOk();
 
         $res->assertJsonPath('scheduler.running', false);
         $this->assertSame(90, $res->json('scheduler.minutes_ago'));
@@ -49,7 +51,7 @@ class SchedulerHealthTest extends TestCase
         // 배포 중에는 잠깐 끊긴다. 그때마다 경보를 울리면 아무도 안 믿게 된다.
         SystemHeartbeat::create(['key' => SystemHeartbeat::SCHEDULER, 'beat_at' => now()->subMinutes(12)]);
 
-        $this->get('/build-version')->assertJsonPath('scheduler.running', true);
+        $this->getSystemDiagnostics()->assertJsonPath('scheduler.running', true);
     }
 
     public function test_the_heartbeat_does_not_keep_the_serverless_database_awake(): void
@@ -67,7 +69,7 @@ class SchedulerHealthTest extends TestCase
     {
         // 표가 비어 있으면 한 번도 돈 적이 없는 것이다.
 
-        $res = $this->get('/build-version')->assertOk();
+        $res = $this->getSystemDiagnostics()->assertOk();
 
         $res->assertJsonPath('scheduler.running', false);
         $this->assertNull($res->json('scheduler.last_beat_at'));
@@ -144,7 +146,7 @@ class SchedulerHealthTest extends TestCase
         // 깨운다 — 화면은 멀쩡하고 청구서에서만 드러난다. 밖에서 보이게 해 둔다.
         config(['cache.default' => 'database']);
 
-        $res = $this->get('/build-version')->assertOk();
+        $res = $this->getSystemDiagnostics()->assertOk();
 
         $res->assertJsonPath('cache.store', 'database');
         $res->assertJsonPath('cache.wakes_database_every_minute', true);
@@ -154,7 +156,7 @@ class SchedulerHealthTest extends TestCase
     {
         config(['cache.default' => 'file']);
 
-        $this->get('/build-version')
+        $this->getSystemDiagnostics()
             ->assertOk()
             ->assertJsonPath('cache.wakes_database_every_minute', false);
     }

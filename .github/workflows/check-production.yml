@@ -6,7 +6,8 @@
 #
 # 나손(NAHSHON MEP)도 함께 읽는다 — 확인은 나손이 먼저다(AGENTS.md §5). 자체 도메인
 # `erp.nahshonmep.com` 이 붙었는지도 여기서 본다: 붙기 전에는 "응답 없음", 붙은 뒤에는
-# `domain.matches` 가 true 여야 한다(false 면 APP_URL 이 아직 옛 주소).
+# 공개 응답의 배포 커밋을 확인한다. domain.matches 등 상세 상태는 강한 로그인 후
+# 관리자 전용 /system/diagnostics 에서 확인하며 이 수동 작업은 조회하지 않는다.
 name: Check production
 
 on:

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -12,11 +13,12 @@ use Tests\TestCase;
  * 문서함은 분석이 조용히 실패하고, 도면 판독과 교차검증은 <b>기능 자체가 조용히
  * 사라진다</b> — 오류도 안 나고 메뉴도 그대로라서 몇 주 뒤에야 알아챈다.
  *
- * 그래서 /build-version 이 "무엇이 켜져 있는가" 를 말한다. 값은 절대 내보내지 않는다 —
- * 이 주소는 로그인 없이 열리기 때문이다.
+ * 관리자 전용 /system/diagnostics 가 설정 여부를 말한다. 키 값은 내보내지 않는다.
+ * 공개 /build-version 은 배포 커밋만 제공하며 엔진 설정은 노출하지 않는다.
  */
 class AiEngineVisibilityTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     public function test_it_says_which_engines_are_live(): void
@@ -27,7 +29,7 @@ class AiEngineVisibilityTest extends TestCase
             'document-intelligence.cross_check.enabled' => true,
         ]);
 
-        $response = $this->get('/build-version')->assertOk();
+        $response = $this->getSystemDiagnostics()->assertOk();
 
         $response->assertJsonPath('ai.gemini', true);
         $response->assertJsonPath('ai.anthropic', true);
@@ -45,7 +47,7 @@ class AiEngineVisibilityTest extends TestCase
             'document-intelligence.cross_check.enabled' => true,
         ]);
 
-        $response = $this->get('/build-version')->assertOk();
+        $response = $this->getSystemDiagnostics()->assertOk();
 
         $response->assertJsonPath('ai.cross_check.enabled', true);
         $response->assertJsonPath('ai.cross_check.live', false);
@@ -59,7 +61,7 @@ class AiEngineVisibilityTest extends TestCase
             'services.anthropic.api_key' => 'ant-secret-value',
         ]);
 
-        $body = $this->get('/build-version')->assertOk()->getContent();
+        $body = $this->getSystemDiagnostics()->assertOk()->getContent();
 
         $this->assertStringNotContainsString('gem-secret-value', $body, 'API 키가 공개 주소로 새어 나갑니다.');
         $this->assertStringNotContainsString('ant-secret-value', $body, 'API 키가 공개 주소로 새어 나갑니다.');

@@ -15,6 +15,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -29,6 +30,7 @@ use Tests\TestCase;
  */
 class OrgIdentityTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -469,7 +471,7 @@ class OrgIdentityTest extends TestCase
         // 배포를 열어 놓고 "이게 어느 고객 것이더라" 를 모르는 순간이 온다.
         $this->rename('ABC 건설');
 
-        $this->get('/build-version')->assertOk()->assertJsonPath('org.name', 'ABC 건설');
+        $this->getSystemDiagnostics()->assertOk()->assertJsonPath('org.name', 'ABC 건설');
     }
 
     // ── 원본에 사람이 남아 있지 않은가 ────────────────────────────────

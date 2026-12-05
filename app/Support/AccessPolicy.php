@@ -56,6 +56,23 @@ final class AccessPolicy
         return self::has($user, self::SYSTEM_ROLES);
     }
 
+    /** Deployment-wide diagnostics include financial aggregates across all sites. */
+    public static function canViewSystemDiagnostics(?User $user): bool
+    {
+        // Job-specific accounts retain their existing module boundary, even if
+        // a legacy carrier role or malformed grant says they have broad access.
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            return false;
+        }
+
+        return $user !== null
+            && $user->account_status === 'active'
+            && $user->access_scope === 'all_sites'
+            && self::has($user, self::SYSTEM_ROLES)
+            && self::canManageSystem($user)
+            && self::canManageMoney($user);
+    }
+
     /** 경비 승인·지급, 급여 실행. */
     public static function canManageMoney(?User $user): bool
     {

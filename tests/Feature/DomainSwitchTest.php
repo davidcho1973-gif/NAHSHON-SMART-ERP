@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\SystemHeartbeat;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\InteractsWithSystemDiagnostics;
 use Tests\TestCase;
 
 /**
@@ -15,13 +15,14 @@ use Tests\TestCase;
  */
 class DomainSwitchTest extends TestCase
 {
+    use InteractsWithSystemDiagnostics;
     use RefreshDatabase;
 
     public function test_it_reports_the_configured_and_the_served_address(): void
     {
         config(['app.url' => 'https://erp.example.com']);
 
-        $res = $this->get('/build-version')->assertOk();
+        $res = $this->getSystemDiagnostics()->assertOk();
 
         $res->assertJsonPath('domain.app_url', 'https://erp.example.com');
         $this->assertNotEmpty($res->json('domain.served_from'));
@@ -32,7 +33,7 @@ class DomainSwitchTest extends TestCase
         // 옛 주소가 APP_URL 에 남아 있는 상태.
         config(['app.url' => 'https://old-address.example.net']);
 
-        $this->get('/build-version')
+        $this->getSystemDiagnostics()
             ->assertOk()
             ->assertJsonPath('domain.matches', false);
     }
@@ -41,7 +42,7 @@ class DomainSwitchTest extends TestCase
     {
         config(['app.url' => 'http://localhost']);
 
-        $this->get('/build-version')
+        $this->getSystemDiagnostics()
             ->assertOk()
             ->assertJsonPath('domain.matches', true);
     }
@@ -52,7 +53,7 @@ class DomainSwitchTest extends TestCase
         // 통째로 막히는데, 화면에는 영어 오류 한 줄만 뜬다.
         config(['services.google.redirect' => 'https://erp.example.com/auth/google/callback']);
 
-        $this->get('/build-version')
+        $this->getSystemDiagnostics()
             ->assertOk()
             ->assertJsonPath('domain.google_redirect', 'https://erp.example.com/auth/google/callback');
     }
