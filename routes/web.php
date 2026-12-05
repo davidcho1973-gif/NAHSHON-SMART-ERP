@@ -435,6 +435,18 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/document-hub/documents/{document}/download', [DocumentIntelligenceController::class, 'download'])->name('document-intelligence.download');
     Route::get('/document-hub/documents/{document}/preview', [DocumentIntelligenceController::class, 'preview'])->name('document-intelligence.preview');
 
+    // Personal file consent is independent of Outlook and company chat storage.
+    Route::get('/personal-drive', [\App\Http\Controllers\PersonalDriveController::class, 'index'])->name('personal-drive.index');
+    Route::post('/personal-drive/microsoft/connect', [\App\Http\Controllers\PersonalDriveController::class, 'connect'])->middleware('throttle:10,1')->name('personal-drive.connect');
+    Route::get('/personal-drive/microsoft/callback', [\App\Http\Controllers\PersonalDriveController::class, 'callback'])
+        // Consume the nonce before the controller rejects an inactive user; auth/session remain required.
+        ->withoutMiddleware(\App\Http\Middleware\RequireActiveAccount::class)
+        ->name('personal-drive.callback');
+    Route::get('/personal-drive/connections/{connection}/folders', [\App\Http\Controllers\PersonalDriveController::class, 'folders'])->middleware('throttle:30,1')->name('personal-drive.folders');
+    Route::post('/personal-drive/connections/{connection}/folder', [\App\Http\Controllers\PersonalDriveController::class, 'selectFolder'])->middleware('throttle:10,1')->name('personal-drive.folder');
+    Route::delete('/personal-drive/connections/{connection}', [\App\Http\Controllers\PersonalDriveController::class, 'disconnect'])->name('personal-drive.disconnect');
+    Route::post('/personal-drive/documents/{document}/archive', [\App\Http\Controllers\PersonalDriveController::class, 'archive'])->middleware('throttle:20,1')->name('personal-drive.archive');
+    Route::get('/personal-drive/documents/{document}/archive', [\App\Http\Controllers\PersonalDriveController::class, 'archiveStatus'])->name('personal-drive.archive-status');
     // Personal Outlook analysis: each signed-in user owns the connection and private source.
     Route::get('/email-ai', [EmailAiInboxController::class, 'index'])->name('email-ai.index');
     Route::post('/email-ai/connections/{connection}/pilot', [MailIntakeController::class, 'pilot'])->name('email-ai.pilot');
