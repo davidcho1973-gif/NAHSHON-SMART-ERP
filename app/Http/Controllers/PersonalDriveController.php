@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\IntelligentDocument;
 use App\Models\MicrosoftFileConnection;
 use App\Models\User;
+use App\Services\Slack\SlackArchiveHistory;
 use App\Services\Storage\MicrosoftFileClient;
 use App\Services\Storage\PersonalOneDriveArchive;
 use Illuminate\Http\JsonResponse;
@@ -21,12 +22,13 @@ class PersonalDriveController extends Controller
 {
     private const OAUTH_SESSION = 'microsoft_file_oauth';
 
-    public function index(Request $request, MicrosoftFileClient $graph): View
+    public function index(Request $request, MicrosoftFileClient $graph, SlackArchiveHistory $slackHistory): View
     {
         $user = $this->activeUser($request);
 
         return view('personal-drive.index', [
             'configured' => $graph->configured(),
+            'slackHistory' => $slackHistory->forOwner($user),
             'connections' => MicrosoftFileConnection::where('user_id', $user->id)->latest()
                 ->get(['id', 'email', 'display_name', 'status', 'selected_folder_id', 'selected_folder_name']),
             'documents' => IntelligentDocument::where('owner_user_id', $user->id)

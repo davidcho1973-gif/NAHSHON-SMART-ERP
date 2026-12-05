@@ -460,8 +460,10 @@ class PersonalDriveAccessTest extends TestCase
         // Check the executed SELECTs, not merely hidden serialization fields: the memory
         // cost has already occurred if Eloquent loaded raw text or encrypted credentials.
         foreach (['intelligent_documents', 'microsoft_file_connections'] as $table) {
+            // A scoped archive count may reference connections in EXISTS without
+            // loading connection rows. Inspect these direct model reads, not that aggregate.
             $reads = $queries->filter(fn (string $sql): bool => str_starts_with(strtolower($sql), 'select ')
-                && str_contains($sql, 'from "'.$table.'"'));
+                && str_starts_with(explode(' from ', strtolower($sql), 2)[1] ?? '', '"'.$table.'"'));
             $this->assertNotEmpty($reads, 'The real route must query '.$table.'.');
             foreach ($reads as $sql) {
                 $projection = explode(' from ', strtolower($sql), 2)[0];
