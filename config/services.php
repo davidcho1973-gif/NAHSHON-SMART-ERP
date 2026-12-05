@@ -6,6 +6,11 @@ return [
     'ses' => ['key' => env('AWS_ACCESS_KEY_ID'), 'secret' => env('AWS_SECRET_ACCESS_KEY'), 'region' => env('AWS_DEFAULT_REGION', 'us-east-1')],
     'slack' => ['notifications' => ['bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'), 'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL')]],
     'google' => ['client_id' => env('GOOGLE_CLIENT_ID'), 'client_secret' => env('GOOGLE_CLIENT_SECRET'), 'redirect' => env('GOOGLE_REDIRECT_URI'), 'prompt' => env('GOOGLE_AUTH_PROMPT'), 'auth_url' => 'https://accounts.google.com/o/oauth2/v2/auth', 'token_url' => 'https://oauth2.googleapis.com/token', 'userinfo_url' => 'https://openidconnect.googleapis.com/v1/userinfo'],
+    'microsoft_files' => [
+        // Independent personal-account app registration; never reuse or broaden Outlook consent implicitly.
+        'client_id' => env('MICROSOFT_FILES_CLIENT_ID'),
+        'client_secret' => env('MICROSOFT_FILES_CLIENT_SECRET'),
+    ],
     'microsoft_mail' => [
         'tenant' => env('MICROSOFT_MAIL_TENANT_ID', 'organizations'),
         'client_id' => env('MICROSOFT_MAIL_CLIENT_ID'),

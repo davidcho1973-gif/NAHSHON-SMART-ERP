@@ -4,6 +4,7 @@ namespace App\Services\Mail;
 
 use App\Models\IntelligentDocument;
 use App\Models\MailboxConnection;
+use App\Services\Storage\OneDriveVerifiedStorage;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -13,7 +14,7 @@ class MailOneDriveArchive
 {
     private const GRAPH = 'https://graph.microsoft.com/v1.0';
 
-    public function __construct(private readonly MicrosoftMailboxClient $graph) {}
+    public function __construct(private readonly MicrosoftMailboxClient $graph, private readonly OneDriveVerifiedStorage $storage) {}
 
     public function store(IntelligentDocument $document): array
     {
@@ -43,18 +44,9 @@ class MailOneDriveArchive
                 $this->assertPrivate($connection, $folder['id']);
             }
             $name = $document->uuid.'-'.$this->segment($document->original_file_name ?: 'original.bin');
-            $url = self::GRAPH.'/me/drive/items/'.rawurlencode($folder['id']).':/'.rawurlencode($name);
-            $existing = $this->graph->request($connection)->get($url);
-            if ($existing->successful()) {
-                $item = $existing->json();
-                $this->assertPrivate($connection, $item['id']);
-                $this->verify($connection, $item['id'], $document->sha256);
-            } else {
-                if ($existing->status() !== 404) $existing->throw();
-                $item = $this->graph->request($connection)->withBody($bytes, 'application/octet-stream')
-                    ->put($url.':/content', [])->throw()->json();
-                $this->verify($connection, $item['id'], $document->sha256);
-            }
+            $item = $this->storage->store(fn () => $this->graph->request($connection),
+                self::GRAPH.'/me/drive/items', $folder['id'], $name, $bytes, $document->sha256,
+                fn (array $item) => $this->assertPrivate($connection, $item['id']));
             $archive = ['status' => 'verified', 'item_id' => $item['id'],
                 'drive_id' => $item['parentReference']['driveId'] ?? null,
                 'web_url' => $item['webUrl'] ?? null, 'path' => implode('/', [...$segments, $name]),
@@ -104,16 +96,6 @@ class MailOneDriveArchive
                     throw new RuntimeException('다른 사용자도 접근할 수 있는 OneDrive 위치에는 개인 원문을 저장하지 않습니다.');
                 }
             }
-        }
-    }
-
-    private function verify(MailboxConnection $connection, string $id, string $sha): void
-    {
-        // Graph returns a signed download redirect. Guzzle strips Authorization across hosts.
-        $download = $this->graph->request($connection)
-            ->get(self::GRAPH.'/me/drive/items/'.rawurlencode($id).'/content')->throw();
-        if (! hash_equals($sha, hash('sha256', $download->body()))) {
-            throw new RuntimeException('OneDrive 저장본과 ERP 원본의 해시가 다릅니다. 덮어쓰지 않았습니다.');
         }
     }
 

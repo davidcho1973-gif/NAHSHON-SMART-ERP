@@ -12,6 +12,7 @@
 <main class="content">
 <div class="box"><b>메일·첨부 분석: OpenAI · {{ $mailAiPolicy?->model ?: '최신 GPT 연결 확인 대기' }}</b><p class="sub">최신 정식 Astra 모델을 매일 확인하고 호환성 검사 후 적용합니다. 검사 실패 시 마지막 검증 모델을 유지합니다. 상태: {{ $mailAiPolicy?->status ?: '미확인' }} · 최근 확인: {{ $mailAiPolicy?->checked_at ?: '-' }}</p></div>
 <div class="hero"><h1>회사 이메일 AI 분석함</h1><p>Outlook 이메일과 첨부파일을 자동 분석하고, 공유를 승인한 업무만 프로젝트 문서함에 정리합니다.</p></div>
+<p><a class="btn" href="{{ route('personal-drive.index') }}" target="_top">개인 OneDrive에 원본 보관</a> <span class="sub">회사 Outlook과 별도로 개인 계정과 보관 폴더를 연결합니다.</span></p>
 @forelse($connections as $connection)
 <section class="connection"><div class="outlook">O</div><div class="grow"><div class="mail">{{ $connection->email }}</div><div class="sub">최근 동기화 {{ $connection->last_synced_at?->diffForHumans() ?: '대기 중' }} · 개인 원문은 본인만 열람</div></div><span class="pill {{ $connection->status === 'active' ? 'ok' : ($connection->status === 'error' ? 'bad' : 'warn') }}">{{ ['active'=>'정상 연결','error'=>'확인 필요','disconnected'=>'연결 해제'][$connection->status] ?? $connection->status }}</span>@if($connection->status !== 'disconnected')<button class="btn sync" data-id="{{ $connection->id }}">↻ 지금 동기화</button><button class="btn danger disconnect" data-id="{{ $connection->id }}">연결 해제</button>@else<a class="btn primary" href="{{ route('email-ai.microsoft.connect') }}" target="_top">Outlook 다시 연결</a>@endif</section>
 @empty
