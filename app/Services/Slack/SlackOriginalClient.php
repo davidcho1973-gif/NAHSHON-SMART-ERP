@@ -196,7 +196,7 @@ class SlackOriginalClient
 
     private function api(string $method, array $query = []): array
     {
-        $bytes = $this->read(self::API.$method, $query, 2 * 1024 * 1024);
+        $bytes = $this->read(self::API.$method, $query, 2 * 1024 * 1024, identityCheck: $method === 'auth.test');
         try {
             $payload = json_decode($bytes, true, 128, JSON_THROW_ON_ERROR);
         } catch (Throwable) {
@@ -209,14 +209,16 @@ class SlackOriginalClient
         return $payload;
     }
 
-    private function read(string $url, array $query, int $maxBytes): string
+    private function read(string $url, array $query, int $maxBytes, bool $identityCheck = false): string
     {
         $stream = null;
         try {
             $request = Http::withToken((string) config('slack-intake.user_token'))->acceptJson()
                 ->withoutRedirecting()->connectTimeout(10)->timeout(60)->withOptions(['stream' => true]);
-            // An empty explicit query would discard Slack's own download query string.
-            $response = $query === [] ? $request->get($url) : $request->get($url, $query);
+            // Slack documents auth.test as POST; it checks identity without changing Slack data.
+            // An empty explicit GET query would discard Slack's own download query string.
+            $response = $identityCheck ? $request->asForm()->post($url, [])
+                : ($query === [] ? $request->get($url) : $request->get($url, $query));
             if ($response->status() === 429) {
                 throw new RuntimeException('rate_limited');
             }

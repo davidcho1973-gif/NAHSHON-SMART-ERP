@@ -71,4 +71,4 @@ php artisan slack:archive-thread 1796397408.000001 --connection=12 --retry-store
 
 실제 지정 자료 1건의 저장 증명 후, 소유자에게 보관 결과를 보여주는 ERP 화면과 별도 Slack OAuth 설치/갱신을 연결한다. 이어서 서명 검증·재전송 중복 방지·변경/삭제 이벤트·누락 보완을 갖춘 자동 증분 수신을 구현한다. 분석·일일공정보고·회계 초안 연결은 사용자 재개 지시 후 기존 서비스를 재사용한다.
 
-API 근거: [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/), [파일 객체와 비공개 다운로드](https://docs.slack.dev/reference/objects/file-object/).
+API 근거: [auth.test의 POST 신원 확인](https://docs.slack.dev/reference/methods/auth.test/), [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/), [파일 객체와 비공개 다운로드](https://docs.slack.dev/reference/objects/file-object/).

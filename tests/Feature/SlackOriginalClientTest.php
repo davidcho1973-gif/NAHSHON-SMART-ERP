@@ -162,6 +162,7 @@ class SlackOriginalClientTest extends TestCase
         $this->assertSame(self::ANCHOR, $replies[0]['data']['ts']);
         $this->assertSame(100, (int) $replies[0]['data']['limit']);
         foreach ($this->calls as $call) {
+            $this->assertSame(str_ends_with($call['url'], '/auth.test') ? 'POST' : 'GET', $call['method']);
             $this->assertSame(['Bearer '.self::TOKEN], $call['authorization']);
             $this->assertStringNotContainsString(self::TOKEN, $call['url']);
             $this->assertArrayNotHasKey('token', $call['data']);

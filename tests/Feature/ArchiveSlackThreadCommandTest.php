@@ -289,7 +289,9 @@ class ArchiveSlackThreadCommandTest extends TestCase
             && $request['channel'] === 'DTEST' && $request['ts'] === self::ANCHOR);
         Http::assertSent(fn ($request) => $request->url() === $reference['url_private_download']
             && $request->hasHeader('Authorization', 'Bearer xoxp-synthetic-user-token'));
-        Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'https://slack.com/') && $request->method() !== 'GET');
+        Http::assertSent(fn ($request) => $request->url() === 'https://slack.com/api/auth.test' && $request->method() === 'POST');
+        Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'https://slack.com/')
+            && $request->url() !== 'https://slack.com/api/auth.test' && $request->method() !== 'GET');
         $this->assertNoBusinessWrites();
     }
 
