@@ -23,21 +23,24 @@
 
 ## 현재 연결 구조
 
+2026-12-05 개인 OneDrive 실제 검증: PR #301의 `c553cb0`가 나손에 배포된 뒤 본인 계정 인증과 비공개 폴더 선택을 완료했다. 지정 Ashley DM의 첨부 PDF 1개(366,799바이트)와 대화 원문 1개(626바이트)를 실제 보관했다. Slack에서 다시 읽은 첨부·ERP 원본·OneDrive 다운로드의 바이트 수와 SHA-256이 일치했고, 대화 원문의 메시지·작성자·파일 참조도 원본과 대조했다. 반복 보관에서도 기존 2개 기록과 원격 파일 ID를 유지했으며 OneDrive에서 PDF 열람을 확인했다. 이는 지정 자료의 완료 증거이며 Slack 전체 자동 수집이나 분석 완료를 뜻하지 않는다.
+
 | 흐름 | 구현 근거 | 현재 검증 범위와 남은 일 |
 | --- | --- | --- |
 | 연결된 Outlook → 개인 문서 분석 | `routes/console.php`의 5분 동기화, `EmailMessageIngestor`, `mail-intake` 큐 | 자동 접수·분석 코드와 한 Microsoft 연결의 최근 동기화 성공을 확인했다. 각 원본의 실제 분석·OneDrive 보관 결과는 별도 검증 대상이다. 분석되어도 개인 자료는 자동으로 회사에 공개되지 않는다. |
 | 자체채팅 → OneDrive → 분석 | `ChatAttachmentService`, `ArchiveChatAttachmentJob`, `ChatDriveArchive` | 보관 대상이 연결된 공개 업무방은 수신 원본의 OneDrive 저장본을 검증한 뒤 분석한다. 모의 Graph 회귀검사와 실제 파일 업로드 증거를 구분한다. |
 | 새 현장 → 방·보관 폴더 준비 | `SiteChatWorkspaceObserver`, `ProvisionSiteChatWorkspaceJob` | 기준 버전에 구현·배포됨. 실제 Microsoft 폴더 준비와 파일 저장 검증은 별도 확인 대상이다. |
-| 개인 Microsoft 계정의 OneDrive | `MicrosoftFileConnection`, `MicrosoftFileClient`, `PersonalDriveController`, `PersonalOneDriveArchive` | 별도 개인 계정 인증·비공개 폴더 선택·본인 이메일 원본의 명시적 개별 보관을 구현했다. 메일/채팅/개인 보관의 바이트 검증은 `OneDriveVerifiedStorage`를 공유한다. 배포 여부는 해당 PR/main 검사로 확인하며 실제 개인 로그인·파일 저장은 아직 미검증이다. [설정과 검증 절차](personal-onedrive.md). |
-| Slack → 원본 보관·ERP | `SlackOriginalClient`, `SlackThreadArchive`, `slack:archive-thread` | 지정 본인·상대 DM의 메시지 1개와 답글·첨부를 개인 OneDrive에 보관하는 명시적 검증 단위를 구현했다. 기본 비활성·운영 설정 미적용·실제 자료 미검증. 배포 여부는 해당 PR/main 검사로 확인한다. 자동 수신·과거자료 증분 수집·ERP 화면·분석은 후속 단계다. [범위와 설정 절차](slack-original-archive.md). |
+| 개인 Microsoft 계정의 OneDrive | `MicrosoftFileConnection`, `MicrosoftFileClient`, `PersonalDriveController`, `PersonalOneDriveArchive` | 별도 개인 계정 인증·비공개 폴더 선택과 지정 Slack 자료의 실제 저장·재다운로드 대조·본인 열람을 확인했다. 기존 회사 Outlook·보관 대상은 유지했다. 메일/채팅/개인 보관의 바이트 검증은 `OneDriveVerifiedStorage`를 공유한다. [설정과 검증 절차](personal-onedrive.md). |
+| Slack → 원본 보관·ERP | `SlackOriginalClient`, `SlackThreadArchive`, `slack:archive-thread`, `SlackArchiveHistory` | 지정 Ashley DM 자료의 실제 보관·중복 방지까지 검증했다. `/personal-drive`에 기존 검증 기록을 본인만 조회하는 화면을 추가했다. 화면의 배포·운영 확인은 해당 PR에서 추적한다. 자동 수신·과거자료 증분 수집·분석은 후속 단계다. [범위와 설정 절차](slack-original-archive.md). |
 | 대화·사진 → 일일공정보고 | `DailyClosingReport`, `DailyFieldReportService`, `DailyTradeReport`, `TradeReportReflector` | 기존 현장·날짜별 보고서를 재사용한다. Slack 작업일·근거 전달 및 제출 후 수정 검증은 추가 구현 대상이다. |
 
 ## 우선 개발 목록
 
 | 순서 | 대상과 원인 | 다음 실행 단위 | 완료 증거 |
 | --- | --- | --- | --- |
-| 1 | 개인 OneDrive: 코드와 실제 계정 연결의 완료 상태를 구분해야 함 | 별도 Microsoft 개인 앱 설정, 본인 로그인·폴더 선택 후 지정 시험 원본 1건 검증. 기존 회사 Outlook·보관 대상은 그대로 유지한다. | 개인 계정 인증, 선택한 폴더의 실제 파일 ID, 원본/저장본 SHA-256 일치, 본인 열람. |
-| 2 | Slack 수신: 지정 대화 보관의 실제 검증과 자동 수집이 남음 | 전용 사용자 권한과 개인 OneDrive 연결 후 명시한 메시지로 원본·저장본 검증. 이를 바탕으로 OAuth·결과 화면·이벤트/증분 수신을 연결한다. 별도 알림 발송 PR은 수신 구현으로 계산하지 않는다. 분석 연동은 계속 보류한다. | 실제 메시지·파일 ID, 개인 저장본 해시 일치, 재시도 중복 0건. 자동 이벤트 수신은 별도 완료 증거. |
+| 완료 | 개인 OneDrive 최초 실제 보관 | 개인 Microsoft 앱과 본인 로그인, 비공개 폴더, 지정 Ashley 자료의 저장·대조·열람을 완료했다. | PR #301 운영 `c553cb0`, 실제 원본 2개 367,425바이트, 재다운로드 해시 일치, 재시도 중복 0건. |
+| 1 | Slack 결과 조회: 보관 기록이 이메일 선택 화면에서 보이지 않음 | 기존 보관 기록을 재사용해 본인만 원본명·검증 시각·저장본 링크를 확인한다. 페이지 조회는 외부 API·새 보관·분석을 실행하지 않는다. | 소유자 격리·안전한 링크·표시 범위 검사와 실제 보관 2개 조회. 배포 결과는 해당 PR에 기록한다. |
+| 2 | Slack 수신: 지정 범위의 자동 증분 수집이 남음 | 실제 검증한 읽기 전용 연결을 바탕으로 유한 증분 수신과 OAuth 갱신·설치 흐름을 연결한다. 별도 알림 발송 PR은 수신 구현으로 계산하지 않는다. 분석 연동은 계속 보류한다. | 새 메시지의 실제 자동 보관·해시 확인·중복 0건·범위 밖 수집 없음. |
 | 3 | 원본 범위: 이메일 접수가 일부 형식을 건너뜀 | 분석 지원 여부와 원본 보관 여부를 분리할 설계·범위 확인. 전체 과거 자료 이관으로 자동 확대하지 않는다. | DWG/ZIP 등 분석 불가 파일의 원본 저장 상태가 명확함. |
 | 보류 | 문서 처리 상태와 과거 큐 | 의도적으로 중지된 일반 워커와 과거 동기화 148건·분석 3건을 보존한다. | 기존 151건 일괄 실행·삭제·재시도 없음. |
 | 보류 | 대화·사진 분석 → 일일공정보고·회계 초안 | 분석 재개 시 실제 작업일·현장·공종·출처 근거와 기존 계정·결제자 확인 정책을 재사용한다. | 지연 사진·여러 담당자·제출 후 수정·사람이 검토한 값 보존 회귀검사. |

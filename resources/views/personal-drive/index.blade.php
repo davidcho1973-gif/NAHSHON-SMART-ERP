@@ -8,6 +8,9 @@
     <style>
         *{box-sizing:border-box}.personal-drive{max-width:880px;margin:auto;padding:24px;color:#172b47;font:15px/1.6 system-ui,sans-serif}.personal-drive h1{font-size:26px;margin:12px 0}.personal-drive h2{font-size:19px}.personal-drive section{background:white;border:1px solid #dce5ef;border-radius:14px;padding:20px;margin:16px 0}.personal-drive button,.personal-drive select{font:inherit;min-height:44px;padding:9px 14px;border:1px solid #cbd8e6;border-radius:9px;background:white;color:#163b61;max-width:100%}.personal-drive button{cursor:pointer}.personal-drive button:disabled{opacity:.5;cursor:default}.personal-drive .primary{background:#176bd1;color:white;border-color:#176bd1}.drive-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.drive-actions form{margin:0}.folder-list{display:grid;gap:8px;margin:12px 0}.folder-list button{text-align:left;overflow-wrap:anywhere}.drive-document{border-top:1px solid #e5ebf2;padding:16px 0;display:grid;grid-template-columns:1fr auto;gap:8px;align-items:start}.drive-document h3{font-size:15px;margin:0;overflow-wrap:anywhere}.drive-document p{margin:5px 0;color:#5e7085;font-size:13px;overflow-wrap:anywhere}.drive-status{min-height:24px;overflow-wrap:anywhere}.drive-note{color:#5e7085;font-size:13px}.drive-document a{color:#165db2}@media(max-width:540px){.personal-drive{padding:12px}.personal-drive section{padding:15px}.drive-document{grid-template-columns:1fr}.drive-document button{justify-self:start}}
     </style>
+    <style>
+        .slack-archive{border-top:1px solid #e5ebf2;padding:14px 0}.slack-archive summary{cursor:pointer;overflow-wrap:anywhere}.slack-archive summary strong{display:inline}.slack-archive-summary{display:block;color:#5e7085;font-size:13px;margin:5px 0}.slack-archive .drive-document:last-child{padding-bottom:0}.slack-archive .drive-document a{display:inline-block;min-height:44px;padding:9px 0}.slack-archive-state{font-weight:600;color:#245448}.slack-archive-state.needs-check{color:#8a4b12}
+    </style>
 </head>
 <body class="field-app">
 <main class="personal-drive" id="personal-drive" data-configured="{{ $configured ? '1' : '0' }}">
@@ -17,6 +20,7 @@
     <p class="drive-note">{{ __('이 화면에서는 원본 보관만 실행합니다. 저장한 파일을 다시 내려받아 원본과 일치하는지 확인합니다.') }}</p>
     @if(session('personal_drive_notice'))<p role="status">{{ session('personal_drive_notice') }}</p>@endif
     @if(session('personal_drive_error'))<p role="alert">{{ session('personal_drive_error') }}</p>@endif
+    @include('personal-drive.slack-history')
     <section aria-labelledby="connection-heading">
         <h2 id="connection-heading">{{ __('1. 개인 계정 연결') }}</h2>
         @unless($configured)<p role="status">{{ __('개인 OneDrive용 Microsoft 앱 연결 설정이 필요합니다. 설정이 준비되면 아래에서 본인 계정으로 로그인할 수 있습니다.') }}</p>@endunless
@@ -44,7 +48,7 @@
     </section>
     <section aria-labelledby="documents-heading">
         <h2 id="documents-heading">{{ __('3. 보관할 이메일 원본 선택') }}</h2>
-        <p class="drive-note">{{ __('본인 소유의 비공개 이메일 원본 중 최근 50개를 표시합니다. 이 단계에는 Slack 첨부파일이 아직 포함되지 않습니다.') }}</p>
+        <p class="drive-note">{{ __('본인 소유의 비공개 이메일 원본 중 최근 50개를 표시합니다. Slack 보관 결과는 위의 보관 기록에서 확인할 수 있습니다.') }}</p>
         @forelse($documents as $document)
             @php($archive = app(\App\Services\Storage\PersonalOneDriveArchive::class)->publicStatus($document))
             <article class="drive-document" data-document="{{ $document->id }}" data-archive-status="{{ $archive['status'] ?? '' }}" data-archive-connection="{{ $archive['connection_id'] ?? '' }}">
