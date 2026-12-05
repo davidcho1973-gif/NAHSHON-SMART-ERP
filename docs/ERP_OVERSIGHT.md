@@ -31,7 +31,7 @@
 | 자체채팅 → OneDrive → 분석 | `ChatAttachmentService`, `ArchiveChatAttachmentJob`, `ChatDriveArchive` | 보관 대상이 연결된 공개 업무방은 수신 원본의 OneDrive 저장본을 검증한 뒤 분석한다. 모의 Graph 회귀검사와 실제 파일 업로드 증거를 구분한다. |
 | 새 현장 → 방·보관 폴더 준비 | `SiteChatWorkspaceObserver`, `ProvisionSiteChatWorkspaceJob` | 기준 버전에 구현·배포됨. 실제 Microsoft 폴더 준비와 파일 저장 검증은 별도 확인 대상이다. |
 | 개인 Microsoft 계정의 OneDrive | `MicrosoftFileConnection`, `MicrosoftFileClient`, `PersonalDriveController`, `PersonalOneDriveArchive` | 별도 개인 계정 인증·비공개 폴더 선택과 지정 Slack 자료의 실제 저장·재다운로드 대조·본인 열람을 확인했다. 기존 회사 Outlook·보관 대상은 유지했다. 메일/채팅/개인 보관의 바이트 검증은 `OneDriveVerifiedStorage`를 공유한다. [설정과 검증 절차](personal-onedrive.md). |
-| Slack → 원본 보관·ERP | `SlackOriginalClient`, `SlackThreadArchive`, `slack:archive-thread`, `SlackArchiveHistory` | 지정 Ashley DM 자료의 실제 보관·중복 방지까지 검증했다. `/personal-drive`에 기존 검증 기록을 본인만 조회하는 화면을 추가했다. 화면의 배포·운영 확인은 해당 PR에서 추적한다. 자동 수신·과거자료 증분 수집·분석은 후속 단계다. [범위와 설정 절차](slack-original-archive.md). |
+| Slack → 원본 보관·ERP | `SlackOriginalClient`, `SlackThreadArchive`, `slack:archive-thread`, `SlackArchiveHistory` | PR #301/#302에서 지정 Ashley 자료 실제 보관·중복 방지·본인 결과 화면을 확인했다. PR #303은 명시한 구간의 원문 위치 조회까지 배포·실제 검증했으며 병합 후 검사도 통과했다. 기본 파일 캐시와 별개로 보관 공유 잠금을 사용하도록 보완한다. 자동 수신·과거자료 증분 수집·분석은 후속 단계다. [범위와 설정 절차](slack-original-archive.md). |
 | 대화·사진 → 일일공정보고 | `DailyClosingReport`, `DailyFieldReportService`, `DailyTradeReport`, `TradeReportReflector` | 기존 현장·날짜별 보고서를 재사용한다. Slack 작업일·근거 전달 및 제출 후 수정 검증은 추가 구현 대상이다. |
 
 ## 우선 개발 목록
@@ -39,7 +39,7 @@
 | 순서 | 대상과 원인 | 다음 실행 단위 | 완료 증거 |
 | --- | --- | --- | --- |
 | 완료 | 개인 OneDrive 최초 실제 보관 | 개인 Microsoft 앱과 본인 로그인, 비공개 폴더, 지정 Ashley 자료의 저장·대조·열람을 완료했다. | PR #301 운영 `c553cb0`, 실제 원본 2개 367,425바이트, 재다운로드 해시 일치, 재시도 중복 0건. |
-| 1 | Slack 결과 조회: 보관 기록이 이메일 선택 화면에서 보이지 않음 | 기존 보관 기록을 재사용해 본인만 원본명·검증 시각·저장본 링크를 확인한다. 페이지 조회는 외부 API·새 보관·분석을 실행하지 않는다. | 소유자 격리·안전한 링크·표시 범위 검사와 실제 보관 2개 조회. 배포 결과는 해당 PR에 기록한다. |
+| 완료 | Slack 결과 조회: 보관 기록이 이메일 선택 화면에서 보이지 않음 | PR #302로 기존 보관 기록을 재사용해 본인만 원본명·검증 시각·저장본 링크를 확인한다. 페이지 조회는 외부 API·새 보관·분석을 실행하지 않는다. | 소유자 격리·안전한 링크·표시 범위 검사, 실제 본인 화면의 보관 2개 조회와 PDF 열람을 완료했다. |
 | 2 | Slack 수신: 지정 범위의 자동 증분 수집이 남음 | `slack:inspect-window`와 `historyWindow`로 고정 DM의 명시한 구간을 완전히 읽는 탐색 단위를 추가했다. 본문/파일 저장·커서 전진·반복 실행은 아직 하지 않는다. 다음은 영속 진행 위치·고정 목적지·유한 보관 작업·과거 스레드 재확인을 연결하는 단계다. 다른 DM도 전달하는 사용자 이벤트 구독은 사용하지 않는다. | 구간 탐색 실제 조회와 자동 보관 증거는 구분한다. 최종 기준은 새 메시지 실제 자동 보관·해시 확인·중복 0건·범위 밖 수집 없음이다. |
 | 3 | 원본 범위: 이메일 접수가 일부 형식을 건너뜀 | 분석 지원 여부와 원본 보관 여부를 분리할 설계·범위 확인. 전체 과거 자료 이관으로 자동 확대하지 않는다. | DWG/ZIP 등 분석 불가 파일의 원본 저장 상태가 명확함. |
 | 보류 | 문서 처리 상태와 과거 큐 | 의도적으로 중지된 일반 워커와 과거 동기화 148건·분석 3건을 보존한다. | 기존 151건 일괄 실행·삭제·재시도 없음. |
