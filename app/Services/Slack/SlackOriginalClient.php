@@ -13,6 +13,8 @@ class SlackOriginalClient
 
     private const API = 'https://slack.com/api/';
 
+    private const HISTORY_FAILURE = '지정한 Slack 대화의 시간 구간을 완전히 확인하지 못했습니다. 범위·연결·페이지 상태를 확인한 뒤 다시 시도해 주세요.';
+
     private array $allowedFileIds = [];
 
     public function configured(): bool
@@ -42,19 +44,7 @@ class SlackOriginalClient
         if ($channel !== config('slack-intake.channel_id') || ! $this->timestamp($anchor)) {
             throw new RuntimeException('허용된 Slack 대화와 원문 시각을 확인해 주세요.');
         }
-        $identity = $this->api('auth.test');
-        if (($identity['team_id'] ?? null) !== config('slack-intake.team_id')
-            || ($identity['user_id'] ?? null) !== config('slack-intake.user_id')
-            || ! empty($identity['bot_id'])) {
-            throw new RuntimeException('지정된 본인의 Slack 사용자 연결이 아닙니다.');
-        }
-        $conversation = $this->api('conversations.info', ['channel' => $channel, 'include_num_members' => 'true'])['channel'] ?? null;
-        if (! is_array($conversation) || ($conversation['id'] ?? null) !== $channel
-            || ($conversation['is_im'] ?? null) !== true || ! empty($conversation['is_mpim'])
-            || ($conversation['user'] ?? null) !== config('slack-intake.peer_user_id')
-            || (isset($conversation['num_members']) && $conversation['num_members'] !== 2)) {
-            throw new RuntimeException('지정된 상대와의 일대일 Slack 대화만 보관할 수 있습니다.');
-        }
+        $this->assertIdentity($channel);
 
         $messages = [];
         $seen = [];
@@ -139,6 +129,143 @@ class SlackOriginalClient
         $this->allowedFileIds = $allowed;
 
         return $messages;
+    }
+
+    /** Discover roots in one complete bounded window; never grants file access or saves a cursor. */
+    public function historyWindow(string $channel, string $oldest, string $latest): array
+    {
+        $enteredAtMicros = (int) now()->format('Uu');
+        $this->allowedFileIds = [];
+        $this->assertConfigured();
+        if ($channel !== config('slack-intake.channel_id') || ! $this->timestamp($oldest) || ! $this->timestamp($latest)) {
+            throw new RuntimeException(self::HISTORY_FAILURE);
+        }
+        $oldestMicros = (int) str_replace('.', '', $oldest);
+        $latestMicros = (int) str_replace('.', '', $latest);
+        if ($oldestMicros >= $latestMicros || $latestMicros - $oldestMicros > 7 * 86400 * 1000000
+            || $latestMicros > $enteredAtMicros) {
+            throw new RuntimeException(self::HISTORY_FAILURE);
+        }
+        $this->assertIdentity($channel);
+
+        $seen = [];
+        $cursors = [];
+        $pageFingerprints = [];
+        $cursor = null;
+        $lastTs = null;
+        $pageNumber = 0;
+        do {
+            if (++$pageNumber > 10) {
+                throw new RuntimeException(self::HISTORY_FAILURE);
+            }
+            $query = ['channel' => $channel, 'oldest' => $oldest, 'latest' => $latest, 'inclusive' => 'true', 'limit' => 100];
+            if ($cursor !== null) {
+                $query['cursor'] = $cursor;
+            }
+            $page = $this->api('conversations.history', $query);
+            if ((array_key_exists('is_limited', $page) && $page['is_limited'] !== false)
+                || (array_key_exists('has_more', $page) && ! is_bool($page['has_more']))
+                || ! isset($page['messages']) || ! is_array($page['messages']) || ! array_is_list($page['messages'])
+                || (array_key_exists('response_metadata', $page) && (! is_array($page['response_metadata'])
+                    || ($page['response_metadata'] !== [] && array_is_list($page['response_metadata']))))) {
+                throw new RuntimeException(self::HISTORY_FAILURE);
+            }
+            $fingerprint = $this->historyFingerprint($page['messages']);
+            if ($page['messages'] !== [] && isset($pageFingerprints[$fingerprint])) {
+                throw new RuntimeException(self::HISTORY_FAILURE);
+            }
+            $pageFingerprints[$fingerprint] = true;
+            foreach ($page['messages'] as $index => $message) {
+                $ts = is_array($message) ? ($message['ts'] ?? null) : null;
+                if (! is_array($message) || ($message['type'] ?? null) !== 'message' || ! $this->timestamp($ts)
+                    || strcmp($ts, $oldest) < 0 || strcmp($ts, $latest) > 0
+                    || (array_key_exists('channel', $message) && $message['channel'] !== $channel)
+                    || (array_key_exists('thread_ts', $message) && $message['thread_ts'] !== $ts)
+                    || ! in_array($message['user'] ?? null, [config('slack-intake.user_id'), config('slack-intake.peer_user_id')], true)
+                    || array_key_exists('bot_id', $message) || array_key_exists('bot_profile', $message)
+                    || ($message['subtype'] ?? null) === 'bot_message'
+                    || ($lastTs !== null && strcmp($ts, $lastTs) > 0)) {
+                    throw new RuntimeException(self::HISTORY_FAILURE);
+                }
+                $messageFingerprint = $this->historyFingerprint($message);
+                if (isset($seen[$ts])) {
+                    if ($index !== 0 || $pageNumber === 1 || $lastTs !== $ts || $seen[$ts] !== $messageFingerprint) {
+                        throw new RuntimeException(self::HISTORY_FAILURE);
+                    }
+                } else {
+                    $seen[$ts] = $messageFingerprint;
+                    if (count($seen) > 100) {
+                        throw new RuntimeException(self::HISTORY_FAILURE);
+                    }
+                }
+                $lastTs = $ts;
+            }
+            $metadata = $page['response_metadata'] ?? [];
+            $next = array_key_exists('next_cursor', $metadata) ? $metadata['next_cursor'] : '';
+            if (! is_string($next) || strlen($next) > 2048 || preg_match('/[\x00-\x20\x7f]/', $next)) {
+                throw new RuntimeException(self::HISTORY_FAILURE);
+            }
+            if ($next === '') {
+                if (($page['has_more'] ?? false)
+                    || (($page['has_more'] ?? null) !== false && ! array_key_exists('next_cursor', $metadata))) {
+                    throw new RuntimeException(self::HISTORY_FAILURE);
+                }
+                $cursor = null;
+            } else {
+                if (isset($cursors[$next])) {
+                    throw new RuntimeException(self::HISTORY_FAILURE);
+                }
+                $cursors[$next] = true;
+                $cursor = $next;
+            }
+        } while ($cursor !== null);
+
+        $anchors = array_keys($seen);
+        sort($anchors, SORT_STRING);
+
+        return ['oldest' => $oldest, 'latest' => $latest, 'complete' => true,
+            'message_count' => count($anchors), 'anchors' => $anchors];
+    }
+
+    private function historyFingerprint(array $value): string
+    {
+        try {
+            return hash('sha256', json_encode(self::normalizeHistory($value), JSON_THROW_ON_ERROR));
+        } catch (Throwable) {
+            throw new RuntimeException(self::HISTORY_FAILURE);
+        }
+    }
+
+    private static function normalizeHistory(array $values): array
+    {
+        // A self-capturing bound closure would retain this client until cyclic GC.
+        if (! array_is_list($values)) {
+            ksort($values, SORT_STRING);
+        }
+        foreach ($values as $key => $item) {
+            if (is_array($item)) {
+                $values[$key] = self::normalizeHistory($item);
+            }
+        }
+
+        return $values;
+    }
+
+    private function assertIdentity(string $channel): void
+    {
+        $identity = $this->api('auth.test');
+        if (($identity['team_id'] ?? null) !== config('slack-intake.team_id')
+            || ($identity['user_id'] ?? null) !== config('slack-intake.user_id')
+            || ! empty($identity['bot_id'])) {
+            throw new RuntimeException('지정된 본인의 Slack 사용자 연결이 아닙니다.');
+        }
+        $conversation = $this->api('conversations.info', ['channel' => $channel, 'include_num_members' => 'true'])['channel'] ?? null;
+        if (! is_array($conversation) || ($conversation['id'] ?? null) !== $channel
+            || ($conversation['is_im'] ?? null) !== true || ! empty($conversation['is_mpim'])
+            || ($conversation['user'] ?? null) !== config('slack-intake.peer_user_id')
+            || (isset($conversation['num_members']) && $conversation['num_members'] !== 2)) {
+            throw new RuntimeException('지정된 상대와의 일대일 Slack 대화만 보관할 수 있습니다.');
+        }
     }
 
     /** Only file IDs in this instance's successfully validated thread may be read. */

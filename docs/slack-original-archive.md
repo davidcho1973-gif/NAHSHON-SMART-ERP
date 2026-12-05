@@ -1,6 +1,6 @@
 # Slack 원본 보관의 첫 검증 단위
 
-`slack:archive-thread`는 서버에 지정한 **본인과 상대방의 일대일 DM에서 명시한 메시지 한 개와 그 답글·첨부**를 본인의 개인 OneDrive에 보관한다. 기본값은 비활성이다. 전체 Slack의 과거 자료 이관, 실시간 이벤트 수신, 자동 반복 수집, ERP 화면, 문서 AI 분석은 이 단위에 포함되지 않는다.
+`slack:archive-thread`는 서버에 지정한 **본인과 상대방의 일대일 DM에서 명시한 메시지 한 개와 그 답글·첨부**를 본인의 개인 OneDrive에 보관한다. 기본값은 비활성이다. 보관 결과는 `/personal-drive`에서 본인만 확인한다. 전체 Slack의 과거 자료 이관, 실시간 이벤트 수신, 자동 반복 수집, 문서 AI 분석은 아직 연결되지 않았다.
 
 목적은 Ashley와 주고받은 업무 자료로 원본 수신부터 개인 저장본 검증까지 확인할 수 있는 경로를 먼저 만드는 것이다. 출처·원본 바이트·보관 증명만 기록하며 기존 업무·채팅·문서 원장을 만들거나 복제하지 않는다. 실제 업무 검증이 끝나기 전에는 “Slack 연동 완료” 또는 “모든 파일 이전 완료”라고 표시하지 않는다.
 
@@ -69,6 +69,18 @@ php artisan slack:archive-thread 1796397408.000001 --connection=12 --retry-store
 
 ## 후속 단계
 
-실제 지정 자료 1건의 저장 증명 후, 소유자에게 보관 결과를 보여주는 ERP 화면과 별도 Slack OAuth 설치/갱신을 연결한다. 이어서 서명 검증·재전송 중복 방지·변경/삭제 이벤트·누락 보완을 갖춘 자동 증분 수신을 구현한다. 분석·일일공정보고·회계 초안 연결은 사용자 재개 지시 후 기존 서비스를 재사용한다.
+개인 OneDrive 실제 원본 저장·해시 대조와 `/personal-drive`의 본인 보관 기록 조회는 PR #301/#302에서 확인했다. 다음은 아래의 제한된 원문 탐색을 영속 진행 위치와 유한 보관 작업에 연결하는 단계다. 초기 지정 범위는 Ashley와의 확인된 DM 한 개이며, 다른 DM을 검색하거나 수신하지 않는다. 별도 Slack OAuth 설치/갱신과 과거 스레드의 답글·수정 재확인도 필요하다. 분석·일일공정보고·회계 초안 연결은 사용자 재개 지시 후 기존 서비스를 재사용한다.
+
+## 제한된 원문 탐색
+
+`slack:inspect-window <oldest> <latest>`는 고정 DM에서 **명시한 양 끝 시각을 포함한 구간**을 읽는다. 시각은 Slack의 10자리 초와 6자리 소수 형식이며 조회 기간은 최대 7일이다. 상한은 조회를 시작한 서버 시각보다 미래일 수 없다. 활성 ERP 소유자와 기존 전용 Slack 읽기 연결이 필요하며 개인 OneDrive 로그인이나 파일 쓰기는 이 조회에 사용하지 않는다.
+
+`SlackOriginalClient::historyWindow`는 `auth.test`·`conversations.info`의 동일한 신원/DM 검증 뒤 `conversations.history`를 호출한다. 모든 페이지를 확인해야 `complete=true`와 시간순 원문 시각 목록을 반환한다. 최대 100개 고유 원문·10페이지 한도, 제한 응답, 누락된 다음 페이지, 반복/충돌, 범위 밖 메시지, 다른 작성자와 잘못 연결된 답글은 실패로 처리한다. 구간을 완전히 읽기 전에 최신 시각으로 진행 위치를 옮기면 중간 원문을 누락할 수 있으므로 부분 성공 결과는 내보내지 않는다.
+
+출력은 구간·개수·원문 식별자뿐이며 본문·첨부 URL·토큰을 출력하지 않는다. `originals_saved=false`, `cursor_advanced=false`를 명시한다. **이 명령의 성공은 조회 성공이며 자동 보관·전체 대화 백업 완료가 아니다.** 원본 보관은 기존 `slack:archive-thread`의 별도 검증 경로다. 탐색에서 얻은 파일 ID는 다운로드 허가로 사용하지 않는다.
+
+이 reader는 자동 수신의 전제만 구현한다. 신규 원문용 진행 위치와 기존 원문 재확인 회전을 구분하고, 최초 목적지를 접수 경계에서 고정하며, 작업 등록과 진행 기록의 원자성·시간 초과 뒤 잠금 복구를 검증한 다음 반복 작업에 연결한다. 조회 전에 삭제된 메시지와 첨부의 복구까지 보장할 수는 없다. 사용자 `message.im` 구독은 다른 DM 본문도 전달할 수 있어 현재 승인 범위에서는 활성화하지 않는다.
+
+조회 근거: [conversations.history의 시간 범위·페이지 처리](https://docs.slack.dev/reference/methods/conversations.history/), [Events API의 사용자 가시 범위](https://docs.slack.dev/apis/events-api/), [내부 앱의 API 제한](https://docs.slack.dev/changelog/2025/05/29/rate-limit-changes-for-non-marketplace-apps/).
 
 API 근거: [auth.test의 POST 신원 확인](https://docs.slack.dev/reference/methods/auth.test/), [conversations.info](https://docs.slack.dev/reference/methods/conversations.info/), [conversations.replies](https://docs.slack.dev/reference/methods/conversations.replies/), [파일 객체와 비공개 다운로드](https://docs.slack.dev/reference/objects/file-object/).
