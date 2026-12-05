@@ -88,6 +88,49 @@ class GeminiProductResearchTest extends TestCase
         $this->assertDatabaseCount('purchase_request_orders', 0);
     }
 
+    public function test_redirected_links_use_successful_retrieval_metadata_and_preserve_the_input(): void
+    {
+        config(['services.gemini.api_key' => 'test']);
+        Http::preventStrayRequests();
+        $destinations = ['https://example.com/products/new-name/ABC', 'https://manufacturer.example/products/ABC'];
+        $sequence = Http::fakeSequence();
+        foreach ($destinations as $destination) {
+            $sequence->push($this->response('Maker ABC 3/4 inch', ['urlContextMetadata' => ['urlMetadata' => [
+                ['retrievedUrl' => $destination, 'urlRetrievalStatus' => 'URL_RETRIEVAL_STATUS_SUCCESS'],
+            ]]]))->push($this->response('{"candidates":[{"product":"Coupling","model_number":"ABC","specification":"3/4 inch","source_index":0,"url":"https://invented.example/fake"}]}'));
+        }
+        foreach ($destinations as $destination) {
+            $result = app(PurchaseDraftAnalyzer::class)->analyze(new AiJob(['params' => [
+                'mode' => 'link', 'text' => 'Read this product', 'product_url' => 'https://example.com/old-product',
+            ]]));
+            $this->assertSame($destination, $result['sources'][0]['url']);
+            $this->assertSame('https://example.com/old-product', $result['sources'][0]['requested_url']);
+            $this->assertSame($destination, $result['candidates'][0]['url']);
+            $this->assertSame('ABC', $result['candidates'][0]['model_number']);
+            $this->assertSame('3/4 inch', $result['candidates'][0]['specification']);
+            $this->assertTrue($result['draft']);
+        }
+        $this->assertDatabaseCount('purchase_requests', 0);
+        $this->assertDatabaseCount('purchase_request_orders', 0);
+    }
+
+    public function test_failed_or_non_public_redirect_metadata_never_creates_product_candidates(): void
+    {
+        config(['services.gemini.api_key' => 'test']);
+        Http::preventStrayRequests();
+        $metadata = [];
+        foreach (['http://127.0.0.1/p', 'http://10.0.0.1/p', 'https://service.internal/p', 'https://user:pass@example.com/p', 'javascript:alert(1)', '', null, ['invalid']] as $url) {
+            $metadata[] = ['retrievedUrl' => $url, 'urlRetrievalStatus' => 'URL_RETRIEVAL_STATUS_SUCCESS'];
+        }
+        $metadata[] = ['retrievedUrl' => 'https://manufacturer.example/product', 'urlRetrievalStatus' => 'URL_RETRIEVAL_STATUS_ERROR'];
+        Http::fakeSequence()->push($this->response('Invented product https://manufacturer.example/product', ['urlContextMetadata' => ['urlMetadata' => $metadata]]));
+        $result = app(GeminiProductResearch::class)->research('', 'https://example.com/old-product');
+        $this->assertSame([], $result['sources']);
+        $this->assertSame([], $result['candidates']);
+        $this->assertNotEmpty($result['notice']);
+        Http::assertSentCount(1);
+    }
+
     public function test_link_intake_validates_public_url_and_idempotency_includes_url(): void
     {
         Queue::fake();

@@ -43,6 +43,8 @@ for key in sys.argv[1].split("."):
         break
 if isinstance(node, bool):
     print("true" if node else "false")
+elif isinstance(node, list):
+    print(", ".join(str(item) for item in node))
 elif node is not None:
     print(node)
 ' "$1" 2>/dev/null || true
@@ -142,22 +144,24 @@ q_pending=$(json queue.pending)
 q_oldest=$(json queue.oldest_pending_minutes)
 q_failed=$(json queue.failed)
 
-# 일꾼은 documents 큐 하나만 듣는다. 그러니 판정도 그 줄만 보고 한다 —
-# 아무도 듣지 않는 줄(default)에 남은 옛 작업까지 세면, 일꾼이 정상으로 돌아도
-# 영원히 «일꾼 없음» 이라고 말하게 된다. 거짓말하는 경고는 곧 통째로 무시당한다.
+# QueueHealth가 처리 대상 큐와 나머지를 구분한다. 배포 로그에서 원인을 다시
+# 추측하지 않는다: 오래된 대기는 워커 사망이나 전체 AI 중단의 증거가 아니다.
+q_message=$(json queue.message)
+q_served_queues=$(json queue.served.queues)
 q_served=$(json queue.served.pending)
 q_served_oldest=$(json queue.served.oldest_pending_minutes)
 q_unserved=$(json queue.unserved.pending)
 q_unserved_oldest=$(json queue.unserved.oldest_pending_minutes)
 
 if [ "$q_working" = "false" ]; then
-  echo "::warning title=큐 일꾼이 멈춤::${ENV_LABEL} — documents 큐에 ${q_served:-?}건이 밀려 있고 가장 오래된 것이 ${q_served_oldest:-?}분째 기다립니다. 큐 일꾼(queue:work)이 돌고 있지 않아 문서 AI 분석이 전부 멈춰 있습니다."
+  echo "::warning title=큐 처리 지연::${ENV_LABEL} — ${q_message:-처리 대상 큐의 대기가 지연되고 있습니다. 큐별 상태를 확인하세요.}"
   {
     echo
-    echo "**큐 일꾼이 돌고 있지 않습니다** — \`documents\` 큐에 밀린 작업 \`${q_served:-?}건\`, 가장 오래된 것 \`${q_served_oldest:-?}분\`째"
+    echo "**큐 처리 지연** — \`${q_served_queues:-처리 대상 큐}\` 대기 작업 \`${q_served:-?}건\`, 가장 오래된 것 \`${q_served_oldest:-?}분\`째"
     echo
-    echo "문서를 올려도 AI 분석이 돌지 않고 「접수됨」에서 멈춥니다. 「물어보기」도 답하지 못합니다."
-    echo "Laravel Cloud 에서 백그라운드 프로세스를 만들고 Scale to Zero 를 꺼 주세요."
+    echo "${q_message:-큐별 상태를 확인하세요.}"
+    echo
+    echo "대기 시간만으로 워커 중단을 확정할 수 없습니다. 해당 큐의 의도적 중지 여부, 처리 프로세스·스케줄러, 진행 중인 장시간 작업과 처리량을 확인하세요."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 fi
 
@@ -169,7 +173,7 @@ if [ -n "${q_unserved:-}" ] && [ "${q_unserved:-0}" != "0" ]; then
 fi
 
 if [ -n "${q_failed:-}" ] && [ "$q_failed" -gt 0 ] 2>/dev/null; then
-  echo "::warning title=실패한 작업 있음::${ENV_LABEL} — 큐에서 ${q_failed}건이 실패로 빠져 있습니다. 그 문서들은 다시 돌리지 않으면 영영 분석되지 않습니다."
+  echo "::notice title=실패 기록 누적::${ENV_LABEL} — failed_jobs에 ${q_failed}건이 기록되어 있습니다. 현재 실패 문서 수가 아닙니다. 작업 종류·실패 시각·연결된 자료의 현재 상태를 확인한 뒤 필요한 조치를 판단하세요."
 fi
 
 # 메일이 진짜로 나가는 상태인가. 진단은 이미 /build-version 에 있었는데 배포 로그에
@@ -199,4 +203,4 @@ elif [ "${mail_recipients:-0}" = "0" ]; then
   echo "::warning title=받는 사람이 없음::${ENV_LABEL} — 메일 설정은 정상인데 일일보고 수신자가 0명입니다. 발송은 성공하고 아무 데도 안 갑니다."
 fi
 
-echo "running=${running:-?} minutes_ago=${minutes:-?} last_beat_at=${last:-?} cache_store=${store:-?} app_url=${appurl:-?} domain_ok=${matches:-?} storage_durable=${durable:-?} document_disk=${dochub:-?} upload_per_file_mb=${perfile:-?} post_max_mb=${postmax:-?} user_ini=${userini:-?} queue_working=${q_working:-?} queue_pending=${q_pending:-?} queue_oldest_min=${q_oldest:-?} queue_failed=${q_failed:-?} queue_documents_pending=${q_served:-?} queue_documents_oldest_min=${q_served_oldest:-?} queue_unserved_pending=${q_unserved:-?} mail_ready=${mail_ready:-?} mail_recipients=${mail_recipients:-?}"
+echo "running=${running:-?} minutes_ago=${minutes:-?} last_beat_at=${last:-?} cache_store=${store:-?} app_url=${appurl:-?} domain_ok=${matches:-?} storage_durable=${durable:-?} document_disk=${dochub:-?} upload_per_file_mb=${perfile:-?} post_max_mb=${postmax:-?} user_ini=${userini:-?} queue_working=${q_working:-?} queue_pending=${q_pending:-?} queue_oldest_min=${q_oldest:-?} queue_failed=${q_failed:-?} queue_served_queues=${q_served_queues:-?} queue_served_pending=${q_served:-?} queue_served_oldest_min=${q_served_oldest:-?} queue_unserved_pending=${q_unserved:-?} mail_ready=${mail_ready:-?} mail_recipients=${mail_recipients:-?}"
