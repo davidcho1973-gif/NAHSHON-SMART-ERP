@@ -1466,3 +1466,10 @@ User reported generic file/role questions returning the same private-ask notice.
 - Ready-only document selection now matches the existing import authorization rule. Previously 100 review_required rows repeatedly occupied the bounded scanner window and prevented a later ready attachment action from being visited. A 101-document regression proves the ready action is imported exactly once across repeated scans.
 - Validation: 35 affected tests / 171 assertions and 29 procurement/integration tests / 286 assertions passed in the isolated worktree database. No production data, mail, external notifications or paused document queue changed.
 - Deployment diagnostic note: work_followup:last_tick has no application reader and may be container-local under file cache. Do not use a missing value from the web container as proof the scheduler failed; use persisted job/follow-up progress and the existing database SystemHeartbeat for the general scheduler. No new heartbeat surface was added.
+
+## 2026-12-05 — Bounded fair intake windows
+
+- The underlying starvation cause was a fixed first page followed by per-row eligibility checks: inactive or inaccessible sources could occupy every slot indefinitely. Both document-action (100) and text-message (25) discovery now persist a per-room keyset cursor under the room row lock, advance over skipped/failed sources, and wrap at the end.
+- Every scan stays bounded and retains public-room/start-watermark/source permissions. A restored user's older eligible source is revisited on the next round instead of being permanently skipped. Cursor updates merge current room settings under lock.
+- Regression: 100 inactive-sender document actions do not block the 101st valid action; restoring the sender subsequently imports the prior 100. The equivalent 25/26-message boundary queues only the active sender until access is restored. Existing review-required, private/old/disabled/scope and duplicate protections remain covered.
+- Validation: 20 intake/command/integration tests passed, 119 assertions; Pint and diff checks passed. No provider calls, live backlog scans or external messages.

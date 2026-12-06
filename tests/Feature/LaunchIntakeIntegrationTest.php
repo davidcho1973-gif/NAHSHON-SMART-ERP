@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\ProcessChatAttachmentJob;
+use App\Models\AiJob;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
@@ -145,5 +146,49 @@ class LaunchIntakeIntegrationTest extends TestCase
         app(WorkFollowupIntake::class)->runDue();
         $this->assertDatabaseCount('work_followups', 1);
         $this->assertSame((string) $readyId, WorkFollowup::sole()->source_id);
+    }
+
+    public function test_document_cursor_passes_inactive_senders_and_revisits_them_after_access_restoration(): void
+    {
+        [$inactive, $room, $message] = $this->fixture();
+        $active = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        $validMessage = $message->replicate();
+        $validMessage->sender_user_id = $active->id;
+        $validMessage->save();
+        for ($i = 0; $i < 101; $i++) {
+            $doc = $this->document($i < 100 ? $message : $validMessage);
+            $doc->actionItems()->create(['company_id' => $doc->company_id, 'site_id' => $doc->site_id,
+                'title' => 'Synthetic action '.$i, 'action_type' => 'response', 'severity' => 'normal', 'status' => 'open']);
+        }
+        $inactive->update(['account_status' => 'inactive']);
+        $service = app(WorkFollowupIntake::class);
+        $service->runDue();
+        $this->assertDatabaseCount('work_followups', 0);
+        $this->assertGreaterThan(0, $room->fresh()->payload['work_followup_document_cursor']);
+        $service->runDue();
+        $this->assertDatabaseCount('work_followups', 1);
+        $this->assertSame($active->id, WorkFollowup::sole()->owner_id);
+        $inactive->update(['account_status' => 'active']);
+        $service->runDue();
+        $this->assertDatabaseCount('work_followups', 101);
+    }
+
+    public function test_message_cursor_passes_inactive_senders_without_ever_analyzing_them(): void
+    {
+        [$inactive, $room, $message] = $this->fixture();
+        $active = User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
+        for ($i = 0; $i < 26; $i++) {
+            $copy = $message->replicate();
+            $copy->body = 'Synthetic pending task';
+            $copy->sender_user_id = $i < 25 ? $inactive->id : $active->id;
+            $copy->save();
+        }
+        $inactive->update(['account_status' => 'inactive']);
+        $service = app(WorkFollowupIntake::class);
+        $this->assertSame(0, $service->runDue()['queued']);
+        $this->assertSame(1, $service->runDue()['queued']);
+        $this->assertSame($active->id, AiJob::where('kind', 'work_followup')->sole()->user_id);
+        $inactive->update(['account_status' => 'active']);
+        $this->assertSame(25, $service->runDue()['queued']);
     }
 }

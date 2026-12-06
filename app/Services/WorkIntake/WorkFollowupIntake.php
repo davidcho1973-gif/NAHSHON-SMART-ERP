@@ -43,6 +43,7 @@ class WorkFollowupIntake
                         }
                         $queued = 0;
                         $messages = CommunicationMessage::where('communication_room_id', $room->id)
+                            ->where('id', '>', max(0, (int) ($room->payload['work_followup_message_cursor'] ?? 0)))
                             ->where('kind', CommunicationMessage::KIND_MESSAGE)->whereNull('removed_at')
                             ->where('sent_at', '>=', CarbonImmutable::parse($room->payload['work_followup_started_at'])->setTimezone(config('app.timezone')))
                             ->whereNotNull('sender_user_id')->whereNotNull('body')->where('body', '!=', '')
@@ -62,6 +63,9 @@ class WorkFollowupIntake
                             AnalyzeWorkFollowupSource::dispatch($job->id)->afterCommit();
                             $queued++;
                         }
+                        $room->update(['payload' => array_merge($room->payload, [
+                            'work_followup_message_cursor' => $messages->count() === 25 ? $messages->last()->id : 0,
+                        ])]);
 
                         return $queued;
                     });
@@ -129,10 +133,21 @@ class WorkFollowupIntake
     /** Only new attachments in an explicitly enabled public room may become shared obligations. */
     private function importRoomDocumentActions(CommunicationRoom $room): void
     {
+        DB::transaction(function () use ($room): void {
+            $room = CommunicationRoom::whereKey($room->id)->lockForUpdate()->first();
+            if ($room) {
+                $this->importRoomDocumentWindow($room);
+            }
+        });
+    }
+
+    private function importRoomDocumentWindow(CommunicationRoom $room): void
+    {
         if (! $this->enabledRoom($room)) {
             return;
         }
         $actions = DocumentActionItem::where('site_id', $room->site_id)->where('company_id', $room->company_id)
+            ->where('id', '>', max(0, (int) ($room->payload['work_followup_document_cursor'] ?? 0)))
             ->where(fn ($q) => $q->whereNull('payload->superseded_by_analysis')->orWhere('payload->superseded_by_analysis', false))
             ->whereNotIn('status', ['ignored', 'completed'])->whereHas('document', fn ($q) => $q
             ->where('access_level', '!=', 'private')->where('ai_status', 'ready')
@@ -159,6 +174,11 @@ class WorkFollowupIntake
                 report($e);
             }
         }
+        // Advance past inaccessible/failed sources too. Wrap so restored grants and
+        // repaired sources are revisited without an unbounded scan or permanent omission.
+        $room->update(['payload' => array_merge($room->payload, [
+            'work_followup_document_cursor' => $actions->count() === 100 ? $actions->last()->id : 0,
+        ])]);
     }
 
     private function replyTarget(CommunicationMessage $message, CommunicationRoom $room, User $actor): ?WorkFollowup
