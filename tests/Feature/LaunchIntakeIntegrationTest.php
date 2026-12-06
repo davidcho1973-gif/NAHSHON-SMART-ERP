@@ -127,4 +127,23 @@ class LaunchIntakeIntegrationTest extends TestCase
         $states = app(ChatReceiptStatus::class)->forMessages(collect([$message->fresh()->load('files')]), $room, $actor);
         $this->assertStringContainsString('JPEG', $states[$file->id]['label']);
     }
+
+    public function test_one_hundred_review_required_documents_do_not_starve_later_ready_actions(): void
+    {
+        [, , $message] = $this->fixture();
+        $readyId = null;
+        for ($i = 0; $i < 101; $i++) {
+            $doc = $this->document($message);
+            $doc->update(['ai_status' => $i < 100 ? 'review_required' : 'ready']);
+            $action = $doc->actionItems()->create(['company_id' => $doc->company_id, 'site_id' => $doc->site_id,
+                'title' => 'Synthetic action '.$i, 'action_type' => 'response', 'severity' => 'normal', 'status' => 'open']);
+            if ($i === 100) {
+                $readyId = $action->id;
+            }
+        }
+        app(WorkFollowupIntake::class)->runDue();
+        app(WorkFollowupIntake::class)->runDue();
+        $this->assertDatabaseCount('work_followups', 1);
+        $this->assertSame((string) $readyId, WorkFollowup::sole()->source_id);
+    }
 }

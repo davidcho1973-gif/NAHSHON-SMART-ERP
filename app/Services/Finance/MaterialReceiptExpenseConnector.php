@@ -46,7 +46,7 @@ class MaterialReceiptExpenseConnector
     private function syncLocked(MaterialReceipt $receipt): array
     {
         $sourceRef = "material-receipt:{$receipt->id}";
-        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
+        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->lockForUpdate()->first();
 
         // 사람이 이미 승인/지급한 건은 손대지 않는다.
         if ($existing && $existing->status !== 'pending') {

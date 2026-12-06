@@ -41,7 +41,7 @@ class ProcurementExpenseConnector
     private function syncLocked(ProcurementItem $item): ?string
     {
         $sourceRef = "procurement:{$item->id}";
-        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
+        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->lockForUpdate()->first();
 
         // The expense ledger has no currency/rate column. A description suffix
         // cannot turn a foreign amount into USD; require finance review instead.

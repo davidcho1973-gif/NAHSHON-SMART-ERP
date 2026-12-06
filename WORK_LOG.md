@@ -1458,3 +1458,11 @@ User reported generic file/role questions returning the same private-ask notice.
 - Decision reply rows remain part of the transaction; webpush is deferred until commit so a rolled-back approval cannot notify users as successful.
 - A real two-connection PostgreSQL regression holds the competing expense lock, verifies approval waits (55P03 lock timeout), commits a foreign-site mapping, verifies approval then denies it, and verifies an authorized site still succeeds.
 - Validation: 30 focused finance/scope/concurrency/chat tests passed, 127 assertions. Pint and diff checks pass. Synthetic isolated database only; no production approvals, payments or external notifications.
+
+## 2026-12-05 — Prevent approval races and document-intake starvation
+
+- Reproduced a real approval interleaving: document reanalysis could read pending before another connection approved, then overwrite the approved amount. DocumentExpenseConnector now owns a transaction and locks the expense before its pending/ownership check. MaterialReceiptExpenseConnector and ProcurementExpenseConnector use the same expense row lock inside their existing transactions.
+- PostgreSQL two-connection regression attempts approval between the expense SELECT and connector mutation for all three connectors, verifies the competing approval must wait, then verifies committed approval prevents later amount rewrites.
+- Ready-only document selection now matches the existing import authorization rule. Previously 100 review_required rows repeatedly occupied the bounded scanner window and prevented a later ready attachment action from being visited. A 101-document regression proves the ready action is imported exactly once across repeated scans.
+- Validation: 35 affected tests / 171 assertions and 29 procurement/integration tests / 286 assertions passed in the isolated worktree database. No production data, mail, external notifications or paused document queue changed.
+- Deployment diagnostic note: work_followup:last_tick has no application reader and may be container-local under file cache. Do not use a missing value from the web container as proof the scheduler failed; use persisted job/follow-up progress and the existing database SystemHeartbeat for the general scheduler. No new heartbeat surface was added.

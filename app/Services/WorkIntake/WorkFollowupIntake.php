@@ -135,7 +135,7 @@ class WorkFollowupIntake
         $actions = DocumentActionItem::where('site_id', $room->site_id)->where('company_id', $room->company_id)
             ->where(fn ($q) => $q->whereNull('payload->superseded_by_analysis')->orWhere('payload->superseded_by_analysis', false))
             ->whereNotIn('status', ['ignored', 'completed'])->whereHas('document', fn ($q) => $q
-            ->where('access_level', '!=', 'private')->whereIn('ai_status', ['ready', 'review_required'])
+            ->where('access_level', '!=', 'private')->where('ai_status', 'ready')
             ->whereNull('ai_payload->duplicate_document_id')->whereNull('ai_payload->scope_review_reason')->whereNull('ai_payload->source_review_reason')
             ->where('site_id', $room->site_id)->where('company_id', $room->company_id))
             ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('work_followups')->where('source_type', 'document_action')
