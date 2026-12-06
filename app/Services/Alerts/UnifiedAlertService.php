@@ -14,20 +14,35 @@ use App\Models\Site;
 use App\Models\UnifiedAlert;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class UnifiedAlertService
 {
+    /** 수집기가 이번 회차에 다시 확인한 지문 — 여기 없는 지문은 조건이 풀린 것이다. */
+    private array $seen = [];
+
+    /** 이번 회차에 원장을 끝까지 훑은 수집기의 지문 접두어. */
+    private array $scanned = [];
+
     /** @param array<string, mixed> $data */
     public function emit(string $fingerprint, array $data): UnifiedAlert
     {
+        $this->seen[$fingerprint] = true;
         $alert = UnifiedAlert::query()->firstOrNew(['fingerprint' => $fingerprint]);
 
         if (! $alert->exists) {
             $alert->alert_code = $this->nextAlertCode();
             $alert->status = (string) ($data['status'] ?? 'unresolved');
             $alert->occurred_at = $data['occurred_at'] ?? now();
+        } elseif ($alert->status === 'completed' && ! empty(($alert->metadata ?? [])['auto_resolved'])) {
+            // 조건이 풀려 자동으로 닫혔던 알림이 다시 감지됐다 — 사람이 닫은 게 아니므로 다시 연다.
+            $meta = (array) $alert->metadata;
+            unset($meta['auto_resolved'], $meta['auto_resolved_at']);
+            $alert->metadata = $meta;
+            $alert->status = 'unresolved';
+            $alert->resolved_at = null;
         }
 
         $alert->fill([
@@ -47,6 +62,7 @@ class UnifiedAlertService
         }
 
         $this->refreshKnownModules();
+        Cache::put(self::REFRESH_KEY, true, self::REFRESH_SECONDS);
 
         $query = UnifiedAlert::query()
             ->visibleTo($user)
@@ -109,8 +125,64 @@ class UnifiedAlertService
         return ['success' => true, 'alert' => $this->toApi($alert->fresh(), [])];
     }
 
+    private const REFRESH_KEY = 'unified-alerts:refreshed';
+
+    private const REFRESH_SECONDS = 60;
+
+    /**
+     * 대시보드 "즉시조치·주의" 는 알림 센터와 같은 원장(unified_alerts)을 읽는다.
+     *
+     * 원인(2026-12-06 운영 점검): 대시보드는 자체 규칙으로 계산해 즉시조치 0건, 알림
+     * 센터는 같은 순간 미처리 긴급 362건 — "긴급" 의 정의가 두 벌이었다. 이제 긴급의
+     * 원본은 원장 하나이고, 대시보드는 그 미처리분을 현장·권한 범위로 잘라 보여 준다.
+     *
+     * @return array{critical: list<array<string, mixed>>, warning: list<array<string, mixed>>, counts: array{critical: int, warning: int}}
+     */
+    public function openTriage(?User $user, ?int $siteId = null, int $limit = 8): array
+    {
+        $empty = ['critical' => [], 'warning' => [], 'counts' => ['critical' => 0, 'warning' => 0]];
+        if (! $user || ! Schema::hasTable('unified_alerts')) {
+            return $empty;
+        }
+
+        // 알림 센터를 방금 열었다면 그 수집 결과를 그대로 쓴다(1분).
+        if (Cache::add(self::REFRESH_KEY, true, self::REFRESH_SECONDS)) {
+            $this->refreshKnownModules();
+        }
+
+        $base = fn () => UnifiedAlert::query()
+            ->visibleTo($user)
+            ->whereIn('status', ['unresolved', 'in_progress'])
+            ->when($siteId, fn (Builder $q) => $q->where(fn (Builder $s) => $s->whereNull('site_id')->orWhere('site_id', $siteId)));
+
+        $result = $empty;
+        foreach (['critical', 'warning'] as $severity) {
+            $result['counts'][$severity] = $base()->where('severity', $severity)->count();
+            $result[$severity] = $base()->where('severity', $severity)
+                ->orderByRaw('CASE WHEN due_at IS NULL THEN 1 ELSE 0 END')->orderBy('due_at')
+                ->orderByDesc('occurred_at')->limit($limit)->get()
+                ->map(fn (UnifiedAlert $a): array => [
+                    'id' => $a->alert_code,
+                    'module' => self::MODULE_LABELS[$a->source_module] ?? (string) $a->source_module,
+                    'title' => (string) $a->title,
+                    'detail' => Str::limit(trim(strtok((string) $a->content, "\n") ?: ''), 120),
+                    'actionUrl' => $a->action_url,
+                ])->all();
+        }
+
+        return $result;
+    }
+
+    private const MODULE_LABELS = [
+        'SAFETY' => '안전', 'PROC' => '조달', 'DOC' => '서류', 'HR' => '인사', 'CONTRACT' => '계약',
+        'FIN' => '재무', 'INV' => '장비', 'WBS' => '공정', 'OPS' => '운영', 'PAYROLL' => '급여', 'ATT' => '출퇴근',
+    ];
+
     public function refreshKnownModules(): void
     {
+        $this->seen = [];
+        $this->scanned = [];
+
         $this->refreshDocumentActions();
         $this->refreshContracts();
         $this->refreshHrExpiries();
@@ -120,6 +192,48 @@ class UnifiedAlertService
         // 재무·조달은 알림 6갈래 어디에도 한 줄을 안 넣던 발원지 0곳이었다(연계 점검).
         $this->refreshFinance();
         $this->refreshProcurement();
+        // 대시보드가 혼자 계산하던 신호 — 이제 원장에 올라와 알림 센터에도 보인다.
+        $this->refreshIntegratedDocuments();
+        $this->refreshWorkPlan();
+
+        $this->closeCleared();
+    }
+
+    /** 이 접두어의 지문은 이번 회차에 원천을 끝까지 훑었다(조건 해소 판정 대상). */
+    private function scanned(string ...$prefixes): void
+    {
+        array_push($this->scanned, ...$prefixes);
+    }
+
+    /**
+     * 원인(2026-12-06): 수집기는 알림을 만들기만 하고 닫지 않았다. 입고된 자재, 갱신된
+     * 서류(만료일이 바뀌면 지문이 바뀐다), 조치완료된 안전 이슈의 알림이 영원히 "미처리
+     * 긴급" 으로 남아 알림 센터에 쌓였다. 수집기가 원천을 다 훑었는데 다시 감지되지 않은
+     * 미처리 알림은 조건이 풀린 것이므로 자동 완료한다. 수집기가 만들지 않은 알림
+     * (발송 실패·퇴사자 자산 회수 등 사건 알림)은 손대지 않는다.
+     */
+    private function closeCleared(): void
+    {
+        if ($this->scanned === []) {
+            return;
+        }
+
+        UnifiedAlert::query()
+            ->whereIn('status', ['unresolved', 'in_progress'])
+            ->where(function (Builder $q): void {
+                foreach (array_unique($this->scanned) as $prefix) {
+                    $q->orWhere('fingerprint', 'like', addcslashes($prefix, '%_\\').'%');
+                }
+            })
+            ->lazyById(200)
+            ->reject(fn (UnifiedAlert $a): bool => isset($this->seen[$a->fingerprint]))
+            ->each(function (UnifiedAlert $a): void {
+                $a->update([
+                    'status' => 'completed',
+                    'resolved_at' => now(),
+                    'metadata' => [...(array) $a->metadata, 'auto_resolved' => true, 'auto_resolved_at' => now()->toIso8601String()],
+                ]);
+            });
     }
 
     /**
@@ -129,6 +243,7 @@ class UnifiedAlertService
     private function refreshFinance(): void
     {
         if (Schema::hasTable('pay_applications')) {
+            $this->scanned('billing-overdue:');
             \App\Models\PayApplication::query()
                 ->whereIn('status', ['approved'])
                 ->with(['receipts', 'contract:id,title,payment_terms'])
@@ -164,6 +279,7 @@ class UnifiedAlertService
         }
 
         if (Schema::hasTable('mobile_expenses')) {
+            $this->scanned('expense-approval-backlog');
             $stale = \App\Models\MobileExpense::query()
                 ->where('status', 'pending')
                 ->where('created_at', '<=', now()->subDays(7))
@@ -194,6 +310,7 @@ class UnifiedAlertService
         if (! Schema::hasTable('procurement_items')) {
             return;
         }
+        $this->scanned('procurement-late:', 'procurement-cpm:');
 
         \App\Models\ProcurementItem::query()
             ->where('status', '!=', '입고완료')
@@ -216,6 +333,171 @@ class UnifiedAlertService
                     'due_at' => $po->eta->endOfDay(),
                 ]);
             });
+
+        // CPM 예측 지연 — ETA 는 아직 안 왔지만 후속 공정의 필요일(need-by)보다 늦다.
+        // 예전엔 대시보드만 계산해서 알림 센터엔 없던 신호다. ETA 가 이미 지난 건은
+        // 위의 입고 지연 알림이 맡는다(같은 PO 에 긴급 두 줄을 만들지 않는다).
+        \App\Models\ProcurementItem::query()
+            ->where('status', '!=', '입고완료')
+            ->whereNotNull('eta')
+            ->where('eta', '>=', today())
+            ->whereNotNull('wbs_item_id')
+            ->with('wbsItem')
+            ->get()
+            ->each(function (\App\Models\ProcurementItem $po): void {
+                $wbs = $po->wbsItem;
+                if (! $wbs?->planned_end) {
+                    return;
+                }
+                $slack = (int) $po->eta->diffInDays($wbs->planned_end, false);
+                $critical = (bool) $wbs->is_critical;
+                $severity = $slack < 0 ? ($critical ? 'critical' : 'warning') : ($slack <= 7 && $critical ? 'warning' : null);
+                if ($severity === null) {
+                    return;
+                }
+                $this->emit('procurement-cpm:'.$po->id, [
+                    'site_id' => $po->site_id,
+                    'source_module' => 'PROC',
+                    'source_type' => \App\Models\ProcurementItem::class,
+                    'source_id' => (string) $po->id,
+                    'event_type' => 'procurement_need_by_risk',
+                    'severity' => $severity,
+                    'title' => ($wbs->name ?: ($po->po_no ?: '조달 항목')).($slack < 0 ? ' · 납기 지연 예상' : ' · 납기 임박'),
+                    'content' => $slack < 0
+                        ? sprintf('%sETA(%s)가 공정 필요일(%s)보다 %d일 늦습니다.', $critical ? '임계경로 · ' : '', $po->eta->toDateString(), $wbs->planned_end->toDateString(), abs($slack))
+                        : sprintf('임계경로 · 필요일까지 여유 %d일 · %s', $slack, (string) $po->vendor),
+                    'action_url' => '/smart-company#wbs',
+                    'due_at' => $wbs->planned_end->endOfDay(),
+                ]);
+            });
+    }
+
+    /** 문서함 서류(COI 등) 만료 — 대시보드만 보던 원장. 지난 것도 갱신 전까지 계속 알린다. */
+    private function refreshIntegratedDocuments(): void
+    {
+        if (! Schema::hasTable('integrated_documents')) {
+            return;
+        }
+        $this->scanned('integrated-doc-expiry:');
+
+        \App\Models\IntegratedDocument::query()
+            ->whereNotNull('expires_on')
+            ->where('expires_on', '<=', today()->addDays(30))
+            ->whereNull('duplicate_of_id')
+            ->get()
+            ->each(function (\App\Models\IntegratedDocument $document): void {
+                $days = (int) today()->diffInDays($document->expires_on, false);
+                $this->emit('integrated-doc-expiry:'.$document->id.':'.$document->expires_on->toDateString(), [
+                    'company_id' => $document->company_id,
+                    'site_id' => $document->site_id,
+                    'source_module' => 'DOC',
+                    'source_type' => \App\Models\IntegratedDocument::class,
+                    'source_id' => (string) $document->id,
+                    'event_type' => 'document_expiry',
+                    'severity' => $days <= 7 ? 'critical' : 'warning',
+                    'title' => '서류 만료: '.($document->title ?: '문서'),
+                    'content' => $days < 0 ? '만료일이 지났습니다. 갱신본을 받으세요.' : "만료 D-{$days} · 갱신본을 요청하세요.",
+                    'action_url' => '/?view=documents',
+                    'due_at' => $document->expires_on->endOfDay(),
+                ]);
+            });
+    }
+
+    /**
+     * 오늘 공정·안전 — 고위험 작업의 안전계획(PTW) 미발행, 임계경로 작업 지연,
+     * TBM 서명 대기, 급여 승인 대기. 예전엔 대시보드가 화면을 열 때만 계산했다.
+     */
+    private function refreshWorkPlan(): void
+    {
+        $today = today()->toDateString();
+
+        if (Schema::hasTable('wbs_items')) {
+            $this->scanned('ops-ptw-missing:', 'ops-critical-overdue:');
+            \App\Models\WbsItem::query()
+                ->where('level', \App\Models\WbsItem::LEVEL_SUBTASK)
+                ->where(fn (Builder $q) => $q->whereNull('status')->orWhere('status', '!=', \App\Models\WbsItem::STATUS_DONE))
+                ->where(fn (Builder $q) => $q->where('ehs', 'high')->orWhere('is_critical', true))
+                ->with(['safetyWorkItems' => fn ($q) => $q->where('work_date', $today)])
+                ->get()
+                ->reject(fn (\App\Models\WbsItem $i): bool => $i->looksLikeProcurement())
+                ->each(function (\App\Models\WbsItem $i) use ($today): void {
+                    $start = $i->planned_start?->toDateString();
+                    $end = $i->planned_end?->toDateString();
+                    $activeToday = ($start === null || $end === null)
+                        ? $i->status === \App\Models\WbsItem::STATUS_IN_PROGRESS
+                        : ($start <= $today && $today <= $end);
+
+                    if ($i->ehs === 'high' && $activeToday && $i->safetyCardFor($today) === null) {
+                        $this->emit("ops-ptw-missing:{$i->id}:{$today}", [
+                            'site_id' => $i->site_id,
+                            'source_module' => 'SAFETY',
+                            'source_type' => \App\Models\WbsItem::class,
+                            'source_id' => (string) $i->id,
+                            'event_type' => 'ptw_missing',
+                            'severity' => 'critical',
+                            'title' => $i->name.' · 고위험 작업',
+                            'content' => '오늘 작업인데 안전계획(PTW)이 발행되지 않았습니다. 발행 전 작업 금지.',
+                            'action_url' => '/?view=safety-work',
+                            'due_at' => today()->endOfDay(),
+                        ]);
+                    }
+
+                    // 종료일이 지난 임계경로 작업. 예전 대시보드 규칙은 "오늘 진행 중" 목록
+                    // 안에서만 찾아서 종료일이 지난 작업은 애초에 걸리지 않았다(항상 0건).
+                    if ($i->is_critical && $end !== null && $end < $today) {
+                        $this->emit("ops-critical-overdue:{$i->id}", [
+                            'site_id' => $i->site_id,
+                            'source_module' => 'WBS',
+                            'source_type' => \App\Models\WbsItem::class,
+                            'source_id' => (string) $i->id,
+                            'event_type' => 'critical_path_overdue',
+                            'severity' => 'critical',
+                            'title' => $i->name.' · 임계경로 지연',
+                            'content' => "계획 종료일({$end})이 지났는데 완료되지 않았습니다 · 준공 영향.",
+                            'action_url' => '/smart-company#wbs',
+                            'due_at' => $i->planned_end->endOfDay(),
+                        ]);
+                    }
+                });
+        }
+
+        if (Schema::hasTable('safety_work_items')) {
+            $this->scanned('ops-tbm-waiting:');
+            \App\Models\SafetyWorkItem::query()->where('work_date', $today)->with('signatures')->get()
+                ->reject(fn (\App\Models\SafetyWorkItem $c): bool => $c->isTbmCleared())
+                ->groupBy('site_id')
+                ->each(function ($cards, $siteId) use ($today): void {
+                    $this->emit('ops-tbm-waiting:'.($siteId ?: 0).':'.$today, [
+                        'site_id' => $siteId ?: null,
+                        'source_module' => 'SAFETY',
+                        'source_type' => \App\Models\SafetyWorkItem::class,
+                        'source_id' => $today,
+                        'event_type' => 'tbm_waiting',
+                        'severity' => 'warning',
+                        'title' => 'TBM 서명 대기 '.$cards->count().'건',
+                        'content' => '작업 전 서명이 완료되어야 진행할 수 있습니다.',
+                        'action_url' => '/?view=safety-work',
+                        'due_at' => today()->endOfDay(),
+                    ]);
+                });
+        }
+
+        if (Schema::hasTable('payroll_runs')) {
+            $this->scanned('payroll-approval-pending');
+            $pending = \App\Models\PayrollRun::query()->whereNotIn('status', ['approved', 'paid', 'completed'])->count();
+            if ($pending > 0) {
+                $this->emit('payroll-approval-pending', [
+                    'source_module' => 'PAYROLL',
+                    'source_type' => \App\Models\PayrollRun::class,
+                    'source_id' => 'pending',
+                    'event_type' => 'payroll_pending',
+                    'severity' => 'warning',
+                    'title' => '급여 정산 승인 대기 '.$pending.'건',
+                    'content' => '확정 후 지급할 수 있습니다.',
+                    'action_url' => '/?view=payroll',
+                ]);
+            }
+        }
     }
 
     private function refreshDocumentActions(): void
@@ -223,6 +505,7 @@ class UnifiedAlertService
         if (! Schema::hasTable('document_action_items')) {
             return;
         }
+        $this->scanned('document-action:');
 
         DocumentActionItem::query()
             ->whereIn('status', ['open', 'in_progress'])
@@ -260,6 +543,7 @@ class UnifiedAlertService
         if (! Schema::hasTable('project_contracts')) {
             return;
         }
+        $this->scanned('contract-end:', 'contract-doc-expiry:');
 
         ProjectContract::query()
             ->whereIn('status', ['draft', 'under_review', 'active', 'suspended'])
@@ -326,6 +610,7 @@ class UnifiedAlertService
             : collect();
 
         if (Schema::hasTable('employees')) {
+            $this->scanned('employee-visa_expires_on:', 'employee-safety_training_expires_on:');
             Employee::query()->where('employment_status', 'active')->get()->each(function (Employee $employee) use ($documentBacked): void {
                 foreach ([
                     'visa_expires_on' => ['비자 만료', 'visa_expiry', 'visa'],
@@ -360,6 +645,7 @@ class UnifiedAlertService
         }
 
         if (Schema::hasTable('member_documents')) {
+            $this->scanned('member-doc-expiry:');
             MemberDocument::query()
                 ->whereNotNull('expires_on')
                 ->where('expires_on', '<=', today()->addDays(30))
@@ -390,6 +676,7 @@ class UnifiedAlertService
         if (! Schema::hasTable('equipments')) {
             return;
         }
+        $this->scanned('equipment-inspection_due_on:', 'equipment-rent_end:');
 
         Equipment::query()->get()->each(function (Equipment $equipment): void {
             foreach ([
@@ -424,6 +711,7 @@ class UnifiedAlertService
         if (! Schema::hasTable('projects')) {
             return;
         }
+        $this->scanned('project-prelim-notice:');
 
         Project::query()
             ->whereNotNull('preliminary_notice_due_on')
@@ -453,9 +741,12 @@ class UnifiedAlertService
         if (! Schema::hasTable('safety_work_issues')) {
             return;
         }
+        $this->scanned('safety-issue:');
 
+        // 화면의 [조치완료] 는 '조치완료' 로 저장된다 — 예전 목록('완료','completed')만 보면
+        // 조치가 끝난 이슈가 영원히 미조치 알림으로 남는다(대시보드 집계와 같은 집합).
         SafetyWorkIssue::query()
-            ->whereNotIn('status', ['완료', 'completed'])
+            ->whereNotIn('status', ['조치완료', '완료', 'completed', 'resolved', 'closed'])
             ->with('workItem')
             ->get()
             ->each(function (SafetyWorkIssue $issue): void {
