@@ -232,4 +232,59 @@ class PurchaseWorkflowClosureTest extends TestCase
         $this->assertNotNull($reopened->next_check_at);
         $this->assertDatabaseCount('work_followups', 1);
     }
+
+    public function test_buyer_can_resolve_legacy_received_process_once_without_changing_purchase_or_approved_finance(): void
+    {
+        // Legacy fixture: the already ordered request predates process selection.
+        $request = PurchaseRequest::findOrFail($this->request['id']);
+        $request->lines()->update(['wbs_item_id' => null]);
+        $this->deliver(10);
+        $this->assertContains('assign_process', $this->request['actions']);
+        $this->assertNull(MobileExpense::firstOrFail()->project_id);
+        $line = $request->lines()->firstOrFail();
+        $before = $line->only(['id', 'name', 'quantity', 'unit', 'specification']);
+        $orderIds = $request->orders()->pluck('id')->all();
+        $input = ['action' => 'assign_process', 'version' => $this->request['version'], 'request_key' => (string) Str::uuid(),
+            'process_lines' => [['request_line_id' => $line->id, 'wbs_item_id' => $this->wbs->id]]];
+        $result = $this->postJson('/purchase-requests/'.$request->id.'/action', $input)->assertOk()->json('request');
+        $this->postJson('/purchase-requests/'.$request->id.'/action', $input)->assertOk()->assertJsonPath('replayed', true);
+        $this->assertSame($before, $line->fresh()->only(array_keys($before)));
+        $this->assertSame($orderIds, $request->orders()->pluck('id')->all());
+        $this->assertDatabaseCount('mobile_expenses', 1);
+        $expense = MobileExpense::firstOrFail();
+        $this->assertSame(50.0, (float) $expense->amount);
+        $this->assertSame('PIPE-01', $expense->wbs_code);
+        $this->assertSame('finance_review', app(WorkFollowupService::class)->syncSource($this->followup)->stage);
+        $this->assertSame(1, $request->events()->where('action', 'assign_process')->count());
+        $this->approveAll();
+        $approved = $expense->fresh()->getRawOriginal();
+        $input['version'] = $result['version'];
+        $input['request_key'] = (string) Str::uuid();
+        $this->postJson('/purchase-requests/'.$request->id.'/action', $input)->assertUnprocessable();
+        $this->assertSame($approved, $expense->fresh()->getRawOriginal());
+        $this->assertNotContains('assign_process', $this->getJson('/purchase-requests/'.$request->id)->assertOk()->json('request.actions'));
+    }
+
+    public function test_process_assignment_requires_buyer_exact_line_set_and_same_site_process(): void
+    {
+        $input = ['action' => 'assign_process', 'version' => $this->request['version'], 'process_lines' => [['request_line_id' => $this->request['lines'][0]['id'], 'wbs_item_id' => $this->wbs->id]]];
+        $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests/'.$this->request['id'].'/action', $input)->assertForbidden();
+        $this->actingAsPurchaseUser($this->buyer);
+        $wrongLine = $input;
+        $wrongLine['process_lines'][0]['request_line_id'] += 1000;
+        $this->postJson('/purchase-requests/'.$this->request['id'].'/action', $wrongLine)->assertUnprocessable();
+        $other = Site::create(['code' => 'FOREIGN-ASSIGN', 'name' => 'Other', 'status' => 'active']);
+        $project = Project::create(['site_id' => $other->id, 'project_code' => 'FOREIGN-ASSIGN', 'name' => 'Other', 'construction_type' => 'mechanical']);
+        $foreign = WbsItem::create(['site_id' => $other->id, 'project_code' => $project->project_code, 'wbs_code' => 'OTHER', 'name' => 'Other', 'level' => WbsItem::LEVEL_SUBTASK]);
+        $input['process_lines'][0]['wbs_item_id'] = $foreign->id;
+        $this->postJson('/purchase-requests/'.$this->request['id'].'/action', $input)->assertUnprocessable();
+        $this->assertSame($this->wbs->id, PurchaseRequest::findOrFail($this->request['id'])->lines()->first()->wbs_item_id);
+    }
+
+    public function test_assigning_process_does_not_create_missing_financial_records(): void
+    {
+        $this->deliver(10, null);
+        $this->postJson('/purchase-requests/'.$this->request['id'].'/action', ['action' => 'assign_process', 'version' => $this->request['version'], 'process_lines' => [['request_line_id' => $this->request['lines'][0]['id'], 'wbs_item_id' => $this->wbs->id]]])->assertOk();
+        $this->assertDatabaseCount('mobile_expenses', 0);
+    }
 }
