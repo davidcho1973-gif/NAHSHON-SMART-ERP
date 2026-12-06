@@ -202,16 +202,30 @@ class ReceiptInboxTest extends TestCase
 
     public function test_normal_receipt_reuses_canonical_analysis_and_finance_draft_once(): void
     {
+        $this->freezeSecond();
         $remote = $this->remote();
         $item = $this->item($remote);
+        $this->travel(17)->seconds();
         $this->download($remote);
         $this->analysis();
         app(ReceiptInboxProcessor::class)->process($item->id);
+        $firstTimings = $item->fresh()->metadata['processing_timings'];
+        $this->travel(8)->seconds();
         app(ReceiptInboxProcessor::class)->process($item->id);
         $item->refresh();
         $this->assertSame('ready', $item->status, $item->error ?? '');
         $this->assertDatabaseCount('mobile_expenses', 1);
         $expense = MobileExpense::sole();
+        $timings = $item->metadata['processing_timings'];
+        $this->assertSame($firstTimings, $timings, 'Duplicate delivery must not rewrite observed latency.');
+        $this->assertCount(1, $timings);
+        $this->assertSame($item->created_at->addSeconds(17)->toISOString(), $timings[1]['processing_started_at']);
+        $this->assertSame($expense->created_at->toISOString(), $timings[1]['finance_draft_created_at']);
+        foreach (['original_stored_at', 'document_registered_at', 'analysis_started_at', 'analysis_completed_at', 'processing_finished_at'] as $phase) {
+            $this->assertNotEmpty($timings[1][$phase]);
+        }
+        $this->assertSame($remote['eTag'], $item->metadata['eTag']);
+        $this->assertNotEmpty($item->metadata['_analysis_run_token']);
         $this->assertSame('pending', $expense->status);
         $this->assertSame('document:'.$item->intelligent_document_id, $expense->source_ref);
         $this->assertNull($expense->reviewed_at);
@@ -431,6 +445,14 @@ class ReceiptInboxTest extends TestCase
         app(ReceiptInboxProcessor::class)->process($normal->id);
         $this->postJson(route('receipt-inboxes.dismiss', $normal), ['reason' => '실제 재무행은 이 버튼에서 취소 못함'])->assertStatus(409);
         $this->assertSame('pending', MobileExpense::sole()->status);
+        MobileExpense::sole()->delete();
+        $normal->refresh();
+        $this->assertSame('ready', $normal->status);
+        $this->get(route('receipt-inboxes.index', ['item' => $normal->id]))->assertSee('업무 대상에서 제외');
+        $this->postJson(route('receipt-inboxes.dismiss', $normal), ['reason' => '담당자가 철회한 합성 검증용 초안'])->assertOk();
+        $this->assertTrue(app(ReceiptInboxService::class)->followupState($this->owner, $normal->id)['cancelled']);
+        $this->assertNotNull($normal->fresh()->document);
+        Storage::disk($normal->disk)->assertExists($normal->path);
     }
 
     public function test_graph_literal_bang_drive_id_cursor_matches_encoded_request_scope(): void
