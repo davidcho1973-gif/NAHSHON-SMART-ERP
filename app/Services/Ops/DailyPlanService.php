@@ -4,6 +4,7 @@ namespace App\Services\Ops;
 
 use App\Models\DailyClosingReport;
 use App\Models\Equipment;
+use App\Models\OpsIntakeItem;
 use App\Models\OpsLaborReport;
 use App\Models\SafetyPermit;
 use App\Models\SafetyWorkItem;
@@ -87,7 +88,27 @@ class DailyPlanService
             'source' => '안전 작업카드',
         ])->values()->all();
 
-        // 작업카드가 아직 없는 아침이면 어제 출역 인원을 그대로 제안한다.
+        // 작업카드가 없으면 <b>오늘 대화방에서 보고된 출역</b>을 쓴다(상황실·공정운영방 등 모든 방 →
+        // OpsModuleRouter 가 OpsLaborReport 로 기록). 원인(2026-12-06 시연): AI 가 "배관 5명, 전기 3명"
+        // 을 이미 읽어 기록했는데, 계획서는 어제 출역만 봐서 칸이 비어 있었다.
+        if ($crews === []) {
+            $crews = OpsLaborReport::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->whereDate('work_date', $date)
+                ->with('company')
+                ->orderBy('id')
+                ->get()
+                ->map(fn (OpsLaborReport $r): array => [
+                    'company' => $r->company?->name ?: (str_ends_with((string) $r->company_label, '(업체 미상)') ? '' : $r->label()),
+                    'trade' => (string) $r->trade,
+                    'headcount' => (int) $r->headcount,
+                    'location' => '',
+                    'work' => (string) ($r->note ?? ''),
+                    'source' => '대화방 보고',
+                ])->values()->all();
+        }
+
+        // 그것도 없는 이른 아침이면 어제 출역 인원을 그대로 제안한다.
         // 대개 같은 팀이 같은 일을 이어서 하므로, 빈 표보다 훨씬 낫다.
         if ($crews === []) {
             $crews = OpsLaborReport::query()
@@ -158,6 +179,21 @@ class DailyPlanService
                 }
             }
         }
+
+        // 대화방에서 나온 «오늘 할 일» — 어제 저녁 "내일은 3층 슬리브" 나 오늘 아침 계획 글.
+        // 판독기가 날짜를 실제 날짜로 바꿔 두므로(occurred_on) 그 날짜가 오늘인 계획만 가져온다.
+        OpsIntakeItem::query()
+            ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+            ->where('category', 'plan')
+            ->whereDate('occurred_on', $date)
+            ->where('status', '!=', 'dismissed')
+            ->orderBy('id')
+            ->pluck('summary')
+            ->each(function ($line) use (&$carryOver): void {
+                if (is_string($line) && trim($line) !== '') {
+                    $carryOver[] = trim($line);
+                }
+            });
 
         // 액션 아이템에서 "오늘 마감" 인 것들 — 원청 지시·승인·준비물.
         foreach ($this->actions->board($siteId, $date)['today'] ?? [] as $row) {
