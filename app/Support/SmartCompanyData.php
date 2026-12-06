@@ -74,6 +74,7 @@ use App\Services\Finance\ExpenseReviewService;
 use App\Services\Finance\GcClaimWorkbookService;
 use App\Services\Finance\ProgressBillingDrafter;
 use App\Services\Finance\ReceiptClaimConnector;
+use App\Services\Finance\SiteCostLedger;
 use App\Services\GeminiReceiptAnalyzer;
 use App\Services\Hr\GlobalHrService;
 use App\Services\IntegratedDocumentService;
@@ -388,6 +389,10 @@ class SmartCompanyData
             'api_listGcClaims' => app(GcClaimWorkbookService::class)->applications((int) ($args[0] ?? 0)),
             'api_previewGcClaim' => app(GcClaimWorkbookService::class)->preview((int) ($args[0] ?? 0)),
             'api_getReceiptClaims' => app(ReceiptClaimConnector::class)->view((int) ($args[0] ?? 0)),
+            // 현장 손익표 — 계약 줄마다 받을 돈 대 들어간 돈, 그리고 BOQ 줄 → 계약 줄 연결.
+            'api_getSiteCostReport' => app(SiteCostLedger::class)->report((int) ($args[0] ?? 0)),
+            'api_getSiteCostLinks' => app(SiteCostLedger::class)->links((int) ($args[0] ?? 0)),
+            'api_linkBoqToContractLine' => app(SiteCostLedger::class)->link(is_array($args[0] ?? null) ? $args[0] : []),
             'api_linkReceiptLine' => app(ReceiptClaimConnector::class)->link(is_array($args[0] ?? null) ? $args[0] : []),
             'api_submitRfi' => app(ContractChangeService::class)->submit(is_array($args[0] ?? null) ? $args[0] : []),
             'api_decideRfi' => app(ContractChangeService::class)->decide(is_array($args[0] ?? null) ? $args[0] : []),

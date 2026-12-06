@@ -104,7 +104,8 @@ class ReceiptInboxProcessor
             if (! $item->communication_message_file_id) {
                 DB::transaction(function () use ($item, $inbox, $extension, $mime, $bytes) {
                     $message = CommunicationMessage::create(['communication_room_id' => $inbox->communication_room_id, 'company_id' => $inbox->company_id, 'site_id' => $inbox->site_id,
-                        'sender_user_id' => $inbox->created_by, 'kind' => 'message', 'body' => 'OneDrive 영수증 접수: '.$item->name, 'status' => 'sent', 'sent_at' => now(),
+                        // The room stream selects active messages; "sent" is not a publication status.
+                        'sender_user_id' => $inbox->created_by, 'kind' => 'message', 'body' => 'OneDrive 영수증 접수: '.$item->name, 'status' => 'active', 'sent_at' => now(),
                         'payload' => ['receipt_intake' => true, 'receipt_inbox_item_id' => $item->id, 'receipt_inbox_id' => $inbox->id, 'source' => 'onedrive_receipt_inbox']]);
                     $file = CommunicationMessageFile::create(['communication_message_id' => $message->id, 'disk' => $item->disk, 'path' => $item->path, 'original_name' => $item->name,
                         'mime_type' => $mime, 'extension' => $extension, 'file_size' => strlen($bytes), 'kind' => str_starts_with($mime, 'image/') ? 'image' : 'document', 'processing_status' => 'analyzing',
