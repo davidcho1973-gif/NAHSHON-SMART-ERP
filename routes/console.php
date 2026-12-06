@@ -4,12 +4,15 @@
 // Dispatch only: per-inbox shared unique jobs and SQL leases replace a global
 // five-minute scheduler mutex that could leave every inbox waiting after interruption.
 Schedule::command('receipts:scan-inboxes')->everyMinute();
-// Keep short discovery independent from long AI calls. Remain alive through an empty
-// queue so a scan finishing moments later does not cost another whole scheduler tick.
-Schedule::command('queue:work document-analysis --queue=receipt-inbox-scan --sleep=1 --max-time=55 --tries=3 --timeout=240')
-    ->everyMinute()->name('receipt-inbox-scan-worker')->withoutOverlapping(5)->runInBackground();
-Schedule::command('queue:work document-analysis --queue=receipt-inbox --sleep=1 --max-time=55 --tries=3 --timeout=720')
-    ->everyMinute()->name('receipt-inbox-analysis-worker')->withoutOverlapping(15)->runInBackground();
+// Supervised consumers restart with their instance, without waiting for an old
+// scheduler mutex to expire after deployment. Keep the finite fallback only for
+// deployments that have not provisioned the two dedicated background processes.
+if (! config('receipt-inbox.supervised_workers', false)) {
+    Schedule::command('queue:work document-analysis --queue=receipt-inbox-scan --sleep=1 --max-time=55 --tries=3 --timeout=240')
+        ->everyMinute()->name('receipt-inbox-scan-worker')->withoutOverlapping(5)->runInBackground();
+    Schedule::command('queue:work document-analysis --queue=receipt-inbox --sleep=1 --max-time=55 --tries=3 --timeout=720')
+        ->everyMinute()->name('receipt-inbox-analysis-worker')->withoutOverlapping(15)->runInBackground();
+}
 
 // Chat uploads return after durable storage. Finite workers handle intake/archive and
 // AI independently, so slow analysis cannot block file delivery or other queue families.
