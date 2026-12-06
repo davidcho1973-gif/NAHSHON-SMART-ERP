@@ -193,7 +193,8 @@ class SlackIncrementalIntake
                         ->where(function (Builder $q): void {
                             $q->whereNull('intake_state')->orWhere('intake_state', 'cancelled')
                                 ->orWhere(fn (Builder $q) => $q->where('intake_state', 'verified')
-                                    ->where('intake_checked_at', '<=', now()->subHour()));
+                                    // Query bindings otherwise drop the timezone offset before PostgreSQL sees them.
+                                    ->where('intake_checked_at', '<=', now()->subHour()->format('Y-m-d H:i:sP')));
                         })->orderByRaw('intake_checked_at ASC NULLS FIRST')->orderBy('id')->lockForUpdate()->first();
                     if ($due) {
                         $receipt = $this->archives->reservePinned($due->anchor_ts, $connection, $owner, $current->only(self::TARGET));
@@ -214,7 +215,7 @@ class SlackIncrementalIntake
             // Never copy provider bodies, tokens, file URLs or exception chains into receipts/logs.
             try {
                 SlackIntakeFeed::whereKey($feed->id)->where('enabled', true)->where('discovered_through', $cursor)
-                    ->update(['last_polled_at' => now(), 'last_error' => self::FAILURE]);
+                    ->update(['last_polled_at' => now()->format('Y-m-d H:i:sP'), 'last_error' => self::FAILURE]);
             } catch (Throwable) {
                 // An unavailable database cannot save diagnostics; still expose only the fixed error.
             }

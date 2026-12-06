@@ -161,14 +161,23 @@ class QueuedSlackArchiveTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_queued_success_reuses_original_bytes_and_pinned_target_without_business_or_ai_jobs(): void
+    public static function databaseTimezones(): array
     {
+        return ['UTC database' => ['UTC'], 'Phoenix database' => ['America/Phoenix']];
+    }
+
+    #[DataProvider('databaseTimezones')]
+    public function test_queued_success_reuses_original_bytes_and_pinned_target_without_business_or_ai_jobs(string $timezone): void
+    {
+        $this->freezeTime();
+        DB::statement("SET LOCAL TIME ZONE '".$timezone."'");
         $receipt = $this->queued();
         $this->connection->update(['selected_folder_id' => 'folder-new']);
         $this->job($receipt)->handle($this->service());
         $this->assertSame('verified', $receipt->fresh()->intake_state);
         $this->assertSame('verified', $receipt->fresh()->status);
         $this->assertNotNull($receipt->fresh()->intake_checked_at);
+        $this->assertSame(now()->timestamp, $receipt->fresh()->intake_checked_at->timestamp);
         $this->assertSame(['thread', 'file'], $this->reads);
         $this->assertCount(2, $this->remote);
         $file = $receipt->items()->where('kind', 'file')->firstOrFail();
@@ -189,6 +198,19 @@ class QueuedSlackArchiveTest extends TestCase
     public static function noOpStates(): array
     {
         return ['missing' => ['missing'], 'old generation' => ['stale'], 'cancelled' => ['cancelled'], 'already verified' => ['verified']];
+    }
+
+    #[DataProvider('databaseTimezones')]
+    public function test_terminal_failure_records_the_same_instant_in_every_database_timezone(string $timezone): void
+    {
+        $this->freezeTime();
+        DB::statement("SET LOCAL TIME ZONE '".$timezone."'");
+        $receipt = $this->queued();
+        $this->service()->markQueuedFailed($receipt->id, $receipt->intake_request_id);
+        $this->assertSame('failed', $receipt->fresh()->intake_state);
+        $this->assertSame(now()->timestamp, $receipt->fresh()->intake_checked_at->timestamp);
+        $this->assertSame([], $this->reads);
+        Http::assertNothingSent();
     }
 
     #[DataProvider('noOpStates')]

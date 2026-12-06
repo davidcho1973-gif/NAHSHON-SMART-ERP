@@ -315,10 +315,12 @@ class SlackIncrementalIntakeTest extends TestCase
 
     public function test_reader_failure_does_not_advance_or_expose_provider_errors(): void
     {
+        DB::statement("SET LOCAL TIME ZONE 'UTC'");
         $feed = $this->enable();
         $this->onHistory = fn () => throw new RuntimeException('provider-body-private-url-token');
         $this->assertSafeFailure(fn () => $this->intake->poll());
         $this->assertSame($this->startTimestamp(), $feed->fresh()->discovered_through);
+        $this->assertSame(now()->timestamp, $feed->fresh()->last_polled_at->timestamp);
         $this->assertDatabaseCount('jobs', 0);
     }
 
@@ -351,8 +353,15 @@ class SlackIncrementalIntakeTest extends TestCase
         $this->assertDatabaseCount('jobs', 0);
     }
 
-    public function test_recheck_uses_one_due_receipt_and_never_resets_failed_or_recent_verified_requests(): void
+    public static function databaseTimezones(): array
     {
+        return ['UTC database' => ['UTC'], 'Phoenix database' => ['America/Phoenix']];
+    }
+
+    #[DataProvider('databaseTimezones')]
+    public function test_recheck_uses_one_due_receipt_and_never_resets_failed_or_recent_verified_requests(string $timezone): void
+    {
+        DB::statement("SET LOCAL TIME ZONE '".$timezone."'");
         $feed = $this->enable();
         $failed = $this->receipt($feed, 1, ['intake_state' => 'failed']);
         $recent = $this->receipt($feed, 2, ['intake_state' => 'verified', 'intake_checked_at' => now()->subMinutes(59)]);

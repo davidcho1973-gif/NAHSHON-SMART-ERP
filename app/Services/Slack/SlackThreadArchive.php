@@ -110,7 +110,7 @@ class SlackThreadArchive
                 $result = $this->preserve($archive, $actor);
                 SlackOriginalArchive::whereKey($archiveId)->where('intake_request_id', $requestId)
                     ->where('intake_state', 'processing')->update([
-                        'intake_state' => 'verified', 'intake_checked_at' => now(), 'intake_error' => null,
+                        'intake_state' => 'verified', 'intake_checked_at' => now()->format('Y-m-d H:i:sP'), 'intake_error' => null,
                     ]);
 
                 return $result;
@@ -128,7 +128,7 @@ class SlackThreadArchive
     {
         SlackOriginalArchive::whereKey($archiveId)->where('intake_request_id', $requestId)
             ->whereIn('intake_state', ['queued', 'processing'])->update([
-                'intake_state' => 'failed', 'intake_checked_at' => now(), 'intake_error' => self::FAILURE,
+                'intake_state' => 'failed', 'intake_checked_at' => now()->format('Y-m-d H:i:sP'), 'intake_error' => self::FAILURE,
             ]);
     }
 
