@@ -613,12 +613,13 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/attendance-app/sites/{site}/ai', ChatPersonalAssistantController::class)->name('communication.assistant.site');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
         // Company receipt inboxes use only explicitly mapped shared folders and public site rooms.
+        // Numeric throttles otherwise share the same user key with foreground chat polling.
         Route::get('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'index'])->name('receipt-inboxes.index');
-        Route::get('/attendance-app/messages/receipt-inboxes/folders', [\App\Http\Controllers\ReceiptInboxController::class, 'folders'])->middleware('throttle:30,1')->name('receipt-inboxes.folders');
-        Route::post('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'store'])->middleware('throttle:10,1')->name('receipt-inboxes.store');
-        Route::post('/attendance-app/messages/receipt-inboxes/{inbox}', [\App\Http\Controllers\ReceiptInboxController::class, 'update'])->middleware('throttle:10,1')->name('receipt-inboxes.update');
-        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/retry', [\App\Http\Controllers\ReceiptInboxController::class, 'retry'])->middleware('throttle:10,1')->name('receipt-inboxes.retry');
-        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/dismiss', [\App\Http\Controllers\ReceiptInboxController::class, 'dismiss'])->middleware('throttle:10,1')->name('receipt-inboxes.dismiss');
+        Route::get('/attendance-app/messages/receipt-inboxes/folders', [\App\Http\Controllers\ReceiptInboxController::class, 'folders'])->middleware('throttle:30,1,receipt-inbox-folders')->name('receipt-inboxes.folders');
+        Route::post('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'store'])->middleware('throttle:10,1,receipt-inbox-mutations')->name('receipt-inboxes.store');
+        Route::post('/attendance-app/messages/receipt-inboxes/{inbox}', [\App\Http\Controllers\ReceiptInboxController::class, 'update'])->middleware('throttle:10,1,receipt-inbox-mutations')->name('receipt-inboxes.update');
+        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/retry', [\App\Http\Controllers\ReceiptInboxController::class, 'retry'])->middleware('throttle:10,1,receipt-inbox-mutations')->name('receipt-inboxes.retry');
+        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/dismiss', [\App\Http\Controllers\ReceiptInboxController::class, 'dismiss'])->middleware('throttle:10,1,receipt-inbox-mutations')->name('receipt-inboxes.dismiss');
         Route::get('/attendance-app/messages/receipt-inbox-items/{item}/original', [\App\Http\Controllers\ReceiptInboxController::class, 'original'])->name('receipt-inboxes.original');
         Route::get('/attendance-app/messages/drive', [ChatDriveController::class, 'index'])->name('communication.drive');
         Route::get('/attendance-app/messages/drive/folders', [ChatDriveController::class, 'folders'])->middleware('throttle:30,1')->name('communication.drive.folders');

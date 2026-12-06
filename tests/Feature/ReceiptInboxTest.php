@@ -230,6 +230,18 @@ class ReceiptInboxTest extends TestCase
         $this->assertSame('document:'.$item->intelligent_document_id, $expense->source_ref);
         $this->assertNull($expense->reviewed_at);
         $this->assertTrue($item->file->message->payload['receipt_intake']);
+        // Exercise the actual room feed, not only the persisted source linkage:
+        // an unsupported message status hid the original while its AI reply appeared.
+        $messages = $this->actingAsPersonalAppUser($this->owner)
+            ->getJson(route('communication.stream', ['room' => $this->inbox->communication_room_id, 'after' => 0]))
+            ->assertOk()->json('messages');
+        $source = collect($messages)->firstWhere('id', $item->file->communication_message_id);
+        $this->assertNotNull($source, 'The receipt original must appear in the same room as its analysis.');
+        $this->assertSame('OneDrive 영수증 접수: '.$remote['name'], $source['body']);
+        $this->assertCount(1, $source['files']);
+        $this->assertSame($item->file->id, $source['files'][0]['id']);
+        $this->assertSame($remote['name'], $source['files'][0]['name']);
+        $this->assertSame(route('communication.file', ['room' => $this->inbox->communication_room_id, 'file' => $item->file], false), $source['files'][0]['url']);
         Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
         Queue::assertNotPushed(ArchiveChatAttachmentJob::class);
         $state = app(ReceiptInboxService::class)->followupState($this->owner, $item->id);
@@ -453,6 +465,52 @@ class ReceiptInboxTest extends TestCase
         $this->assertTrue(app(ReceiptInboxService::class)->followupState($this->owner, $normal->id)['cancelled']);
         $this->assertNotNull($normal->fresh()->document);
         Storage::disk($normal->disk)->assertExists($normal->path);
+    }
+
+    public function test_room_notification_polling_does_not_consume_receipt_mutation_limit(): void
+    {
+        $this->freezeSecond();
+        $item = $this->item($this->remote('heic', 'v1', 'photo.heic'));
+        $this->actingAsPersonalAppUser($this->owner);
+        for ($poll = 0; $poll < 11; $poll++) {
+            $this->getJson(route('communication.notifications.poll'))->assertOk();
+        }
+        $this->postJson(route('receipt-inboxes.dismiss', $item), ['reason' => '합성 검증 자료를 업무 대상에서 제외'])
+            ->assertOk();
+        $this->assertSame('dismissed', $item->fresh()->status);
+    }
+
+    public function test_receipt_mutations_keep_shared_ten_per_minute_limit(): void
+    {
+        $this->freezeSecond();
+        $item = $this->item($this->remote('heic', 'v1', 'photo.heic'));
+        $this->actingAsPersonalAppUser($this->owner);
+        for ($attempt = 0; $attempt < 9; $attempt++) {
+            $this->postJson(route('receipt-inboxes.update', $this->inbox), ['action' => 'pause'])->assertOk();
+        }
+        $this->postJson(route('receipt-inboxes.dismiss', $item), ['reason' => '합성 검증 자료를 업무 대상에서 제외'])->assertOk();
+        $this->postJson(route('receipt-inboxes.update', $this->inbox), ['action' => 'pause'])->assertStatus(429);
+        $this->travel(61)->seconds();
+        $this->postJson(route('receipt-inboxes.update', $this->inbox), ['action' => 'pause'])->assertOk();
+    }
+
+    public function test_receipt_folder_budget_is_separate_from_polling_and_mutations_and_still_limited(): void
+    {
+        $this->freezeSecond();
+        $this->actingAsPersonalAppUser($this->owner);
+        for ($poll = 0; $poll < 31; $poll++) {
+            $this->getJson(route('communication.notifications.poll'))->assertOk();
+        }
+        Http::fake([
+            $this->base.'shared' => Http::response(['id' => 'shared', 'name' => 'Company shared', 'folder' => []]),
+            $this->base.'shared/children*' => Http::response(['value' => []]),
+        ]);
+        $url = route('receipt-inboxes.folders', ['destination_id' => $this->inbox->chat_drive_destination_id, 'room_id' => $this->inbox->communication_room_id]);
+        for ($browse = 0; $browse < 30; $browse++) {
+            $this->getJson($url)->assertOk()->assertJsonPath('folder.id', 'shared');
+        }
+        $this->getJson($url)->assertStatus(429);
+        $this->postJson(route('receipt-inboxes.update', $this->inbox), ['action' => 'pause'])->assertOk();
     }
 
     public function test_graph_literal_bang_drive_id_cursor_matches_encoded_request_scope(): void
