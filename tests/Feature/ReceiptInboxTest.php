@@ -493,6 +493,9 @@ class ReceiptInboxTest extends TestCase
         $this->assertNotSame($failed['fingerprint'], $recovered['fingerprint']);
         $this->inbox->update(['last_scanned_at' => now()->addMinute()]);
         $this->assertSame($recovered['fingerprint'], $service->followupInboxState($this->owner, $this->inbox->id)['fingerprint']);
+        $this->inbox->update(['last_scanned_at' => now()->subMinutes(20)]);
+        $this->assertFalse($service->followupInboxState($this->owner, $this->inbox->id)['complete']);
+        $this->assertNotSame($recovered['fingerprint'], $service->followupInboxState($this->owner, $this->inbox->id)['fingerprint']);
         $this->inbox->update(['enabled' => false, 'status' => 'paused']);
         $this->assertTrue($service->followupInboxState($this->owner, $this->inbox->id)['cancelled']);
         $this->assertDatabaseCount('receipt_inbox_items', 0);

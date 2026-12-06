@@ -196,13 +196,13 @@ class ReceiptInboxService
         $this->access->view($inbox, $actor);
         abort_if($inbox->is_sample, 404);
         $paused = ! $inbox->enabled && $inbox->status === 'paused';
-        $healthy = $inbox->enabled && $inbox->status === 'active' && $inbox->last_scanned_at && ! $inbox->last_error;
+        $healthy = $inbox->enabled && $inbox->status === 'active' && $inbox->last_scanned_at && $inbox->last_scanned_at->gte(now()->subMinutes(15)) && ! $inbox->last_error;
 
         return ['company_id' => $inbox->company_id, 'site_id' => $inbox->site_id, 'owner_id' => $inbox->created_by,
             'title' => 'OneDrive 영수증 접수 연결 확인', 'stage' => $healthy ? 'completed' : 'intake_connection_error',
             'next_action' => $healthy ? '접수 폴더 변경 감지 정상' : '영수증 접수 설정에서 연결 권한·폴더·최근 점검 오류를 확인하고 재개하세요.',
             'complete' => (bool) $healthy, 'cancelled' => $paused,
-            'fingerprint' => hash('sha256', json_encode([$inbox->enabled, $inbox->status, $inbox->last_error, (bool) $inbox->last_scanned_at])),
+            'fingerprint' => hash('sha256', json_encode([$inbox->enabled, $inbox->status, $inbox->last_error, (bool) $inbox->last_scanned_at, (bool) $healthy])),
             'source_url' => '/attendance-app/messages/receipt-inboxes', 'due_at' => null];
     }
 }
