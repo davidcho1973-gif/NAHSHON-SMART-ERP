@@ -95,7 +95,14 @@ class DailyReportMailer
             ->first();
 
         if (! $report) {
-            return ['success' => false, 'error' => "{$date} 보고서가 아직 없습니다. 먼저 작성해 주세요."];
+            // 자동 발송에서 "보고서가 아직 없다" 는 사고가 아니라 아직 아무도 시작하지
+            // 않은 것이다 — 제출 전·마감 미완료와 같은 보류다. 이걸 실패로 돌려주면
+            // 보고서를 안 쓰는 날(휴일 포함)마다 현장별 긴급 알림이 쌓이고, 미제출은
+            // 이미 '오늘 보고 미제출' 알림이 따로 챙기므로 같은 일을 두 번 알리게 된다.
+            // 손으로 보낼 때는 지금처럼 이유를 보여 준다.
+            return $auto
+                ? ['success' => false, 'error' => "{$date} 보고서가 아직 없습니다(자동 발송 보류).", 'held' => true]
+                : ['success' => false, 'error' => "{$date} 보고서가 아직 없습니다. 먼저 작성해 주세요."];
         }
 
         // 내용이 있는지 먼저 본다. 자동 발송에서는 더 엄격하게(제출된 것만).
@@ -217,7 +224,10 @@ class DailyReportMailer
     {
         if ($kind === ReportRecipient::PLAN) {
             if (! $report->hasPlan()) {
-                return ['success' => false, 'error' => '작업계획서 내용이 비어 있습니다. 먼저 작성해 주세요.'];
+                // 자동 발송에서 빈 계획서는 아직 안 쓴 것 — 보류. 손으로 보낼 때만 이유를 말한다.
+                return $auto
+                    ? ['success' => false, 'error' => '작업계획서가 아직 비어 있습니다(자동 발송 보류).', 'held' => true]
+                    : ['success' => false, 'error' => '작업계획서 내용이 비어 있습니다. 먼저 작성해 주세요.'];
             }
             if ($auto && $report->plan_status !== DailyClosingReport::PLAN_SUBMITTED) {
                 return ['success' => false, 'error' => '작업계획서가 아직 제출 전입니다(자동 발송 보류).', 'held' => true];
