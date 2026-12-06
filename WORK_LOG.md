@@ -1443,3 +1443,10 @@ User reported generic file/role questions returning the same private-ask notice.
 - ExpenseReviewService now reloads the current reviewer and persisted expense, requires active money authority, checks canonical company/site grants, and binds JobDataScope to the explicit reviewer for managed assignments. Null-site records cannot bypass a site grant; mismatched company/site and forged in-memory scope are denied. Both receipt HTTP and finance API retain the same service rule.
 - Positive legacy test now declares the actual permitted site/company instead of implicitly granting an unassigned admin every site. No role or permission was broadened.
 - Validation: boundary tests failed before the fix; finance/mobile/managed/claim regression passed 83 tests / 406 assertions. Final boundary plus finance tests passed 16 / 43 including revoked reviewer stale-instance protection. Synthetic isolated PostgreSQL only, no real approvals/payments/messages.
+
+## 2026-12-05 — Serialize expense approval with pending material mapping
+
+- ExpenseReviewService now locks the canonical expense inside one transaction before reloading the reviewer and checking current scope/state, so concurrent pending material/process mapping and approval cannot both act on stale expense data.
+- Decision reply rows remain part of the transaction; webpush is deferred until commit so a rolled-back approval cannot notify users as successful.
+- A real two-connection PostgreSQL regression holds the competing expense lock, verifies approval waits (55P03 lock timeout), commits a foreign-site mapping, verifies approval then denies it, and verifies an authorized site still succeeds.
+- Validation: 30 focused finance/scope/concurrency/chat tests passed, 127 assertions. Pint and diff checks pass. Synthetic isolated database only; no production approvals, payments or external notifications.

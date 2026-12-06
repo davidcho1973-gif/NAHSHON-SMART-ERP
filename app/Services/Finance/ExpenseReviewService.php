@@ -10,6 +10,7 @@ use App\Services\Communication\DecisionReplyConnector;
 use App\Support\AccessPolicy;
 use App\Support\AiInformationAccess;
 use App\Support\JobAccess;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 경비 승인 규칙의 정본 — 누가, 어떤 상태로 바꿀 수 있는가.
@@ -40,6 +41,13 @@ class ExpenseReviewService
      */
     public function review(MobileExpense $expense, string $decision, ?User $reviewer): array
     {
+        return DB::transaction(fn () => $this->reviewLocked($expense, $decision, $reviewer));
+    }
+
+    private function reviewLocked(MobileExpense $expense, string $decision, ?User $reviewer): array
+    {
+        // Serialize against pending mapping changes on the same canonical expense row.
+        $current = MobileExpense::withoutGlobalScope(JobDataScope::class)->lockForUpdate()->find($expense->id);
         $reviewer = $reviewer?->fresh();
         if (JobAccess::managed($reviewer) && $reviewer->access_role !== 'super_admin'
             && ! JobAccess::can($reviewer, 'finance', $decision === 'paid' ? 'pay' : 'approve')) {
@@ -55,7 +63,6 @@ class ExpenseReviewService
 
         // The reviewer argument is authoritative even in jobs/services without HTTP auth.
         // Reload persisted scope: a caller-supplied or stale model cannot substitute its site.
-        $current = MobileExpense::withoutGlobalScope(JobDataScope::class)->find($expense->id);
         if (! $current || ! $this->withinScope($current, $reviewer)) {
             return ['success' => false, 'message' => '담당 범위 밖의 경비입니다.'];
         }
