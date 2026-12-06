@@ -206,6 +206,6 @@ class SiteCostLedgerTest extends TestCase
         $this->postJson('/smart-company-api/api_linkBoqToContractLine', ['args' => [['boqItemId' => $b->id, 'contractLineId' => $this->emt->id]]])
             ->assertOk()->assertJsonPath('success', true);
         $this->postJson('/smart-company-api/api_getSiteCostReport', ['args' => [$this->contract->id]])
-            ->assertOk()->assertJsonPath('totals.estimate', 9000.0);
+            ->assertOk()->assertJsonPath('totals.estimate', 9000);
     }
 }
