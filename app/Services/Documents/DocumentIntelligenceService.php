@@ -12,6 +12,7 @@ use App\Services\Communication\ChatDocumentReplyConnector;
 use App\Services\Equipment\DocumentEquipmentConnector;
 use App\Services\Finance\BillingInflowConnector;
 use App\Services\Finance\DocumentExpenseConnector;
+use App\Services\ReceiptInbox\ReceiptInboxAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -72,6 +73,8 @@ class DocumentIntelligenceService
 
                 return $document;
             }
+            // Receipt folder permissions may change during the external AI call. Check before any ledger writes.
+            app(ReceiptInboxAccess::class)->authorizeDocumentCommit($document, $runToken);
             // A durable source marker defines intake purpose even after later reanalysis.
             // Evidence collection must never create payable expenses, receipts or tasks.
             $evidenceOnly = $document->isClaimEvidence();
