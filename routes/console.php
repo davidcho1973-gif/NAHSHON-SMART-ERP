@@ -7,6 +7,13 @@ Schedule::command('queue:work document-analysis --queue=chat-files --stop-when-e
 Schedule::command('queue:work document-analysis --queue=chat-analysis --stop-when-empty --max-time=50 --timeout=600 --tries=1')
     ->everyMinute()->name('chat-analysis-worker')->withoutOverlapping(15)->runInBackground();
 
+// Registration reads configuration only; the explicit feed and its pinned destination
+// are checked inside the command. Reuse the existing original-file worker, without AI.
+if (config('slack-intake.enabled') === true) {
+    Schedule::command('slack:sync-originals')->everyTenMinutes()
+        ->name('slack-original-intake')->withoutOverlapping(15)->runInBackground();
+}
+
 Artisan::command('mail-ai:refresh-model', function () {
     $state = app(MailAiModelPolicy::class)->refresh();
     $this->line(json_encode($state, JSON_UNESCAPED_UNICODE));

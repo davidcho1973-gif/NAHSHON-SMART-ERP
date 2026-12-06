@@ -1,6 +1,17 @@
 <section aria-labelledby="slack-history-heading">
     <h2 id="slack-history-heading">{{ __('Slack 원본 보관 기록') }}</h2>
-    <p class="drive-note">{{ __('지정한 Slack 대화의 보관 결과입니다. 새 메시지 자동 수신은 아직 연결되어 있지 않습니다.') }}</p>
+    @if(($slackIntake['exists'] ?? false) && ($slackIntake['enabled'] ?? false))
+        @if(($slackIntake['configured'] ?? false) && ($slackIntake['connection_active'] ?? false) && empty($slackIntake['last_error']))
+            <p class="drive-note">{{ __('지정한 Slack 대화의 자동 보관이 켜져 있습니다. 약 10분마다 새 자료를 확인하며, 저장 완료 여부는 아래 기록에서 확인하세요.') }}</p>
+        @else
+            <p role="status">{{ __('Slack 자동 보관 연결 확인이 필요합니다. 이미 보관한 원본은 유지됩니다.') }}</p>
+        @endif
+        <p class="drive-note">{{ __('자동 보관 폴더') }}: {{ $slackIntake['folder_name'] }} · {{ __('대기·처리 중 :count건', ['count' => ($slackIntake['counts']['queued'] ?? 0) + ($slackIntake['counts']['processing'] ?? 0)]) }} · {{ __('확인 필요 :count건', ['count' => $slackIntake['counts']['failed'] ?? 0]) }}</p>
+    @elseif($slackIntake['exists'] ?? false)
+        <p class="drive-note">{{ __('Slack 자동 보관이 중지되어 있습니다. 이미 보관한 원본은 유지됩니다.') }}</p>
+    @else
+        <p class="drive-note">{{ __('지정한 Slack 대화의 보관 결과입니다. 새 메시지 자동 수신은 아직 연결되어 있지 않습니다.') }}</p>
+    @endif
     <p class="drive-note">{{ __('표시된 확인 시점에 저장본을 원본과 대조한 기록입니다. 이 화면을 열 때 다시 검증하지는 않습니다.') }}</p>
     @forelse($slackHistory['archives'] as $archive)
         @php
@@ -8,6 +19,8 @@
             $archiveLabel = $archive['source_complete'] ? __('원본 일치 확인 완료') : match ($archive['status']) {
                 'stored_verified' => $receivedVerified ? __('접수된 원본 확인 완료') : __('보관 기록 확인 필요'),
                 'collecting', 'saving' => __('원본 보관·검증 중'),
+                'queued' => __('원본 보관 대기'),
+                'cancelled' => __('자동 보관 취소됨'),
                 'partial' => $archive['counts']['verified'] > 0 ? __('일부 원본 보관 완료') : __('보관 기록 확인 필요'),
                 'failed' => __('보관 실패 · 확인 필요'),
                 default => __('보관 기록 확인 필요'),
