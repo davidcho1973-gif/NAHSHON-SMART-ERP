@@ -7,6 +7,7 @@ use App\Models\CommunicationNotification;
 use App\Models\CommunicationRoom;
 use App\Models\DocumentActionItem;
 use App\Models\EquipmentRental;
+use App\Models\PayrollTimesheet;
 use App\Models\Site;
 use App\Models\User;
 use App\Models\WorkFollowup;
@@ -431,8 +432,8 @@ final class WorkFollowupService
             'source_url' => match ($row->source_type) {
                 'purchase_request' => '/attendance-app/purchase-requests?request='.$row->source_id, 'equipment_rental' => '/?view=equipment', 'chat' => '/attendance-app/messages/'.CommunicationMessage::find($row->source_id)?->communication_room_id.'?message='.$row->source_id,
                 'material_return' => '/attendance-app/material-stock?site_id='.$row->site_id.'&movement_id='.$row->source_id,
-                'labor_allocation' => '/attendance-app/labor-allocations?site_id='.$row->site_id.'&timesheet_id='.$row->source_id,
-                'receipt_inbox' => '/attendance-app/messages/receipt-inboxes?site_id='.$row->site_id.'&item_id='.$row->source_id,
+                'labor_allocation' => '/attendance-app/labor-allocations?site_id='.$row->site_id.'&date='.(PayrollTimesheet::find($row->source_id)?->work_date?->toDateString() ?? ''),
+                'receipt_inbox' => '/attendance-app/messages/receipt-inboxes?site_id='.$row->site_id.'&item='.$row->source_id,
                 default => null
             },
             'events' => $row->events()->reorder('id', 'desc')->limit(30)->get()->map(fn ($e) => ['id' => $e->id, 'kind' => $e->kind, 'message' => $e->message, 'evidence_ref' => $e->evidence_ref, 'created_at' => $e->created_at?->toIso8601String()])->all(),
