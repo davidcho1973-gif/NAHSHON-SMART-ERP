@@ -1,5 +1,16 @@
 <?php
 
+// Discover receipts before foreground housekeeping can delay this scheduler tick.
+// Dispatch only: per-inbox shared unique jobs and SQL leases replace a global
+// five-minute scheduler mutex that could leave every inbox waiting after interruption.
+Schedule::command('receipts:scan-inboxes')->everyMinute();
+// Keep short discovery independent from long AI calls. Remain alive through an empty
+// queue so a scan finishing moments later does not cost another whole scheduler tick.
+Schedule::command('queue:work document-analysis --queue=receipt-inbox-scan --sleep=1 --max-time=55 --tries=3 --timeout=240')
+    ->everyMinute()->name('receipt-inbox-scan-worker')->withoutOverlapping(5)->runInBackground();
+Schedule::command('queue:work document-analysis --queue=receipt-inbox --sleep=1 --max-time=55 --tries=3 --timeout=720')
+    ->everyMinute()->name('receipt-inbox-analysis-worker')->withoutOverlapping(15)->runInBackground();
+
 // Chat uploads return after durable storage. Finite workers handle intake/archive and
 // AI independently, so slow analysis cannot block file delivery or other queue families.
 Schedule::command('queue:work document-analysis --queue=chat-files --stop-when-empty --max-time=50 --timeout=600 --tries=3')
@@ -190,8 +201,3 @@ Schedule::command('work:follow-up')->everyFiveMinutes()->withoutOverlapping(15)
 Schedule::command('queue:work document-analysis --queue=work-followup --stop-when-empty --max-time=50 --tries=1 --timeout=600')
     ->everyMinute()->withoutOverlapping(15)->runInBackground()
     ->when(fn (): bool => (bool) config('work_followup.enabled', false));
-
-// Dedicated opt-in inbox worker: never consumes the paused general documents queue.
-Schedule::command('receipts:scan-inboxes')->everyMinute()->withoutOverlapping(5);
-Schedule::command('queue:work document-analysis --queue=receipt-inbox --stop-when-empty --max-time=50 --tries=3 --timeout=720')
-    ->everyMinute()->withoutOverlapping(15)->runInBackground();
