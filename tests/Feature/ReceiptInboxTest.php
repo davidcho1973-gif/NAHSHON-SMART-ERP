@@ -230,6 +230,18 @@ class ReceiptInboxTest extends TestCase
         $this->assertSame('document:'.$item->intelligent_document_id, $expense->source_ref);
         $this->assertNull($expense->reviewed_at);
         $this->assertTrue($item->file->message->payload['receipt_intake']);
+        // Exercise the actual room feed, not only the persisted source linkage:
+        // an unsupported message status hid the original while its AI reply appeared.
+        $messages = $this->actingAsPersonalAppUser($this->owner)
+            ->getJson(route('communication.stream', ['room' => $this->inbox->communication_room_id, 'after' => 0]))
+            ->assertOk()->json('messages');
+        $source = collect($messages)->firstWhere('id', $item->file->communication_message_id);
+        $this->assertNotNull($source, 'The receipt original must appear in the same room as its analysis.');
+        $this->assertSame('OneDrive 영수증 접수: '.$remote['name'], $source['body']);
+        $this->assertCount(1, $source['files']);
+        $this->assertSame($item->file->id, $source['files'][0]['id']);
+        $this->assertSame($remote['name'], $source['files'][0]['name']);
+        $this->assertSame(route('communication.file', ['room' => $this->inbox->communication_room_id, 'file' => $item->file], false), $source['files'][0]['url']);
         Queue::assertNotPushed(AnalyzeIntelligentDocumentJob::class);
         Queue::assertNotPushed(ArchiveChatAttachmentJob::class);
         $state = app(ReceiptInboxService::class)->followupState($this->owner, $item->id);
