@@ -7,13 +7,14 @@ use App\Models\Company;
 use App\Models\Employee;
 use App\Models\IntegratedDocument;
 use App\Models\MemberDocument;
-use App\Models\PayrollRun;
 use App\Models\ProcurementItem;
 use App\Models\ProjectContractDocument;
 use App\Models\SafetyWorkIssue;
 use App\Models\SafetyWorkItem;
 use App\Models\Site;
+use App\Models\User;
 use App\Models\WbsItem;
+use App\Services\Alerts\UnifiedAlertService;
 use Illuminate\Support\Carbon;
 
 /**
@@ -24,7 +25,7 @@ use Illuminate\Support\Carbon;
  */
 class DashboardService
 {
-    public function overview(string $siteId = 'ALL'): array
+    public function overview(string $siteId = 'ALL', ?User $user = null): array
     {
         $siteRowId = $this->resolveSiteId($siteId);
         $today = Carbon::today()->toDateString();
@@ -34,40 +35,15 @@ class DashboardService
         $safety = $this->safety($siteRowId, $today);
         $procure = $this->procurement($siteRowId, $today);
         $docs = $this->expiringDocs($siteRowId);
-        $payrollPending = $this->payrollPending($siteRowId);
 
         // ── 리스크 트리아지 ──
-        $critical = [];
-        $warning = [];
-
-        foreach ($procure['critical'] as $p) {
-            $critical[] = ['module' => '조달', 'title' => $p['name'], 'detail' => $p['detail']];
-        }
-        foreach ($tasks['highRiskNoPlan'] as $t) {
-            $critical[] = ['module' => '안전', 'title' => $t.' · 고위험 작업', 'detail' => '안전계획(PTW) 미발행 상태'];
-        }
-        foreach ($docs['d7'] as $d) {
-            $critical[] = ['module' => '서류', 'title' => $d['title'], 'detail' => $d['detail']];
-        }
-        foreach ($tasks['overdueCritical'] as $t) {
-            $critical[] = ['module' => '공정', 'title' => $t.' · 임계경로 지연', 'detail' => '계획 종료일 경과 · 준공 영향'];
-        }
-
-        foreach ($procure['warning'] as $p) {
-            $warning[] = ['module' => '조달', 'title' => $p['name'], 'detail' => $p['detail']];
-        }
-        if ($safety['tbmWaiting'] > 0) {
-            $warning[] = ['module' => '안전', 'title' => 'TBM 서명 대기 '.$safety['tbmWaiting'].'건', 'detail' => '작업 전 서명이 완료되어야 진행 가능'];
-        }
-        if ($safety['openIssues'] > 0) {
-            $warning[] = ['module' => '안전', 'title' => '미조치 안전 이슈 '.$safety['openIssues'].'건', 'detail' => '마감 전 조치 필요'];
-        }
-        if ($payrollPending > 0) {
-            $warning[] = ['module' => '급여', 'title' => '급여 정산 승인 대기 '.$payrollPending.'건', 'detail' => '확정 후 지급 가능'];
-        }
-        if ($docs['d30'] > 0) {
-            $warning[] = ['module' => '서류', 'title' => '만료 임박 서류 '.$docs['d30'].'건', 'detail' => '30일 이내 만료 · 갱신 준비'];
-        }
+        // "즉시조치·주의" 의 원본은 알림 센터와 같은 원장 하나다(UnifiedAlertService::openTriage).
+        // 예전엔 여기서 자체 규칙(조달 임계·PTW·서류 D-7·임계경로)으로 따로 세서, 같은 순간
+        // 대시보드 즉시조치 0건 / 알림 센터 긴급 362건이 나왔다. 그 규칙들은 원장 수집기로
+        // 옮겼고, 대시보드는 현장·권한 범위로 잘라 읽기만 한다.
+        $triage = app(UnifiedAlertService::class)->openTriage($user ?? auth()->user(), $siteRowId);
+        $critical = $triage['critical'];
+        $warning = $triage['warning'];
 
         // ── 정상 요약 ──
         $normal = [
@@ -85,7 +61,7 @@ class DashboardService
                 'critical' => $critical,
                 'warning' => $warning,
                 'normal' => $normal,
-                'counts' => ['critical' => count($critical), 'warning' => count($warning)],
+                'counts' => $triage['counts'],
             ],
             'ops' => [
                 'attendance' => $attendance,
@@ -94,7 +70,7 @@ class DashboardService
                 'arrivals' => ['total' => count($procure['arrivals']), 'inTransit' => $procure['inTransit'], 'list' => $procure['arrivals']],
                 'issues' => $safety['issueList'],
             ],
-            'aiBrief' => $this->brief($critical, $warning),
+            'aiBrief' => $this->brief($critical, $warning, $triage['counts']),
         ];
     }
 
@@ -298,26 +274,18 @@ class DashboardService
         return ['d7' => array_slice($d7, 0, 6), 'd30' => $d30, 'weekNew' => $weekNew];
     }
 
-    private function payrollPending(?int $siteRowId): int
-    {
-        // 급여 대장은 기간·회사 단위(현장 스코프 컬럼 없음) — 전사 기준 승인 대기 수.
-        return PayrollRun::query()
-            ->whereNotIn('status', ['approved', 'paid', 'completed'])
-            ->count();
-    }
-
-    private function brief(array $critical, array $warning): string
+    private function brief(array $critical, array $warning, array $counts): string
     {
         if ($critical !== []) {
             $top = $critical[0];
-            $more = count($critical) - 1;
+            $more = $counts['critical'] - 1;
             return sprintf('오늘 최우선은 [%s] %s 입니다. %s%s',
                 $top['module'], $top['title'], $top['detail'],
                 $more > 0 ? " 그 외 즉시조치 {$more}건이 있습니다." : ' 즉시 처리 후 작업을 진행하세요.');
         }
         if ($warning !== []) {
             return sprintf('즉시조치 항목은 없습니다. 주의 %d건(%s 등)을 오늘 중 확인하세요.',
-                count($warning), $warning[0]['title']);
+                $counts['warning'], $warning[0]['title']);
         }
 
         return '조치가 필요한 리스크가 없습니다. 모든 지표가 정상 범위입니다.';

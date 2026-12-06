@@ -48,6 +48,8 @@ class DashboardServiceTest extends TestCase
         IntegratedDocument::create(['title' => 'COI 대한설비', 'folder_code' => '08', 'site_id' => $site->id, 'status' => 'confirmed',
             'expires_on' => Carbon::today()->addDays(3)->toDateString()]);
 
+        // 즉시조치는 알림 센터와 같은 원장을 권한 범위로 읽는다 — 보는 사람이 있어야 한다.
+        $this->actingAs(\App\Models\User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']));
         $d = app(DashboardService::class)->overview('ST1');
 
         $this->assertTrue($d['success']);
