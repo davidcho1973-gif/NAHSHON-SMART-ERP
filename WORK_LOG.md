@@ -1510,3 +1510,11 @@ User reported generic file/role questions returning the same private-ask notice.
 ### 2026-12-05 · Codex · 공정 근무시간 / 확정 급여 배분
 - 승인 근태별 REG/OT 공정 배분 revision과 승인 이력, 정본 급여 원가 및 기존 지급 경비 참조를 추가했다. 근거 정정 시 stale와 후속 추적 재개 계약을 제공한다.
 - 상세: docs/WBS_LABOR_ALLOCATION.md. 로컬 격리 DB 합성 검증이며 운영 급여/지급은 변경하지 않았다. 배포와 운영 검증은 root 통합 단계다.
+
+## 2026-12-05 — Connected material, labor and OneDrive intake implementation
+
+- Material receipts remain canonical lots. Added append-only use/transfer/return/reversal, quantity locks/idempotency, receiving-site permissions and supplier credit/offset evidence on private durable storage. Approved source expenses remain immutable.
+- Approved REG/OT and historical payroll feed reviewed WBS allocations. Existing payroll expense IDs are reused; project payroll attribution is displayed separately from financial ledger totals, including missing/stale allocation warnings.
+- Added explicitly mapped OneDrive receipt folders, delta watermark/cursor, original SHA preservation, dedicated receipt-inbox queue, AI preview for samples and pending canonical finance for normal intake. Existing paused documents queue is excluded. Graph actual b! cursor encoding discrepancy was reproduced and covered.
+- Operational followup revisits returns, labor allocation and receipt settlement, reopens changed evidence, and tracks intake connection failures even before any file arrives. Source permissions remain authoritative. Negative and zero-net financial history stays visible in project costs and exports.
+- Validation so far: integrated focused PHP 109 tests/683 assertions passed before final inbox-health guard; final receipt/followup subset 32 tests/137 assertions passed. Actual Graph production folder/delta HTTP200, private S3 and OpenAI model policy configured; sample PNG and rollback-only actual-AI acceptance script prepared. Staging lacks OneDrive/OpenAI credentials, so external-provider verification will use isolated sample records with normal finance writes rolled back. Deployment and actual end-to-end samples remain pending at this commit.

@@ -21,6 +21,7 @@ use App\Services\Documents\DocumentCrossCheck;
 use App\Services\Documents\DocumentIntake;
 use App\Services\Documents\DocumentIntelligenceAnalyzer;
 use App\Services\Documents\KnowledgeKeeper;
+use App\Services\ReceiptInbox\ReceiptInboxAccess;
 use App\Services\ReceiptInbox\ReceiptInboxException;
 use App\Services\ReceiptInbox\ReceiptInboxGraph;
 use App\Services\ReceiptInbox\ReceiptInboxProcessor;
@@ -477,5 +478,37 @@ class ReceiptInboxTest extends TestCase
         $first = ReceiptInboxItem::oldest('id')->firstOrFail();
         $this->actingAsPersonalAppUser($this->owner);
         $this->get(route('receipt-inboxes.index', ['item' => $first->id]))->assertOk()->assertSee('receipt-1.heic')->assertDontSee('receipt-32.heic');
+    }
+
+    public function test_connection_failure_is_trackable_before_any_file_and_recovers(): void
+    {
+        $service = app(ReceiptInboxService::class);
+        $this->inbox->update(['status' => 'failed', 'last_error' => 'Connection unavailable']);
+        $this->assertSame([$this->inbox->id], $service->followupInboxCandidates($this->owner, $this->inbox->site_id, 0));
+        $failed = $service->followupInboxState($this->owner, $this->inbox->id);
+        $this->assertFalse($failed['complete']);
+        $this->inbox->update(['status' => 'active', 'last_error' => null, 'last_scanned_at' => now()]);
+        $recovered = $service->followupInboxState($this->owner, $this->inbox->id);
+        $this->assertTrue($recovered['complete']);
+        $this->assertNotSame($failed['fingerprint'], $recovered['fingerprint']);
+        $this->inbox->update(['last_scanned_at' => now()->addMinute()]);
+        $this->assertSame($recovered['fingerprint'], $service->followupInboxState($this->owner, $this->inbox->id)['fingerprint']);
+        $this->inbox->update(['enabled' => false, 'status' => 'paused']);
+        $this->assertTrue($service->followupInboxState($this->owner, $this->inbox->id)['cancelled']);
+        $this->assertDatabaseCount('receipt_inbox_items', 0);
+    }
+
+    public function test_new_reanalysis_token_does_not_bypass_inbox_revocation(): void
+    {
+        $remote = $this->remote();
+        $item = $this->item($remote);
+        $this->download($remote);
+        $this->analysis();
+        app(ReceiptInboxProcessor::class)->process($item->id);
+        $item->refresh();
+        $this->assertNotNull($item->intelligent_document_id);
+        $this->inbox->update(['enabled' => false, 'status' => 'paused']);
+        $this->expectException(AuthorizationException::class);
+        app(ReceiptInboxAccess::class)->authorizeDocumentCommit($item->document, 'different-reanalysis-token');
     }
 }

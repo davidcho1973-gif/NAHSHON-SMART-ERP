@@ -182,4 +182,27 @@ class ReceiptInboxService
             'stage' => $stage, 'next_action' => $action, 'complete' => (bool) $complete, 'cancelled' => ! $expense && $item->status === 'dismissed',
             'fingerprint' => hash('sha256', json_encode([$item->status, $item->error, $expense?->status, $expense?->updated_at?->toIso8601String()])), 'source_url' => '/attendance-app/messages/receipt-inboxes?item='.$item->id, 'due_at' => null];
     }
+
+    public function followupInboxCandidates(User $actor, int $siteId, int $afterId, int $limit = 50): array
+    {
+        // Mapping belongs to a public room. Returning IDs does not grant access to its files.
+        return ReceiptInbox::where('site_id', $siteId)->where('is_sample', false)->where('id', '>', $afterId)
+            ->orderBy('id')->limit(max(1, min(50, $limit)))->pluck('id')->all();
+    }
+
+    public function followupInboxState(User $actor, int $inboxId): array
+    {
+        $inbox = ReceiptInbox::findOrFail($inboxId);
+        $this->access->view($inbox, $actor);
+        abort_if($inbox->is_sample, 404);
+        $paused = ! $inbox->enabled && $inbox->status === 'paused';
+        $healthy = $inbox->enabled && $inbox->status === 'active' && $inbox->last_scanned_at && ! $inbox->last_error;
+
+        return ['company_id' => $inbox->company_id, 'site_id' => $inbox->site_id, 'owner_id' => $inbox->created_by,
+            'title' => 'OneDrive 영수증 접수 연결 확인', 'stage' => $healthy ? 'completed' : 'intake_connection_error',
+            'next_action' => $healthy ? '접수 폴더 변경 감지 정상' : '영수증 접수 설정에서 연결 권한·폴더·최근 점검 오류를 확인하고 재개하세요.',
+            'complete' => (bool) $healthy, 'cancelled' => $paused,
+            'fingerprint' => hash('sha256', json_encode([$inbox->enabled, $inbox->status, $inbox->last_error, (bool) $inbox->last_scanned_at])),
+            'source_url' => '/attendance-app/messages/receipt-inboxes', 'due_at' => null];
+    }
 }

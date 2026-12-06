@@ -17,11 +17,9 @@ class ReceiptInboxAccess
 {
     public function authorizeDocumentCommit(IntelligentDocument $document, ?string $runToken): void
     {
-        if (! $runToken) {
-            return;
-        }
         $item = ReceiptInboxItem::where('intelligent_document_id', $document->id)
-            ->where('metadata->_analysis_run_token', $runToken)->first();
+            // Only inbox-owned analyses; duplicate links to paused historical documents have no token.
+            ->whereNotNull('metadata->_analysis_run_token')->first();
         if (! $item) {
             return;
         }

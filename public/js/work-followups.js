@@ -126,7 +126,7 @@
     finally {button.disabled=false;}
   }
   function operationalChecksHtml(checks) {
-    const names={material_return:'자재 반품·정산',labor_allocation:'공정별 인건비',receipt_inbox:'영수증 접수·재무'};
+    const names={material_return:'자재 반품·정산',labor_allocation:'공정별 인건비',receipt_inbox:'영수증 접수·재무',receipt_inbox_health:'OneDrive 접수 연결'};
     const entries=Object.entries(checks || {}).filter(([key])=>names[key]);
     return entries.length?'<details><summary>연결 업무 점검 상태</summary>'+entries.map(([key,check])=>'<p class="'+(Number(check.failed)>0?'wf-error':'wf-muted')+'">'+esc(names[key])+' · '+esc(date(check.at))+' · 확인 '+esc(check.visited || 0)+'건'+(Number(check.failed)>0?' · 확인 필요 '+esc(check.failed)+'건':'')+(check.message?' · '+esc(check.message):'')+'</p>').join('')+'</details>':'';
   }
