@@ -184,6 +184,7 @@ class EmailAiInboxController extends Controller
                 'reviewReason' => trim(implode(' ', array_filter([$d->ai_payload['source_review_reason'] ?? null, $d->ai_payload['scope_review_reason'] ?? null]))),
                 'category' => $d->category, 'projectId' => $d->project_id, 'workItemId' => $d->mail_work_item_id,
                 'accessLevel' => $d->access_level, 'error' => $d->ai_status === 'failed' ? $d->ai_error : null,
+                'autoSkipped' => $d->ai_status === 'uploaded' ? ($d->ai_payload['auto_analysis_skipped'] ?? null) : null,
                 'archive' => $thread->owner_user_id === $request->user()->id ? $d->mail_archive : null,
                 'previewUrl' => route('document-intelligence.preview', $d, false),
                 'downloadUrl' => route('document-intelligence.download', $d, false),
