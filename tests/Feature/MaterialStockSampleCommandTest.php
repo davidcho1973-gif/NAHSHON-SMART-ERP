@@ -37,6 +37,9 @@ class MaterialStockSampleCommandTest extends TestCase
         $this->artisan('material-stock:sample')->assertExitCode(1);
         config(['app.url' => 'https://erp.customer.example.com']);
         $this->artisan('material-stock:sample', ['--allow-synthetic' => true])->assertExitCode(1);
+        config(['material-stock.sample_hosts' => ['erp.customer.example.com']]);
+        $this->app->instance('env', 'production');
+        $this->artisan('material-stock:sample', ['--allow-synthetic' => true])->assertExitCode(1);
         $this->assertDatabaseCount('companies', 0);
     }
 }

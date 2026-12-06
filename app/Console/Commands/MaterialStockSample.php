@@ -32,9 +32,7 @@ class MaterialStockSample extends Command
     public function handle(MaterialStockService $stock, MaterialReturnFinanceService $finance, PurchaseRequestService $purchases, MaterialReceiptService $receiving, ExpenseReviewService $reviews): int
     {
         $host = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
-        $sampleHost = in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)
-            || str_ends_with($host, '.test')
-            || (app()->environment('staging') && str_contains($host, 'staging') && str_ends_with($host, '.laravel.cloud'));
+        $sampleHost = in_array($host, config('material-stock.sample_hosts', []), true);
         if (! $this->option('allow-synthetic') || ! app()->environment(['local', 'testing', 'staging']) || ! $sampleHost) {
             $this->error('Only local/testing/staging with --allow-synthetic and a non-production APP_URL may run this rollback sample.');
 

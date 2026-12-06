@@ -26,6 +26,8 @@
 
 `php artisan material-stock:sample --allow-synthetic`
 
+허용 호스트는 `MATERIAL_STOCK_SAMPLE_HOSTS`의 쉼표 구분 정확한 호스트명으로 설정한다. 기본값은 루프백만 허용한다. 스테이징은 확인된 해당 호스트를 명시해야 하며, production 환경에서는 허용 목록에 있어도 실행하지 않는다.
+
 local/testing/staging 및 비운영 APP_URL에서만 실행한다. 고유 SYN-STOCK 접두사의 합성 회사·현장·사용자·구매·입고를 만들고 실제 서비스로 10입고@$5 → 사용6 → 다른현장2이동 → 공급사1반품 → 출발현장1/도착현장2를 확인한다. credit -5 승인 후 순승인원가45, 차감 상쇄와 물리 역거래 후 원가50, 공정률0을 출력한다. 동일 요청 재시도도 검사한다. DB는 항상 rollback하고 샘플 원문 파일을 삭제한다. 외부 작업 큐는 fake이며 실제 Gemini·주문·공급사 연락을 실행하지 않는다. 출력 ID는 롤백되므로 운영 조회용 ID가 아니다.
 
 `MaterialStockWorkflowTest`, `MaterialStockConcurrencyTest`, `MaterialStockSampleCommandTest`가 실제 HTTP/서비스·두 PostgreSQL 연결의 잠금·권한·부분 처리·정정·원문 보존과 샘플 정리를 검증한다.
