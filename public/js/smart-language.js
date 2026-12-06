@@ -17,6 +17,9 @@
   function bPairs(a) { return a.map(function (p) { return [b(p[0]), b(p[1])]; }); }
 
   const exactEn = new Map(Object.entries(bMap({
+    "사용 공정": "Work process",
+    "공정 지정": "Assign work process",
+    "공정 연결": "Link work process",
     "어떤 제품이 필요한가요?": "Which product do you need?",
     "원하는 제품은 요청자가 확인하고, 견적·주문·배송은 구매 담당자가 처리합니다.": "The requester confirms the product; the buyer handles quotes, orders and delivery.",
     "라벨 사진 · 자료": "Label photos · documents",
@@ -441,6 +444,9 @@
   ];
 
   const exactEs = new Map(Object.entries(bMap({
+    "사용 공정": "Proceso de trabajo",
+    "공정 지정": "Asignar proceso de trabajo",
+    "공정 연결": "Vincular proceso de trabajo",
     "Which product do you need?": "¿Qué producto necesitas?",
     "The requester confirms the product; the buyer handles quotes, orders and delivery.": "El solicitante confirma el producto; compras gestiona cotizaciones, pedidos y entregas.",
     "Label photos · documents": "Fotos de etiquetas · documentos",

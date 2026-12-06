@@ -1,8 +1,8 @@
 (function (global) {
   'use strict';
   const P = () => global.PurchaseRequests, A = () => global.AdminUI;
-  const state = {rows:[],sites:[],status:'',site:'',reasons:{},loading:false,operationKeys:new Map()};
-  const actionLabels = {review:'검토 시작',needs_info:'정보 요청',hold:'보류',out_of_stock:'품절',order:'구매완료',eta:'배송일',receive:'입고 연결',cancel:'취소',resolve:'품목·수량 확정',contact:'업체 연락 기록',supplier_confirm:'업체 납품 확정'};
+  const state = {wbsChoices:[],rows:[],sites:[],status:'',site:'',reasons:{},loading:false,operationKeys:new Map()};
+  const actionLabels = {review:'검토 시작',needs_info:'정보 요청',hold:'보류',out_of_stock:'품절',order:'구매완료',eta:'배송일',receive:'입고 연결',cancel:'취소',assign_process:'공정 지정',resolve:'품목·수량 확정',contact:'업체 연락 기록',supplier_confirm:'업체 납품 확정'};
   const title = r => (r.lines?.[0]?.name || '구매 요청') + (r.lines?.length > 1 ? ' 외 '+(r.lines.length-1)+'종' : '');
   const money = r => r.amount == null ? '—' : Number(r.amount).toLocaleString(undefined,{style:'currency',currency:r.currency || 'USD'});
   const button = (label,fn) => A().rowButton(label,fn);
@@ -20,7 +20,7 @@
     if(state.loading)return; state.loading=true;
     try {
       const res=await P().api('?desk=1'+(state.site?'&site_id='+encodeURIComponent(state.site):'')+(state.status?'&status='+encodeURIComponent(state.status):''));
-      state.rows=res.rows || [];state.sites=res.sites || [];state.reasons=res.reasons || {};state.canRequest=res.can_request;
+      state.wbsChoices=res.wbs_choices || [];state.rows=res.rows || [];state.sites=res.sites || [];state.reasons=res.reasons || {};state.canRequest=res.can_request;
       const e=P().esc;
       paint(A().pageHeader('구매 요청','',button('새로고침','AdminPurchases.reload()')+(res.can_request?button('내 구매신청','location.href="/attendance-app/purchase-requests"'):''))+
         '<div class="pr-toolbar"><select id="pr-site" aria-label="현장"><option value="">전체 현장</option>'+state.sites.map(s=>'<option value="'+s.id+'" '+(String(s.id)===state.site?'selected':'')+'>'+e(s.name || s.code)+'</option>').join('')+'</select><select id="pr-status" aria-label="상태"><option value="">전체 상태</option>'+Object.entries(res.statuses || P().labels).map(([v,label])=>'<option value="'+e(v)+'" '+(v===state.status?'selected':'')+'>'+e(label)+'</option>').join('')+'</select></div>'+
@@ -119,6 +119,7 @@
       if(state.detail){state.detail.close();state.detail=null;}
       if(['hold','out_of_stock','needs_info','cancel'].includes(kind))return chooseReason(r,kind);
       if(kind==='supplier_confirm')return A().formModal({title:'업체 납품 확정',fields:[{name:'eta',label:'업체가 확인한 납품일',type:'date',required:true,value:r.eta || ''},{name:'note',label:'업체 · 도착 시간 · 첫 차량/전량 · 확인 근거',type:'textarea',required:true}],onSave:async v=>{try{await apply(r,'supplier_confirm',{eta:v.eta,note:v.note});return {success:true};}catch(err){return {success:false,error:errorMessage(err)};}}});
+      if(kind==='assign_process')return assignProcess(r);
       if(kind==='resolve')return resolve(r);
       if(kind==='contact')return A().formModal({title:'업체 연락 결과',fields:[{name:'note',label:'업체 · 가격 · 공급 가능 여부 · 다음 연락',type:'textarea',required:true}],onSave:async v=>{try{await apply(r,'contact',{note:v.note});return {success:true};}catch(err){return {success:false,error:errorMessage(err)};}}});
       if(kind==='order')return order(r);
@@ -145,12 +146,23 @@
     const e=P().esc,key=P().uuid(),body='안녕하세요. 아래 요청의 공급 가능 여부, 견적과 납품 일정을 확인 부탁드립니다.\n\n현장: '+r.site_name+'\n주소: '+(r.site_address || '확인 필요')+'\n필요일: '+(r.need_by || '확인 필요')+'\n'+(r.lines || []).map(l=>[l.name,l.manufacturer,l.model_number,(l.quantity ?? '수량 확인 필요')+' '+(l.unit || ''),l.specification,l.product_url,l.product_confirmed?'요청자 지정 제품 · 대체품은 재확인 필요':'제품 미확인'].filter(Boolean).join(' / ')).join('\n')+'\n\n'+(r.note || '');
     const m=A().modal({title:'업체 문의 이메일',body:'<div class="pr-intake"><label>수신처<input id="pr-mail-to" type="email" value="'+e(to)+'"></label><label>제목<input id="pr-mail-subject" value="'+e('[구매 문의 #'+r.id+'] '+title(r))+'"></label><label>내용<textarea id="pr-mail-body" rows="9">'+e(body)+'</textarea></label><strong>보낼 자료 선택</strong>'+(r.attachments || []).map(a=>'<label><span><input type="checkbox" data-attachment="'+a.id+'" style="width:auto"> '+e(a.name)+'</span></label>').join('')+'<p class="pr-help">선택한 자료만 발송합니다. 합계 15MB까지 가능합니다.</p><p class="pr-error"></p></div>',actions:[{label:'닫기',value:null},{label:'확인 후 발송',value:'keep',kind:'primary'}],onAction:async(_,el)=>{const btn=el.querySelector('[data-m="1"]');btn.disabled=true;try{const result=await P().api('/'+r.id+'/email','POST',{to:el.querySelector('#pr-mail-to').value,subject:el.querySelector('#pr-mail-subject').value,body:el.querySelector('#pr-mail-body').value,attachment_ids:Array.from(el.querySelectorAll('[data-attachment]:checked')).map(x=>Number(x.dataset.attachment)),request_key:key});A().toast(result.delivery==='sent'?'전송 완료':'전송 상태는 처리 이력에서 확인하세요.');m.close();}catch(err){el.querySelector('.pr-error').textContent=errorMessage(err);}finally{btn.disabled=false;}}});
   }
+  function processChoices(r,line) {
+    const choices=state.wbsChoices.filter(w=>Number(w.site_id)===Number(r.site_id)).map(w=>({value:w.id,label:(w.code || '')+' · '+w.name}));
+    if(line.wbs_item_id&&!choices.some(w=>Number(w.value)===Number(line.wbs_item_id)))choices.push({value:line.wbs_item_id,label:line.wbs_label || '기존 연결 공정'});
+    return choices;
+  }
+  function assignProcess(r) {
+    A().formModal({title:'공정 지정',fields:r.lines.map(line=>({name:'wbs_'+line.id,label:line.name+' · 사용할 공정',type:'select',required:true,value:line.wbs_item_id || '',options:processChoices(r,line)})),onSave:async values=>{
+      try{await apply(r,'assign_process',{process_lines:r.lines.map(line=>({request_line_id:line.id,wbs_item_id:Number(values['wbs_'+line.id])}))});return {success:true};}catch(error){return {success:false,error:errorMessage(error)};}
+    }});
+  }
   function resolve(r) {
     const fields=(r.lines || []).flatMap(l=>{const group=[l.name,l.manufacturer,l.model_number,l.product_confirmed?'요청자 지정 제품 · 변경은 정보 요청':'제품 미확인'].filter(Boolean).join(' · ');return [
       {name:'quantity_'+l.id,label:'확정 수량',type:'number',value:l.quantity ?? '',required:true},
       {name:'unit_'+l.id,label:'단위',value:l.unit || '',required:true},
+      {name:'wbs_'+l.id,label:'사용 공정',type:'select',value:l.wbs_item_id || '',options:processChoices(r,l)},
       ...(l.product_confirmed?[]:[{name:'name_'+l.id,label:'품목명',value:l.name,required:true},{name:'manufacturer_'+l.id,label:'제조사',value:l.manufacturer || ''},{name:'model_'+l.id,label:'모델 · 품번',value:l.model_number || ''},{name:'spec_'+l.id,label:'규격·용도',value:l.specification || ''},{name:'url_'+l.id,label:'제품 링크',type:'url',value:l.product_url || ''}])].map(field=>({...field,group}));});
-    A().formModal({title:'구매 조건 확정',fields,onSave:async v=>{try{await apply(r,'resolve',{lines:r.lines.map(l=>({id:l.id,name:l.product_confirmed?l.name:v['name_'+l.id],manufacturer:l.product_confirmed?l.manufacturer:v['manufacturer_'+l.id],model_number:l.product_confirmed?l.model_number:v['model_'+l.id],quantity:Number(v['quantity_'+l.id]),unit:v['unit_'+l.id],specification:l.product_confirmed?l.specification:v['spec_'+l.id],product_url:l.product_confirmed?l.product_url:v['url_'+l.id],product_confirmed:l.product_confirmed}))});return {success:true};}catch(err){return {success:false,error:errorMessage(err)};}}});
+    A().formModal({title:'구매 조건 확정',fields,onSave:async v=>{try{await apply(r,'resolve',{lines:r.lines.map(l=>({id:l.id,name:l.product_confirmed?l.name:v['name_'+l.id],manufacturer:l.product_confirmed?l.manufacturer:v['manufacturer_'+l.id],model_number:l.product_confirmed?l.model_number:v['model_'+l.id],quantity:Number(v['quantity_'+l.id]),unit:v['unit_'+l.id],wbs_item_id:v['wbs_'+l.id]?Number(v['wbs_'+l.id]):null,specification:l.product_confirmed?l.specification:v['spec_'+l.id],product_url:l.product_confirmed?l.product_url:v['url_'+l.id],product_confirmed:l.product_confirmed}))});return {success:true};}catch(err){return {success:false,error:errorMessage(err)};}}});
   }
 
   global.AdminPurchases={render:()=>{paint('<p role="status">불러오는 중…</p>');load();return '';},reload:load,open,action};

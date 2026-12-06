@@ -213,4 +213,23 @@ class PurchaseWorkflowClosureTest extends TestCase
         $expense->update(['ocr_data' => $metadata]);
         $this->assertFalse(app(PurchaseClosureEvidence::class)->inspect($request->fresh())['complete']);
     }
+
+    public function test_a_later_finance_correction_reopens_the_same_canonical_work(): void
+    {
+        $this->deliver(10);
+        $this->approveAll();
+        $service = app(WorkFollowupService::class);
+        $done = $service->syncSource($this->followup);
+        $this->assertSame('completed', $done->status);
+        $expense = MobileExpense::firstOrFail();
+        $reviewer = User::findOrFail($expense->reviewed_by_user_id);
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense, 'rejected', $reviewer)['success']);
+        $reopened = $service->track($this->buyer, ['site_id' => $this->site->id, 'source_type' => 'purchase_request', 'source_id' => (string) $this->request['id'], 'title' => 'Purchase closure']);
+        $this->assertSame($done->id, $reopened->id);
+        $this->assertSame('verification', $reopened->status);
+        $this->assertSame('finance_review', $reopened->stage);
+        $this->assertNull($reopened->completed_at);
+        $this->assertNotNull($reopened->next_check_at);
+        $this->assertDatabaseCount('work_followups', 1);
+    }
 }

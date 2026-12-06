@@ -24,6 +24,7 @@
     <table><thead><tr><th class="num">No.</th><th>제품 · 제조사 · 모델 · 규격</th><th class="qty">수량</th><th class="qty">단위</th></tr></thead><tbody>
     @foreach($purchase['lines'] as $line)
         <tr><td class="num">{{ $loop->iteration }}</td><td class="product"><strong>{{ $line['name'] }}</strong><div>제조사: {{ $line['manufacturer'] ?: '미입력' }} · 모델/품번: {{ $line['model_number'] ?: '미입력' }}</div>
+            <div>사용 공정: {{ $line['wbs_label'] ?? '미지정 · 담당자 확인 필요' }}</div>
             @if($line['specification'])<p class="spec">{{ $line['specification'] }}</p>@endif
             @if($line['product_url'] && preg_match('~^https?://~i', $line['product_url']))<a href="{{ $line['product_url'] }}" target="_blank" rel="noopener">{{ $line['product_url'] }}</a>@endif
             <span class="state">{{ $line['product_confirmed'] ? '요청자가 제품·규격 확인 · 다른 제품은 요청자 재확인 필요' : '제품·규격 미확인' }}</span>

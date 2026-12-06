@@ -37,7 +37,7 @@ class WorkFollowupTick extends Command
                     if (! $actor) {
                         continue;
                     }
-                    PurchaseRequest::where('communication_room_id', $room->id)->whereNotIn('status', ['cancelled', 'received'])->orderBy('id')->chunkById(100, function ($requests) use ($service, $actor, &$sources, &$errors): void {
+                    PurchaseRequest::where('communication_room_id', $room->id)->where('status', '!=', 'cancelled')->orderBy('id')->chunkById(100, function ($requests) use ($service, $actor, &$sources, &$errors): void {
                         foreach ($requests as $request) {
                             try {
                                 $service->track($actor, ['source_type' => 'purchase_request', 'source_id' => (string) $request->id, 'site_id' => $request->site_id,

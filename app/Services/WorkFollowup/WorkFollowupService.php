@@ -73,11 +73,11 @@ final class WorkFollowupService
 
         return DB::transaction(function () use ($actor, $site, $data, $sample): WorkFollowup {
             Site::whereKey($site->id)->lockForUpdate()->first();
-            $existing = WorkFollowup::where('site_id', $site->id)->where('source_type', $data['source_type'])->where('source_id', $data['source_id'])->where('is_sample', $sample)->first();
+            $existing = WorkFollowup::where('site_id', $site->id)->where('source_type', $data['source_type'])->where('source_id', $data['source_id'])->where('is_sample', $sample)->lockForUpdate()->first();
             if ($existing) {
                 $this->authorize($actor, $existing);
 
-                return $existing;
+                return $this->syncLocked($existing, $actor, CarbonImmutable::now());
             }
             $kind = $data['workflow_kind'] ?? match ($data['source_type']) {
                 'purchase_request' => 'purchase', 'equipment_rental' => 'rental', default => 'general'
@@ -248,7 +248,7 @@ final class WorkFollowupService
 
     private function syncLocked(WorkFollowup $row, User $actor, CarbonImmutable $at): WorkFollowup
     {
-        if (in_array($row->status, self::TERMINAL, true) || ! in_array($row->source_type, ['purchase_request', 'equipment_rental', 'document_action'], true)) {
+        if (! in_array($row->source_type, ['purchase_request', 'equipment_rental', 'document_action'], true)) {
             return $row;
         }
         $source = $this->source($actor, $row);
@@ -294,7 +294,7 @@ final class WorkFollowupService
         if ($done || $cancelled) {
             $this->finish($row, $done ? 'completed' : 'cancelled', $done ? '연결된 ERP 원장의 완료 증거를 확인했습니다.' : '연결된 ERP 원장의 취소를 확인했습니다.', $at);
         } else {
-            $row->fill(['status' => in_array($stage, ['rental_return_verification', 'allocation_required', 'finance_reconciliation', 'finance_review'], true) ? 'verification' : 'waiting', 'stage' => $stage, 'next_action' => $action, 'last_progress_at' => $at, 'next_check_at' => $at->addHours(4), 'reminder_count' => 0, 'escalation_level' => 0]);
+            $row->fill(['completed_at' => null, 'status' => in_array($stage, ['rental_return_verification', 'allocation_required', 'finance_reconciliation', 'finance_review'], true) ? 'verification' : 'waiting', 'stage' => $stage, 'next_action' => $action, 'last_progress_at' => $at, 'next_check_at' => $at->addHours(4), 'reminder_count' => 0, 'escalation_level' => 0]);
             $row->due_at = $due;
             $this->boundNextCheck($row, $at);
             $row->save();

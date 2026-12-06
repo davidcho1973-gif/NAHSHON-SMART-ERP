@@ -80,7 +80,7 @@
   }
   function renderRoom() {
     const host=$('wf-room');host.hidden=!room;if(!room)return;
-    host.innerHTML='<div class="wf-toolbar"><h2>'+esc(room.name || '이 대화방')+'</h2><span class="wf-badge">'+(room.enabled?'자동 추적 켜짐':'자동 추적 꺼짐')+'</span></div><p class="wf-muted">자동 추적을 켠 뒤 들어오는 새 대화에서 업무와 후속 보고를 확인합니다. 이전 대화 전체를 소급 처리하지 않습니다.</p>'+(Number(room.failure_count ?? room.failures)>0?'<p class="wf-error">처리 실패 '+esc(room.failure_count ?? room.failures)+'건 · 확인이 필요합니다.</p>':'')+(room.last_error?'<p class="wf-error">'+esc(room.last_error)+'</p>':'')+(room.can_manage?'<button type="button" id="wf-room-toggle">'+(room.enabled?'이 방 자동 추적 끄기':'이 방 자동 추적 켜기')+'</button>':'');
+    host.innerHTML='<div class="wf-toolbar"><h2>'+esc(room.name || '이 대화방')+'</h2><span class="wf-badge">'+(room.enabled?'자동 추적 켜짐':'자동 추적 꺼짐')+'</span></div><p class="wf-muted">이 방의 구매요청과 활성화 이후 새 대화·문서의 후속 업무를 확인합니다. 전량 입고 후에도 공정 귀속·재무 확인까지 추적합니다. 이전 대화 전체를 소급 처리하지 않습니다.</p>'+(Number(room.failure_count ?? room.failures)>0?'<p class="wf-error">처리 실패 '+esc(room.failure_count ?? room.failures)+'건 · 확인이 필요합니다.</p>':'')+(room.last_error?'<p class="wf-error">'+esc(room.last_error)+'</p>':'')+(room.can_manage?'<button type="button" id="wf-room-toggle">'+(room.enabled?'이 방 자동 추적 끄기':'이 방 자동 추적 켜기')+'</button>':'');
     const button=$('wf-room-toggle');if(button)button.onclick=async()=>{button.disabled=true;try{await api('/rooms/'+encodeURIComponent(room.id),{enabled:!room.enabled});await load();message('wf-message','대화방 자동 추적 설정을 반영했습니다.');}catch(error){message('wf-message',error.message,true);button.disabled=false;}};
   }
   async function load() {
