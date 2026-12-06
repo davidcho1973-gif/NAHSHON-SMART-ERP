@@ -289,11 +289,12 @@ class WbsTimeAllocationService
         $sheet = PayrollTimesheet::findOrFail($timesheetId);
         $row = $this->present($actor, $sheet);
         $complete = $sheet->status === 'approved' && $row['allocation_status'] === 'allocated';
+        $cancelled = $sheet->status === 'rejected' && ! WbsLaborAllocation::where('payroll_timesheet_id', $sheet->id)->where('status', 'approved')->exists();
 
         return ['company_id' => $sheet->company_id, 'site_id' => $sheet->site_id, 'owner_id' => $sheet->approved_by_id,
-            'title' => '공정 근무시간 배분 확인 #'.$sheet->id, 'stage' => $row['allocation_status'],
-            'next_action' => $complete ? '확정 배분 유지' : ($row['allocation_status'] === 'stale' ? '정정된 근태·급여 근거를 다시 검토하세요.' : '실제 공정별 근무시간을 배분하고 담당자 승인을 받으세요.'),
-            'complete' => $complete, 'cancelled' => false, 'fingerprint' => hash('sha256', json_encode([$row['allocation_status'], $row['latest_revision'], $row['remaining_regular_minutes'], $row['remaining_overtime_minutes'], $sheet->status])),
+            'title' => '공정 근무시간 배분 확인 #'.$sheet->id, 'stage' => $cancelled ? 'cancelled' : $row['allocation_status'],
+            'next_action' => $cancelled ? '반려된 근태 · 배분 대상 아님' : ($complete ? '확정 배분 유지' : ($row['allocation_status'] === 'stale' ? '정정된 근태·급여 근거를 다시 검토하세요.' : '실제 공정별 근무시간을 배분하고 담당자 승인을 받으세요.')),
+            'complete' => $complete, 'cancelled' => $cancelled, 'fingerprint' => hash('sha256', json_encode([$row['allocation_status'], $row['latest_revision'], $row['remaining_regular_minutes'], $row['remaining_overtime_minutes'], $sheet->status])),
             'source_url' => '/attendance-app/labor-allocations?site_id='.$sheet->site_id.'&date='.$row['date'], 'due_at' => null];
     }
 
@@ -302,7 +303,26 @@ class WbsTimeAllocationService
         $this->authorize($actor);
         abort_unless(AiInformationAccess::canUseSite($actor, Site::findOrFail($siteId)), 403);
 
-        return PayrollTimesheet::where('site_id', $siteId)->where('id', '>', $afterId)->orderBy('id')->limit(max(1, min(100, $limit)))->get()
+        $query = PayrollTimesheet::where('site_id', $siteId)->where('status', 'approved')->where('id', '>', $afterId);
+        // Apply the same legacy actor boundary before LIMIT. Post-filtering an unauthorized
+        // first page would return no cursor and permanently starve later authorized records.
+        AccessPolicy::applyCompanyLock($query, $actor);
+        if ($actor->access_role !== 'super_admin') {
+            if ($actor->access_scope === 'company') {
+                $query->where('company_id', $actor->allowed_company_id ?: $actor->employee?->company_id ?: 0);
+            }
+            if ($actor->allowed_company_id && $actor->access_scope !== 'all_sites') {
+                $query->where('company_id', $actor->allowed_company_id);
+            }
+            if ($actor->access_scope === 'team') {
+                $query->where('team_id', $actor->allowed_team_id ?: 0);
+            }
+            if ($actor->access_scope === 'self') {
+                $query->where('employee_id', $actor->employee_id ?: 0);
+            }
+        }
+
+        return $query->orderBy('id')->limit(max(1, min(100, $limit)))->get()
             ->filter(function ($sheet) use ($actor) {
                 try {
                     $this->authorize($actor, $sheet);

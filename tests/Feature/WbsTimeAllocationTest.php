@@ -205,6 +205,34 @@ class WbsTimeAllocationTest extends TestCase
         $actor->forceFill(['job_role' => 'office', 'job_site_ids' => [$site2->id], 'job_permissions' => ['payroll' => ['view', 'edit', 'approve']]])->save();
         $row = $this->draft($second, $a, $b, ['lines' => [['wbs_item_id' => $b->id, 'regular_minutes' => 480, 'overtime_minutes' => 120, 'amount' => 100]]])->assertCreated()->json('row');
         $this->postJson('/labor-allocations/'.$row['revisions'][0]['id'].'/approve')->assertUnprocessable();
-        $this->assertEquals(75.0,$this->getJson('/labor-allocations?site_id='.$site2->id.'&date=2026-12-02')->assertOk()->json('rows.0.payroll.unallocated_amount'));
+        $this->assertEquals(75.0, $this->getJson('/labor-allocations?site_id='.$site2->id.'&date=2026-12-02')->assertOk()->json('rows.0.payroll.unallocated_amount'));
+    }
+
+    public function test_candidate_limit_applies_after_legacy_self_scope_and_ignores_unapproved_time(): void
+    {
+        [$actor, $sheet] = $this->sample();
+        $other = Employee::create(['name' => 'Other employee', 'company_id' => $sheet->company_id, 'site_id' => $sheet->site_id]);
+        for ($i = 0; $i < 55; $i++) {
+            $foreign = $sheet->replicate();
+            $foreign->employee_id = $other->id;
+            $foreign->work_date = $sheet->work_date->copy()->addDays($i);
+            $foreign->save();
+        }
+        $visible = $sheet->replicate();
+        $visible->work_date = '2026-12-02';
+        $visible->save();
+        $pending = $sheet->replicate();
+        $pending->work_date = '2026-12-03';
+        $pending->status = 'pending';
+        $pending->save();
+        $rejected = $sheet->replicate();
+        $rejected->work_date = '2026-12-04';
+        $rejected->status = 'rejected';
+        $rejected->save();
+        $actor->update(['access_scope' => 'self', 'employee_id' => $sheet->employee_id, 'allowed_site_id' => $sheet->site_id]);
+        $service = app(WbsTimeAllocationService::class);
+        $this->assertSame([$visible->id], $service->followupCandidates($actor, $sheet->site_id, $sheet->id, 50));
+        $this->assertSame([], $service->followupCandidates($actor, $sheet->site_id, $visible->id, 50));
+        $this->assertTrue($service->followupState($actor, $rejected->id)['cancelled']);
     }
 }
