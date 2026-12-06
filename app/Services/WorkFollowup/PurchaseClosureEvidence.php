@@ -23,8 +23,13 @@ final class PurchaseClosureEvidence
             $allocation = app(ReceiptWbsAttribution::class)->resolve($receipt);
             $expense = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)
                 ->where('source_ref', 'material-receipt:'.$receipt->id)->first();
+            $snapshot = data_get($expense?->ocr_data, 'wbs_attribution', []);
             $mappingMatches = $allocation['complete'] && $expense
-                && (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code'];
+                && (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code']
+                && is_array($snapshot) && ($snapshot['complete'] ?? null) === true
+                && (int) ($snapshot['project_id'] ?? 0) === (int) $allocation['project_id']
+                && ($snapshot['wbs_code'] ?? null) === $allocation['wbs_code']
+                && $this->allocationKey($snapshot['allocations'] ?? []) === $this->allocationKey($allocation['allocations']);
             $mapped = $mapped && $mappingMatches;
             $amount = $receipt->lines->sum(fn ($line) => $line->amount() ?? 0);
             $pricingMatches = $expense && data_get($expense->ocr_data, 'pricing_complete') === true
@@ -33,7 +38,7 @@ final class PurchaseClosureEvidence
             $priced = $priced && $pricingMatches;
             $reviewed = $reviewed && $expense && in_array($expense->status, ['approved', 'paid'], true)
                 && $expense->reviewed_by_user_id && $expense->reviewed_at;
-            $evidence[] = [$receipt->id, $allocation, $expense?->only(['id', 'status', 'amount', 'project_id', 'wbs_code', 'reviewed_by_user_id', 'reviewed_at']), $pricingMatches];
+            $evidence[] = [$receipt->id, $allocation, $expense?->only(['id', 'status', 'amount', 'project_id', 'wbs_code', 'reviewed_by_user_id', 'reviewed_at']), $mappingMatches, $pricingMatches];
         }
         $stage = ! $mapped ? 'allocation_required' : (! $priced ? 'finance_reconciliation' : (! $reviewed ? 'finance_review' : 'completed'));
         $action = match ($stage) {
@@ -45,5 +50,12 @@ final class PurchaseClosureEvidence
 
         return ['complete' => $stage === 'completed', 'stage' => $stage, 'action' => $action,
             'fingerprint' => hash('sha256', json_encode([$request->lines->pluck('wbs_item_id'), $evidence]))];
+    }
+
+    private function allocationKey(mixed $allocations): string
+    {
+        return json_encode(collect(is_array($allocations) ? $allocations : [])->filter(fn ($a) => is_array($a))
+            ->map(fn ($a) => [(int) ($a['id'] ?? 0), (int) ($a['receipt_line_id'] ?? 0), (int) ($a['request_line_id'] ?? 0), (int) ($a['wbs_item_id'] ?? 0), round((float) ($a['quantity'] ?? 0), 3)])
+            ->sortBy(fn ($a) => $a[0])->values()->all());
     }
 }

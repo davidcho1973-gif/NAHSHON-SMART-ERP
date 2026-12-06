@@ -13,6 +13,8 @@ final class WorkMaterialSummary
 {
     public function forSite(User $actor, int $siteId): array
     {
+        // PurchaseRequestService reads the authenticated actor; do not mix identities.
+        abort_unless((int) auth()->id() === (int) $actor->id, 403);
         if (! PurchaseAccess::canRequest($actor) && ! PurchaseAccess::canBuy($actor)) {
             return ['available' => false, 'groups' => [], 'has_more' => false];
         }
