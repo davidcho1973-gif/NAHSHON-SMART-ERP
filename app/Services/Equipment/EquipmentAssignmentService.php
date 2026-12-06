@@ -36,6 +36,9 @@ class EquipmentAssignmentService
     public function assign(Equipment $equipment, array $to = []): EquipmentRental
     {
         return DB::transaction(function () use ($equipment, $to): EquipmentRental {
+            // Serialize every assignment/return on the same canonical equipment row.
+            // Locking existing rentals alone cannot protect a first concurrent dispatch.
+            $equipment = Equipment::query()->whereKey($equipment->id)->lockForUpdate()->firstOrFail();
             $this->closeOpenRentals($equipment);
 
             // site_id 를 안 주면 장비가 지금 있는 현장을 그대로 쓴다. 데스크톱 배정은
@@ -71,6 +74,7 @@ class EquipmentAssignmentService
     public function returnToStock(Equipment $equipment, ?string $note = null): void
     {
         DB::transaction(function () use ($equipment, $note): void {
+            $equipment = Equipment::query()->whereKey($equipment->id)->lockForUpdate()->firstOrFail();
             $open = EquipmentRental::query()
                 ->where('equipment_id', $equipment->id)
                 ->whereNull('returned_at')

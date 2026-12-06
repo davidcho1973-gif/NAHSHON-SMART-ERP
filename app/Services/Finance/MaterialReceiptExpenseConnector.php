@@ -5,10 +5,10 @@ namespace App\Services\Finance;
 use App\Models\MaterialReceipt;
 use App\Models\MaterialReceiptLine;
 use App\Models\MobileExpense;
-use App\Models\ProcurementItem;
 use App\Models\Site;
 use App\Models\Vendor;
 use App\Support\FinanceChartOfAccounts;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 확정된 자재 입고를 회계 대기(경비 원장 pending)로 넘긴다.
@@ -36,6 +36,15 @@ class MaterialReceiptExpenseConnector
      */
     public function sync(MaterialReceipt $receipt): array
     {
+        return DB::transaction(function () use ($receipt): array {
+            app(MaterialCostSources::class)->lock($receipt);
+
+            return $this->syncLocked($receipt);
+        });
+    }
+
+    private function syncLocked(MaterialReceipt $receipt): array
+    {
         $sourceRef = "material-receipt:{$receipt->id}";
         $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
 
@@ -46,6 +55,8 @@ class MaterialReceiptExpenseConnector
 
         $receipt->loadMissing('lines');
         $priced = $receipt->lines->filter(fn (MaterialReceiptLine $l): bool => $l->amount() !== null);
+        $unpriced = $receipt->lines->filter(fn (MaterialReceiptLine $l): bool => $l->amount() === null);
+        $warning = $unpriced->isNotEmpty() ? '단가 미확인 '.$unpriced->count().'개 품목이 있습니다. 금액은 확인된 품목의 소계이며 전체 금액이 아닙니다: '.$unpriced->pluck('name')->implode(', ') : null;
         $amount = round((float) $priced->sum(fn (MaterialReceiptLine $l): float => (float) $l->amount()), 2);
 
         // 확정이 풀렸거나 금액을 모르면 회계 대기에 남겨 둘 것이 없다.
@@ -57,9 +68,9 @@ class MaterialReceiptExpenseConnector
         }
 
         // 같은 PO 가 조달 화면에서 이미 원장으로 갔으면 두 번 넣지 않는다.
-        if ($existing === null && ($twin = $this->procurementTwin($receipt)) !== null) {
+        if ($existing === null && ($twin = app(MaterialCostSources::class)->oppositeExpense($receipt)) !== null) {
             return ['posted' => false, 'amount' => $amount,
-                'note' => "PO {$receipt->po_no} 는 조달 관리에서 이미 회계 대기로 넘어가 있어 두 번 넣지 않았습니다(#{$twin->id})."];
+                'note' => "PO {$receipt->po_no} 는 조달 관리에서 이미 회계 내역으로 넘어가 있어 두 번 넣지 않았습니다(#{$twin->id}). 분할 납품·금액 차이는 기존 내역과 대조하세요.".($warning ? ' '.$warning : '')];
         }
 
         $names = $receipt->lines->pluck('name')->filter()->values();
@@ -80,8 +91,12 @@ class MaterialReceiptExpenseConnector
                 .($receipt->delivery_no ? " · 납품서 {$receipt->delivery_no}" : ''),
             'amount' => $amount,
             'expense_date' => $receipt->received_on?->toDateString() ?? now()->toDateString(),
-            'ocr_data' => ['source' => 'material-receipt', 'receipt_id' => $receipt->id],
+            'ocr_data' => ['source' => 'material-receipt', 'receipt_id' => $receipt->id, 'pricing_complete' => $unpriced->isEmpty(),
+                'unpriced_lines' => $unpriced->map(fn ($line) => ['id' => $line->id, 'name' => $line->name, 'quantity' => (float) $line->quantity])->values()->all(), 'pricing_warning' => $warning],
         ];
+        if ($warning) {
+            $attributes['description'] .= ' · [단가 미확인 '.$unpriced->count().'건 / 확인된 소계]';
+        }
 
         if ($existing === null) {
             MobileExpense::query()->create($attributes + ['source_ref' => $sourceRef, 'status' => 'pending']);
@@ -92,27 +107,6 @@ class MaterialReceiptExpenseConnector
             }
         }
 
-        return ['posted' => true, 'amount' => $amount, 'note' => null];
-    }
-
-    /** 같은 현장·같은 PO 의 조달 건이 이미 원장에 있으면 그 원장 건. */
-    private function procurementTwin(MaterialReceipt $receipt): ?MobileExpense
-    {
-        $po = trim((string) $receipt->po_no);
-        if ($po === '') {
-            return null;
-        }
-
-        $ids = ProcurementItem::query()
-            ->where('site_id', $receipt->site_id)
-            ->whereRaw('upper(po_no) = ?', [strtoupper($po)])
-            ->pluck('id');
-        if ($ids->isEmpty()) {
-            return null;
-        }
-
-        return MobileExpense::query()
-            ->whereIn('source_ref', $ids->map(fn ($id): string => "procurement:{$id}")->all())
-            ->first();
+        return ['posted' => true, 'amount' => $amount, 'note' => $warning];
     }
 }

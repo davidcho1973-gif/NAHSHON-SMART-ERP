@@ -226,7 +226,7 @@ class ProcurementService
         // 살아야 하므로 여기서 삼킨다 — 부가 기능이 주 기능을 막으면 안 된다.
         $financeWarning = null;
         try {
-            app(ProcurementExpenseConnector::class)->sync($item);
+            $financeWarning = app(ProcurementExpenseConnector::class)->sync($item);
         } catch (\Throwable $e) {
             report($e);
             $financeWarning = '조달 정보는 저장됐지만 회계 대기 내역 연결에 실패했습니다. 다시 저장하거나 관리자에게 확인하세요.';

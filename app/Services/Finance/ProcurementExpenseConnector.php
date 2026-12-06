@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\Vendor;
 use App\Support\FinanceChartOfAccounts;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 입고된 자재의 발주 금액을 원가(경비 원장)로 넘긴다.
@@ -28,14 +29,23 @@ use App\Support\FinanceChartOfAccounts;
 class ProcurementExpenseConnector
 {
     /** 입고완료가 아니면 아무것도 하지 않는다. 금액이 없어도 넘길 것이 없다. */
-    public function sync(ProcurementItem $item): void
+    public function sync(ProcurementItem $item): ?string
+    {
+        return DB::transaction(function () use ($item): ?string {
+            app(MaterialCostSources::class)->lock($item);
+
+            return $this->syncLocked($item);
+        });
+    }
+
+    private function syncLocked(ProcurementItem $item): ?string
     {
         $sourceRef = "procurement:{$item->id}";
         $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
 
         // 사람이 이미 승인/지급한 건은 손대지 않는다 — 장부 확정 후 소급 변경 금지.
         if ($existing && $existing->status !== 'pending') {
-            return;
+            return null;
         }
 
         // A reversed receipt must not remain in pending costs. Finalized entries
@@ -43,7 +53,11 @@ class ProcurementExpenseConnector
         if ($item->status !== '입고완료' || $item->amount === null || (float) $item->amount <= 0) {
             $existing?->delete();
 
-            return;
+            return null;
+        }
+
+        if (! $existing && ($twin = app(MaterialCostSources::class)->oppositeExpense($item))) {
+            return "PO {$item->po_no} 는 자재 입고에서 이미 회계 내역으로 넘어가 있어 두 번 넣지 않았습니다(#{$twin->id}). 기존 금액을 변경하지 않았습니다. 분할 납품·금액 차이는 입고 내역과 대조하세요.";
         }
 
         $label = $item->item?->name
@@ -80,7 +94,7 @@ class ProcurementExpenseConnector
         if (! $existing) {
             MobileExpense::query()->create($attributes + ['source_ref' => $sourceRef, 'status' => 'pending']);
 
-            return;
+            return null;
         }
 
         // Vendor/project/site links can change even when amount and label do not.
@@ -90,5 +104,7 @@ class ProcurementExpenseConnector
         if ($existing->isDirty()) {
             $existing->save();
         }
+
+        return null;
     }
 }
