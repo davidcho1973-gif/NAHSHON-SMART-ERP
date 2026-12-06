@@ -16,14 +16,16 @@ class SlackOriginalArchive extends Model
         'uuid', 'owner_user_id', 'team_id', 'slack_user_id', 'peer_user_id', 'channel_id', 'anchor_ts',
         'microsoft_file_connection_id', 'provider_user_id', 'drive_id', 'folder_id', 'folder_name',
         'status', 'error', 'last_archived_at',
+        'intake_feed_id', 'intake_request_id', 'intake_state', 'intake_requested_at', 'intake_checked_at', 'intake_error',
     ];
 
     protected $hidden = ['team_id', 'slack_user_id', 'peer_user_id', 'channel_id', 'anchor_ts',
-        'provider_user_id', 'drive_id', 'folder_id', 'items'];
+        'provider_user_id', 'drive_id', 'folder_id', 'items', 'intake_feed_id', 'intake_request_id'];
 
     protected function casts(): array
     {
-        return ['last_archived_at' => 'datetime'];
+        return ['last_archived_at' => 'datetime', 'intake_feed_id' => 'integer',
+            'intake_requested_at' => 'datetime', 'intake_checked_at' => 'datetime'];
     }
 
     protected static function booted(): void
