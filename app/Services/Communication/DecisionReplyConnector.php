@@ -7,6 +7,7 @@ use App\Models\CommunicationMessageFile;
 use App\Models\MobileExpense;
 use App\Models\OpsIntakeItem;
 use App\Services\Push\ChatPushNotifier;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 결정이 방(K-TALK)으로 돌아온다.
@@ -159,10 +160,12 @@ class DecisionReplyConnector
             'payload' => ['bot' => self::BOT_MARKER] + $key,
         ]);
 
-        try {
-            app(ChatPushNotifier::class)->notify($reply);
-        } catch (\Throwable $e) {
-            report($e);
-        }
+        DB::afterCommit(function () use ($reply): void {
+            try {
+                app(ChatPushNotifier::class)->notify($reply);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
     }
 }

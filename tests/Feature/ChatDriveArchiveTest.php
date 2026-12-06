@@ -280,6 +280,25 @@ class ChatDriveArchiveTest extends TestCase
         Http::assertSent(fn ($request) => $request->method() === 'PUT' && $request->body() === 'original receipt bytes');
     }
 
+    public function test_upload_first_classification_is_metadata_and_never_claims_the_original_was_moved(): void
+    {
+        $file = $this->file();
+        $this->graph();
+        app(ChatDriveArchive::class)->store($file);
+        $before = $file->fresh()->cloud_archive;
+        $this->assertNotContains('영수증·청구서', $before['segments']);
+        $this->document($file);
+        $count = count(Http::recorded());
+        ChatDriveArchive::queueWhenReady($file->fresh());
+        $after = $file->fresh()->cloud_archive;
+        $this->assertSame($before['segments'], $after['segments']);
+        $this->assertSame($before['sha256'], $after['sha256']);
+        $this->assertSame($before['item_id'], $after['item_id']);
+        $this->assertContains('영수증·청구서', $after['classification']['segments']);
+        $this->assertTrue($after['classification']['original_location_preserved']);
+        $this->assertCount($count, Http::recorded());
+    }
+
     public function test_private_rooms_never_enter_the_company_archive_even_with_a_forged_destination(): void
     {
         foreach (CommunicationRoom::MEMBERS_ONLY as $type) {

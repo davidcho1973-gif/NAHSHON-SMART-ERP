@@ -56,12 +56,17 @@ class DocumentExpenseConnector
     /** 돈이 나간 문서가 아니면 아무것도 하지 않는다. */
     public function sync(IntelligentDocument $document): void
     {
+        DB::transaction(fn () => $this->syncLocked($document));
+    }
+
+    private function syncLocked(IntelligentDocument $document): void
+    {
         $money = (array) (($document->ai_payload ?? [])['money'] ?? []);
         $flow = strtolower(trim((string) ($money['flow'] ?? '')));
         $amount = is_numeric($money['amount'] ?? null) ? (float) $money['amount'] : 0.0;
 
         $sourceRef = "document:{$document->id}";
-        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
+        $existing = MobileExpense::query()->where('source_ref', $sourceRef)->lockForUpdate()->first();
 
         // A chat photo does not establish who paid. Ask before creating a corporate
         // expense; the reviewed receipt entry below uses the same canonical ledger.

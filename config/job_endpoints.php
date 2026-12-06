@@ -374,6 +374,7 @@ return [
         'OrgLogoController' => ['_module' => 'system'],
         'CompanySwitchController' => ['_module' => 'reports', '__invoke' => ['reports', 'view']],
         'AssistantWorkspaceController' => ['_module' => 'reports', 'status' => ['reports', 'view'], 'report' => ['reports', 'view'], 'index' => ['reports', 'view'], 'ask' => ['reports', 'view'], 'show' => ['reports', 'view'], 'export' => ['reports', 'export'], 'run' => ['reports', 'edit']],
+        'WorkFollowupController' => ['_module' => 'reports'],
         'EmailAiInboxController' => ['_module' => 'documents'],
         'QrPrintController' => ['_module' => 'attendance'],
         'AttendanceNoticeController' => ['_module' => 'attendance'],

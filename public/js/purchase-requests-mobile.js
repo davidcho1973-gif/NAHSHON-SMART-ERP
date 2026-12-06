@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const P=window.PurchaseRequests,config=window.purchaseRequestConfig || {},$=id=>document.getElementById(id);
-  let lines=[],files=[],requestKey=P.uuid(),submittedId=null,recorder=null,stream=null,recordTimer=null,recordingActive=false,busy=false,analysisJobId=null,analyzedFile=null;
+  let wbsChoices=[],lines=[],files=[],requestKey=P.uuid(),submittedId=null,recorder=null,stream=null,recordTimer=null,recordingActive=false,busy=false,analysisJobId=null,analyzedFile=null;
   const pendingKey='purchase-analysis-'+config.userId+(config.roomId?'-room-'+config.roomId:'')+(config.siteId?'-site-'+config.siteId:'');
   const e=P.esc;
   function message(id,text,error) { const el=$(id);el.textContent=text || '';el.classList.toggle('pr-error',Boolean(error)); }
@@ -10,7 +10,7 @@
   function renderLines() {
     invalidateSource();
     $('pr-draft').hidden=false;
-    $('pr-edit-lines').innerHTML=P.editLinesHtml(lines,true);
+    $('pr-edit-lines').innerHTML=P.editLinesHtml(lines,true,wbsChoices.filter(w=>Number(w.site_id)===Number($('pr-request-site').value)));
   }
   function readLines() { return P.readEditedLines($('pr-edit-lines')); }
   function appendLine(line) { if(lines.length)lines=readLines();lines.push(line || {name:'',quantity:'',unit:'',specification:'',product_url:$('pr-product-link').value});renderLines(); }
@@ -68,6 +68,7 @@
   async function load() {
     const params=new URLSearchParams();if(config.roomId)params.set('room_id',config.roomId);if(config.siteId)params.set('site_id',config.siteId);
     const res=await P.api(params.size?'?'+params.toString():'');
+    wbsChoices=res.wbs_choices || [];
     if(config.siteId)res.sites=(res.sites || []).filter(s=>Number(s.id)===Number(config.siteId));
     const previous=$('pr-request-site').value;
     $('pr-request-site').innerHTML='<option value="">선택하세요</option>'+(res.sites || []).map(s=>'<option value="'+s.id+'">'+e(s.name || s.code)+'</option>').join('');
@@ -80,7 +81,11 @@
     try {
       const r=(await P.api('/'+id)).request,host=$('pr-mobile-detail');host.hidden=false;
       host.innerHTML='<div class="pr-toolbar"><h2>'+e(r.status_label || P.labels[r.status])+'</h2><button type="button" id="pr-close-detail">닫기</button></div>'+P.details(r)+
-        ((r.actions || []).includes('clarify')?'<form id="pr-clarify" class="pr-intake">'+(!(r.orders || []).length?'<div id="pr-clarify-lines">'+P.editLinesHtml(r.lines || [],false)+'</div>':'')+'<label>추가 내용<textarea name="note" placeholder="요청받은 규격 · 수량 등을 적어주세요."></textarea></label><label>사진 · 파일<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label><button type="submit" class="pr-primary">보완해서 보내기</button><p role="status" class="pr-error"></p></form>':'');
+        ((r.actions || []).includes('clarify')?'<form id="pr-clarify" class="pr-intake">'+(!(r.orders || []).length?'<div id="pr-clarify-lines">'+P.editLinesHtml(r.lines || [],false,wbsChoices.filter(w=>Number(w.site_id)===Number(r.site_id)))+'</div>':'')+'<label>추가 내용<textarea name="note" placeholder="요청받은 규격 · 수량 등을 적어주세요."></textarea></label><label>사진 · 파일<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp"></label><button type="submit" class="pr-primary">보완해서 보내기</button><p role="status" class="pr-error"></p></form>':'');
+      if((r.actions || []).includes('assign_process')) {
+        const section=document.createElement('details');section.innerHTML='<summary>공정 지정</summary><form id="pr-process-form" class="pr-intake">'+(r.lines || []).map(line=>'<label>'+e(line.name)+'<select required data-process-line="'+e(line.id)+'"><option value="">사용 공정 선택</option>'+wbsChoices.filter(w=>Number(w.site_id)===Number(r.site_id)).map(w=>'<option value="'+e(w.id)+'"'+(Number(line.wbs_item_id)===Number(w.id)?' selected':'')+'>'+e(w.code+' · '+w.name)+'</option>').join('')+'</select></label>').join('')+'<p class="pr-help">수량과 제품은 유지하고, 사용 공정과 승인 전 비용 귀속을 연결합니다. 재무 확정 후에는 변경할 수 없습니다.</p><button type="submit">공정 연결</button><p role="status"></p></form>';host.append(section);
+        section.querySelector('form').onsubmit=async event=>{event.preventDefault();const button=section.querySelector('button');button.disabled=true;try{await P.api('/'+id+'/action','POST',{action:'assign_process',version:r.version,request_key:P.uuid(),process_lines:Array.from(section.querySelectorAll('[data-process-line]')).map(el=>({request_line_id:Number(el.dataset.processLine),wbs_item_id:Number(el.value)}))});await load();await open(id);}catch(error){section.querySelector('[role="status"]').textContent=error.message;button.disabled=false;}};
+      }
       $('pr-close-detail').onclick=()=>host.hidden=true;
       const clarifyKey=P.uuid();
       let clarificationPhotoAttached=false;
@@ -137,6 +142,7 @@
   $('pr-add-line').onclick=()=>appendLine();
   $('pr-edit-lines').oninput=ev=>{P.invalidateProductConfirmation(ev);invalidateSource();};
   $('pr-edit-lines').onclick=ev=>{const b=ev.target.closest('[data-remove]');if(b){lines=readLines();lines.splice(Number(b.dataset.remove),1);renderLines();}};
+  $('pr-request-site').onchange=()=>{if(lines.length){lines=readLines().map(l=>({...l,wbs_item_id:null,wbs_label:null}));renderLines();}};
   $('pr-request-form').onsubmit=submit;
   $('pr-refresh').onclick=()=>load().catch(err=>message('pr-save-message',err.message,true));
   load().then(async()=>{

@@ -45,7 +45,10 @@ final class ErpAttachmentReader
                 $root = realpath($configuration['root']);
                 $real = $root ? realpath($root.DIRECTORY_SEPARATOR.$path) : false;
                 abort_unless($root && $real && str_starts_with($real, $root.DIRECTORY_SEPARATOR) && is_file($real), 404);
-                abort_unless(self::safeRelativePath(substr($real, strlen($root) + 1)), 404);
+                // realpath returns native Windows separators. Normalize only this already-resolved
+                // descendant; stored input still rejects backslashes and traversal above.
+                $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($real, strlen($root) + 1));
+                abort_unless(self::safeRelativePath($relative), 404);
             }
             $storage = Storage::disk($disk);
             abort_unless($storage->exists($path), 404);

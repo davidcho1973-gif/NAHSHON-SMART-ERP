@@ -47,7 +47,7 @@ class WbsLaborChainTest extends TestCase
 
         return Employee::create([
             'company_id' => $company->id, 'name' => $name,
-            'employee_number' => 'E-' . fake()->unique()->numberBetween(1000, 9999),
+            'employee_number' => 'E-'.fake()->unique()->numberBetween(1000, 9999),
             'employment_status' => '재직',
         ]);
     }
@@ -144,7 +144,9 @@ class WbsLaborChainTest extends TestCase
         $labor = app(WbsLaborService::class)->laborFor($item->wbs_code);
 
         $this->assertNull($labor['days'][0]['people'][0]['hours']);
-        $this->assertSame(0.0, $labor['actualHours']);
+        $this->assertNull($labor['actualHours']);
+        $this->assertFalse($labor['hoursComplete']);
+        $this->assertSame(0.0, $labor['knownHours']);
     }
 
     public function test_unsigned_slots_do_not_count_as_deployed_labour(): void

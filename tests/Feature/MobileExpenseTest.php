@@ -160,7 +160,8 @@ class MobileExpenseTest extends TestCase
 
     public function test_manager_can_approve_and_reject_expense_via_review(): void
     {
-        $manager = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $manager = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active',
+            'access_scope' => 'site', 'allowed_company_id' => $this->company->id, 'allowed_site_id' => $this->site->id]);
         $expense = MobileExpense::create([
             'employee_id' => $this->employee->id, 'site_id' => $this->site->id,
             'payment_type' => 'personal', 'category' => 'Materials', 'description' => 'x',

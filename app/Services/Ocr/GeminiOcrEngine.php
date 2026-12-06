@@ -124,6 +124,10 @@ class GeminiOcrEngine implements OcrEngine
                 if ($response->failed()) {
                     \App\Support\AiMeter::record('gemini', 'ocr', $model, durationMs: $ms, ok: false, error: 'HTTP '.$response->status());
 
+                    if ($response->status() === 429 || $response->serverError()) {
+                        $response->throw();
+                    }
+
                     throw new RuntimeException('Gemini API returned status ' . $response->status() . ': ' . $response->body());
                 }
 
@@ -147,7 +151,7 @@ class GeminiOcrEngine implements OcrEngine
             }
         }
 
-        throw new RuntimeException('All Gemini models failed. Last error: ' . ($lastException?->getMessage() ?? 'unknown'));
+        throw new RuntimeException('All Gemini models failed. Last error: ' . ($lastException?->getMessage() ?? 'unknown'), 0, $lastException);
     }
 
     /**

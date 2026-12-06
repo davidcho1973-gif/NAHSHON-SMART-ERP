@@ -3,12 +3,11 @@
 namespace App\Services\Wbs;
 
 use App\Models\Employee;
-use App\Models\EmployeePayrollProfile;
 use App\Models\PayrollTimesheet;
+use App\Models\Payslip;
 use App\Models\SafetyWorkItem;
 use App\Models\SafetyWorkSignature;
 use App\Models\WbsItem;
-use Illuminate\Support\Collection;
 
 /**
  * 공정 ↔ 인원 ↔ 급여를 잇는 지점.
@@ -17,7 +16,7 @@ use Illuminate\Support\Collection;
  *   WBS SubTask ← 안전카드(work_date) ← 서명(employee_id) → 타임시트(employee_id, 같은 날)
  *
  * 안전카드가 "그날 그 작업에 누가 투입됐는가"를 알고, 타임시트가 "그 사람이 그날 몇 시간
- * 일했는가"를 안다. 둘의 조인 키가 (employee_id, 날짜)이므로 공정별 실투입 공수가 나온다.
+ * 일했는가"를 안다. 여러 작업에 서명한 날은 배분 근거 없이 공정별 시간을 확정할 수 없다.
  *
  * 계획(crew_size × 공기 × 8h)과 실적(타임시트 실근무)을 대비하면 공정별 생산성이 보인다.
  */
@@ -85,11 +84,13 @@ class WbsLaborService
 
         $days = $cards->map(fn (SafetyWorkItem $card) => $this->dayLabor($card))->all();
 
-        $actualHours = array_sum(array_column($days, 'hours'));
+        $hoursComplete = ! collect($days)->contains(fn ($day) => $day['hours'] === null);
+        $knownHours = array_sum(array_column($days, 'knownHours'));
+        $actualHours = $hoursComplete ? $knownHours : null;
         $plannedHours = (float) $item->manhours;
-        // 공정별 노무원가 — 실인시 × 그 사람의 급여 단가. 계획원가(planned_cost)와
-        // 나란히 두면 "이 공정에 돈이 얼마나 들어갔나"가 자재(경비 원장)+노무로 완성된다.
-        $actualCost = round(array_sum(array_column($days, 'cost')), 2);
+        // 공정 원가는 확정 급여의 현장별 REG/OT 단가를 재사용한다. 근거가 없으면 미확정이다.
+        $costComplete = ! collect($days)->contains(fn ($day) => $day['cost'] === null);
+        $actualCost = $costComplete ? round(array_sum(array_column($days, 'cost')), 2) : null;
 
         return [
             'success' => true,
@@ -97,9 +98,12 @@ class WbsLaborService
             'name' => $item->name,
             'plannedCrew' => $item->crew_size !== null ? (float) $item->crew_size : null,
             'plannedHours' => $plannedHours,
-            'actualHours' => round($actualHours, 1),
+            'actualHours' => $actualHours === null ? null : round($actualHours, 1),
+            'knownHours' => round($knownHours, 1),
+            'hoursComplete' => $hoursComplete,
+            'costComplete' => $costComplete,
             // 계획 대비 실적. 100% 초과면 예상보다 인시가 더 들어갔다는 뜻.
-            'consumedPct' => $plannedHours > 0 ? (int) round($actualHours / $plannedHours * 100) : null,
+            'consumedPct' => $plannedHours > 0 && $actualHours !== null ? (int) round($actualHours / $plannedHours * 100) : null,
             'plannedCost' => $item->planned_cost !== null ? (float) $item->planned_cost : null,
             'actualLaborCost' => $actualCost,
             'days' => $days,
@@ -107,9 +111,9 @@ class WbsLaborService
     }
 
     /**
-     * 프로젝트 전체의 공정별 실노무원가 합 — 프로젝트 원가 집계(projectCost)가 부른다.
+     * 프로젝트 공정별 확정 노무원가 합. 미배분·미확정 항목이 있으면 전체도 미확정이다.
      */
-    public function actualLaborCostFor(string $projectCode): float
+    public function actualLaborCostFor(string $projectCode): ?float
     {
         $codes = WbsItem::query()
             ->where('project_code', $projectCode)
@@ -119,7 +123,10 @@ class WbsLaborService
         $total = 0.0;
         foreach ($codes as $code) {
             $labor = $this->laborFor((string) $code);
-            $total += (float) ($labor['actualLaborCost'] ?? 0);
+            if (($labor['actualLaborCost'] ?? null) === null) {
+                return null;
+            }
+            $total += $labor['actualLaborCost'];
         }
 
         return round($total, 2);
@@ -134,88 +141,77 @@ class WbsLaborService
     {
         $date = $card->work_date?->toDateString();
 
-        $signed = $card->signatures->filter(fn (SafetyWorkSignature $s) => $s->signed && $s->employee_id !== null);
-        $timesheets = $this->timesheetsFor($signed->pluck('employee_id')->all(), $date);
-        $rates = $this->hourlyRatesFor($signed->pluck('employee_id')->all());
-
-        $people = $signed->map(function (SafetyWorkSignature $s) use ($timesheets, $rates): array {
-            $ts = $timesheets->get($s->employee_id);
-            $hours = $ts ? round((int) $ts->payable_minutes / 60, 1) : null;
-            $rate = $rates->get($s->employee_id);
+        // A signature proves participation, not how the employee's day was split.
+        // Reusing a whole-day timesheet on every signed card inflated both hours and cost.
+        $signed = $card->signatures->filter(fn (SafetyWorkSignature $s) => $s->signed && $s->employee_id !== null)->unique('employee_id');
+        $timesheets = PayrollTimesheet::whereIn('employee_id', $signed->pluck('employee_id'))->whereDate('work_date', $date)->get()->groupBy('employee_id');
+        $assignments = SafetyWorkSignature::query()->where('signed', true)->whereIn('employee_id', $signed->pluck('employee_id'))
+            ->whereHas('workItem', fn ($q) => $q->whereDate('work_date', $date))->get()->groupBy('employee_id');
+        $people = $signed->map(function (SafetyWorkSignature $signature) use ($timesheets, $assignments, $date): array {
+            $sheets = $timesheets->get($signature->employee_id, collect());
+            $cards = $assignments->get($signature->employee_id, collect())->pluck('safety_work_item_id')->unique();
+            $reason = $sheets->count() !== 1 ? '출퇴근 기록 확인 필요' : ($cards->count() !== 1 ? '여러 작업에 참여 · 작업별 공수 배분 필요' : null);
+            $sheet = $sheets->count() === 1 ? $sheets->first() : null;
+            $hours = $reason === null ? round((int) $sheet->payable_minutes / 60, 2) : null;
+            $cost = $reason === null ? $this->snapshotCost($sheet, $date) : ['cost' => null, 'reason' => $reason];
 
             return [
-                'employeeId' => $s->employee_id,
-                'name' => $s->name,
-                'role' => $s->role,
-                // 타임시트는 분 단위로 기록된다(payable_minutes = 정규 + 초과).
-                // 출퇴근 기록이 아직 없으면 null — 0 으로 뭉개면 "일 안 했다"로 오독된다.
-                'hours' => $hours,
-                'timesheetStatus' => $ts?->status,
-                // 노무원가: 실근무 × 시간당 단가. 단가 미설정(0원)은 null — R1 의 0원 감시가 따로 잡는다.
-                'cost' => ($hours !== null && $rate !== null) ? round($hours * $rate, 2) : null,
+                'employeeId' => $signature->employee_id, 'name' => $signature->name, 'role' => $signature->role,
+                'hours' => $hours, 'timesheetStatus' => $sheet?->status,
+                'allocationStatus' => $reason === null ? 'allocated' : 'unallocated',
+                'allocationReason' => $reason, 'dailyPayableHours' => $sheet ? round($sheet->payable_minutes / 60, 2) : null,
+                'cost' => $cost['cost'], 'costReason' => $cost['reason'],
             ];
         })->values()->all();
+        $knownHours = round(array_sum(array_column($people, 'hours')), 2);
 
         return [
-            'date' => $date,
-            'workCode' => $card->work_code,
-            'tbmCleared' => $card->isTbmCleared(),
-            'signedCount' => $signed->count(),
-            'slotCount' => $card->signatures->count(),
-            'people' => $people,
-            'hours' => round(array_sum(array_filter(array_column($people, 'hours'))), 1),
-            'cost' => round(array_sum(array_filter(array_column($people, 'cost'))), 2),
+            'date' => $date, 'workCode' => $card->work_code, 'tbmCleared' => $card->isTbmCleared(),
+            'signedCount' => $signed->count(), 'slotCount' => $card->signatures->count(), 'people' => $people,
+            'knownHours' => $knownHours,
+            'hours' => collect($people)->contains(fn ($p) => $p['hours'] === null) ? null : $knownHours,
+            'cost' => collect($people)->contains(fn ($p) => $p['cost'] === null) ? null : round(array_sum(array_column($people, 'cost')), 2),
         ];
     }
 
-    /**
-     * 직원별 시간당 단가. 급여 방식이 달라도 시간 단가로 환산한다
-     * (시급=그대로 · 일당=÷8h · 연봉=÷2080h — PayrollCalculator 와 같은 환산).
-     *
-     * @param  array<int, int>  $employeeIds
-     * @return Collection<int, float>  employee_id => 시간당 단가 (미설정·0원은 제외)
-     */
-    private function hourlyRatesFor(array $employeeIds): Collection
+    /** Actual cost uses a frozen payroll snapshot, never today's editable employee rate. */
+    private function snapshotCost(PayrollTimesheet $sheet, string $date): array
     {
-        if ($employeeIds === []) {
-            return collect();
+        $unknown = fn (string $reason) => ['cost' => null, 'reason' => $reason];
+        if ($sheet->status !== 'approved') {
+            return $unknown('근무시간 승인 확인 필요');
+        }
+        $slips = Payslip::with('lines')->where('employee_id', $sheet->employee_id)
+            ->whereHas('run', fn ($q) => $q->whereIn('status', ['approved', 'paid'])->whereDate('period_start', '<=', $date)->whereDate('period_end', '>=', $date))->get();
+        if ($slips->count() !== 1) {
+            return $unknown('확정 급여 원가 기록 확인 필요');
+        }
+        $slip = $slips->first();
+        if ($slip->snap_pay_type !== 'hourly') {
+            return $unknown('일당·연봉 급여의 작업별 원가 배분 필요');
+        }
+        $lines = $slip->lines->filter(fn ($line) => (int) $line->site_id === (int) $sheet->site_id);
+        $cost = 0.0;
+        foreach (['REG' => $sheet->regular_minutes, 'OT' => $sheet->overtime_minutes] as $type => $minutes) {
+            if ((int) $minutes <= 0) {
+                continue;
+            }
+            $matching = $lines->where('hour_type', $type);
+            if ($matching->count() !== 1 || (float) $matching->first()->hours * 60 + 0.01 < (int) $minutes) {
+                return $unknown('해당 현장·시간 유형의 급여 명세 확인 필요');
+            }
+            $cost += ((int) $minutes / 60) * (float) $matching->first()->rate_applied;
+        }
+        if ((int) $sheet->regular_minutes + (int) $sheet->overtime_minutes !== (int) $sheet->payable_minutes) {
+            return $unknown('타임시트 지급시간과 정규·초과시간 대조 필요');
         }
 
-        return EmployeePayrollProfile::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->get(['employee_id', 'pay_type', 'base_rate'])
-            ->mapWithKeys(function (EmployeePayrollProfile $p): array {
-                $rate = match ($p->pay_type) {
-                    'daily' => (float) $p->base_rate / 8,
-                    'salary' => (float) $p->base_rate / 2080,
-                    default => (float) $p->base_rate,
-                };
-
-                return [$p->employee_id => $rate > 0 ? round($rate, 4) : null];
-            })
-            ->filter(fn ($v) => $v !== null);
-    }
-
-    /**
-     * @param  array<int, int>  $employeeIds
-     * @return Collection<int, PayrollTimesheet>
-     */
-    private function timesheetsFor(array $employeeIds, ?string $date): Collection
-    {
-        if ($employeeIds === [] || $date === null) {
-            return collect();
-        }
-
-        return PayrollTimesheet::query()
-            ->whereIn('employee_id', $employeeIds)
-            ->where('work_date', $date)
-            ->get()
-            ->keyBy('employee_id');
+        return ['cost' => round($cost, 2), 'reason' => null];
     }
 
     private function displayName(Employee $e): string
     {
-        foreach ([$e->name, trim((string) $e->last_name . ' ' . (string) $e->first_name)] as $candidate) {
+        foreach ([$e->name, trim((string) $e->last_name.' '.(string) $e->first_name)] as $candidate) {
             if (trim((string) $candidate) !== '') {
                 return trim((string) $candidate);
             }
