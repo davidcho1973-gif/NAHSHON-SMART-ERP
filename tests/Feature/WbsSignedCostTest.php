@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\MobileExpense;
 use App\Models\Project;
+use App\Models\User;
+use App\Services\Finance\ExpenseReportWorkbook;
 use App\Services\Wbs\WbsService;
+use App\Support\SmartCompanyData;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -32,5 +35,27 @@ class WbsSignedCostTest extends TestCase
         MobileExpense::create(['project_id' => $other->id, 'description' => 'Other credit', 'amount' => -8, 'expense_date' => '2026-12-05', 'status' => 'approved', 'payment_type' => 'corporate', 'category' => 'Materials']);
         $this->assertNull(app(WbsService::class)->progressSummary('EMPTY')['cost']);
         $this->assertSame(-8.0, app(WbsService::class)->progressSummary('OTHER')['cost']['actual']);
+    }
+
+    public function test_finance_dashboard_and_export_preserve_signed_credit_and_pending_separation(): void
+    {
+        $this->actingAs(User::factory()->create(['access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active']));
+        $defaults = ['expense_date' => now()->toDateString(), 'payment_type' => 'corporate', 'category' => 'Materials'];
+        MobileExpense::create($defaults + ['description' => 'Original purchase', 'amount' => 50, 'status' => 'approved']);
+        $credit = MobileExpense::create($defaults + ['description' => 'Supplier credit', 'amount' => -5, 'status' => 'pending']);
+        $stats = SmartCompanyData::financeStats();
+        $this->assertSame(50.0, $stats['totalSpend']);
+        $this->assertSame(-5.0, $stats['pendingSpend']);
+        $credit->update(['status' => 'approved']);
+        $stats = SmartCompanyData::financeStats();
+        $this->assertSame(45.0, $stats['totalSpend']);
+        $this->assertSame(0.0, $stats['pendingSpend']);
+        $book = app(ExpenseReportWorkbook::class)->build('ALL', ['status' => 'approved']);
+        $sheet = $book->getSheetByName('비용 상세');
+        $amounts = [(float) $sheet->getCell('F7')->getValue(), (float) $sheet->getCell('F8')->getValue()];
+        sort($amounts);
+        $this->assertSame([-5.0, 50.0], $amounts);
+        $this->assertSame(45.0, array_sum($amounts));
+        $book->disconnectWorksheets();
     }
 }
