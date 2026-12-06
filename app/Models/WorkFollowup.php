@@ -7,6 +7,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class WorkFollowup extends Model
 {
+    // timestamptz must receive the offset; the DB session may differ from app/site time.
+    protected $dateFormat = 'Y-m-d H:i:sP';
+
     protected $guarded = ['id'];
 
     protected function casts(): array

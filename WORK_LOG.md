@@ -1478,3 +1478,10 @@ User reported generic file/role questions returning the same private-ask notice.
 - A current preview token, selected eligible expense, actual comparison note and explicit attestation are required. Failed/stale submissions cannot reuse the old preview. The UI describes reference linking without changing money or approval state.
 - Candidate/receipt text and optional item details are escaped; source links accept only internal paths. Missing product evidence and currency remain explicit.
 - Validation: work-followup JS 11/11 passed; all discovered JS tests initially 446/447 passed, with the unrelated bash environment test passing after selecting installed Git Bash (targeted 12/12 at that point). JS syntax and diff checks passed. Synthetic renderer visually reviewed; server endpoint integration is owned by the core agent.
+
+## 2026-12-05 — Preserve follow-up instants across database timezones
+
+- Reproduced the Linux CI failures with app timezone America/Phoenix and PostgreSQL session UTC: a New York date-only deadline was stored seven hours early, and a one-hour check deadline failed equality. The new follow-up tables use timestamptz but the default Eloquent write format omitted offsets.
+- WorkFollowup and WorkFollowupEvent now serialize offsets explicitly; dueDate retains the site/explicit offset and runDue binds its cutoff as ISO8601. Legacy timestamp-without-timezone modules are unchanged.
+- Regression runs the original core tests under UTC and checks both UTC and America/New_York database sessions: site-local 23:59:59, exact one-hour next check, event/progress instants, no premature cron selection, and correct selection at the due instant.
+- Validation: before-fix reproduction failed all three selected timezone cases; after-fix 43 core/timezone/command/intake tests passed with 231 assertions. Pint and diff checks passed. No production timestamp rewrite was performed.

@@ -221,7 +221,7 @@ final class WorkFollowupService
 
     public function runDue(): array
     {
-        $ids = WorkFollowup::where('is_sample', false)->whereNotIn('status', self::TERMINAL)->where('next_check_at', '<=', now())->orderBy('next_check_at')->limit(100)->pluck('id');
+        $ids = WorkFollowup::where('is_sample', false)->whereNotIn('status', self::TERMINAL)->where('next_check_at', '<=', now()->toIso8601String())->orderBy('next_check_at')->limit(100)->pluck('id');
         $out = ['checked' => 0, 'failed' => 0];
         foreach ($ids as $id) {
             try {
@@ -435,7 +435,7 @@ final class WorkFollowupService
 
         $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) ? $date->endOfDay() : $date;
 
-        // Eloquent's database date format has no offset; persist in the application's clock.
-        return $date->setTimezone(config('app.timezone'));
+        // Keep the instant and its offset; WorkFollowup persists offset-aware timestamps.
+        return $date;
     }
 }

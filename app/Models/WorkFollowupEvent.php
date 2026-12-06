@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class WorkFollowupEvent extends Model
 {
+    protected $dateFormat = 'Y-m-d H:i:sP';
+
     public $timestamps = false;
 
     protected $guarded = ['id'];
