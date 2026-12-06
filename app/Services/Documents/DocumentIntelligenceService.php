@@ -297,14 +297,16 @@ class DocumentIntelligenceService
     /** @param array<int, mixed> $items */
     private function replaceActionItems(IntelligentDocument $document, array $items): void
     {
-        $previousIds = $document->actionItems()->pluck('id')->map(fn (int $id): string => (string) $id);
+        // Reanalysis must not delete source IDs already referenced by follow-up/audit records.
+        $previous = $document->actionItems()->get();
+        $previousIds = $previous->pluck('id')->map(fn (int $id): string => (string) $id);
+        $retained = [];
         if ($previousIds->isNotEmpty()) {
             UnifiedAlert::query()
                 ->where('source_type', DocumentActionItem::class)
                 ->whereIn('source_id', $previousIds->all())
                 ->delete();
         }
-        $document->actionItems()->delete();
 
         foreach (array_slice($items, 0, 30) as $raw) {
             if (! is_array($raw) || blank($raw['title'] ?? null)) {
@@ -314,18 +316,23 @@ class DocumentIntelligenceService
             $dueAt = $this->dateTime($raw['due_on'] ?? null);
             $remindDays = max(0, min(90, (int) ($raw['remind_days_before'] ?? 7)));
             $severity = $this->option((string) ($raw['severity'] ?? ''), array_fill_keys(['critical', 'high', 'warning', 'normal'], true), 'normal');
-            $item = $document->actionItems()->create([
+            $type = $this->option((string) ($raw['action_type'] ?? ''), array_fill_keys([
+                'deadline', 'response', 'notice', 'compliance', 'safety', 'quality', 'financial',
+                'schedule', 'change', 'risk', 'missing_document',
+            ], true), 'risk');
+            $title = $this->cleanText($raw['title']) ?: '문서 후속조치';
+            $item = $previous->first(fn ($candidate) => ! in_array($candidate->id, $retained, true)
+                && ! ($candidate->payload['superseded_by_analysis'] ?? false)
+                && $candidate->action_type === $type && $candidate->title === $title);
+            $attributes = [
                 'company_id' => $document->company_id,
                 'site_id' => $document->site_id,
                 'project_id' => $document->project_id,
-                'action_type' => $this->option((string) ($raw['action_type'] ?? ''), array_fill_keys([
-                    'deadline', 'response', 'notice', 'compliance', 'safety', 'quality', 'financial',
-                    'schedule', 'change', 'risk', 'missing_document',
-                ], true), 'risk'),
+                'action_type' => $type,
                 'related_module' => $this->cleanText($raw['related_module'] ?? null),
                 'severity' => $severity,
-                'status' => 'open',
-                'title' => $this->cleanText($raw['title']) ?: '문서 후속조치',
+                'status' => $item?->status ?? 'open',
+                'title' => $title,
                 'details' => $this->cleanText($raw['details'] ?? null),
                 'recommended_action' => $this->cleanText($raw['recommended_action'] ?? null),
                 'source_excerpt' => $this->cleanText($raw['source_excerpt'] ?? null),
@@ -333,9 +340,16 @@ class DocumentIntelligenceService
                 'remind_at' => $dueAt?->copy()->subDays($remindDays),
                 'confidence' => $this->confidence($raw['confidence'] ?? null),
                 'payload' => $raw,
-            ]);
+            ];
+            if ($item) {
+                $item->update($attributes);
+            } else {
+                $item = $document->actionItems()->create($attributes);
+            }
+            $retained[] = $item->id;
 
-            if (in_array($severity, ['critical', 'high', 'warning'], true) || ($dueAt && $dueAt->lte(now()->addDays(90)))) {
+            if (! in_array($item->status, ['completed', 'ignored'], true)
+                && (in_array($severity, ['critical', 'high', 'warning'], true) || ($dueAt && $dueAt->lte(now()->addDays(90))))) {
                 $this->alerts->emit('document-action:'.$item->id, [
                     'company_id' => $item->company_id,
                     'site_id' => $item->site_id,
@@ -351,6 +365,12 @@ class DocumentIntelligenceService
                     'due_at' => $dueAt,
                     'metadata' => ['document_id' => $document->id, 'recommended_action' => $item->recommended_action],
                 ]);
+            }
+        }
+        foreach ($previous as $old) {
+            if (! in_array($old->id, $retained, true) && $old->status !== 'completed') {
+                $old->update(['recommended_action' => '재분석에서 이 조치를 다시 확인하지 못했습니다. 원문과 담당자를 확인하세요. 자동으로 완료·취소하지 않습니다.',
+                    'payload' => array_merge($old->payload ?? [], ['superseded_by_analysis' => true])]);
             }
         }
     }

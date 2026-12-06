@@ -5,6 +5,7 @@ namespace App\Services\WorkIntake;
 use App\Jobs\AnalyzeWorkFollowupSource;
 use App\Models\AiJob;
 use App\Models\CommunicationMessage;
+use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\DocumentActionItem;
 use App\Models\PurchaseRequest;
@@ -34,6 +35,7 @@ class WorkFollowupIntake
             ->where('payload->work_followup_enabled', true)->orderBy('id')->chunkById(50, function ($rooms) use (&$result): void {
                 foreach ($rooms as $room) {
                     $result['rooms']++;
+                    $this->importRoomDocumentActions($room);
                     $result['queued'] += DB::transaction(function () use ($room): int {
                         $room = CommunicationRoom::whereKey($room->id)->lockForUpdate()->first();
                         if (! $this->enabledRoom($room)) {
@@ -122,6 +124,41 @@ class WorkFollowupIntake
             'site_id' => $site->id, 'title' => $action->title,
             'next_action' => $action->recommended_action ?: '담당자와 기한을 확인하고 다음 행동을 정하세요.',
             'due_at' => $action->due_at?->toIso8601String(), 'assignee_id' => $action->assigned_user_id]);
+    }
+
+    /** Only new attachments in an explicitly enabled public room may become shared obligations. */
+    private function importRoomDocumentActions(CommunicationRoom $room): void
+    {
+        if (! $this->enabledRoom($room)) {
+            return;
+        }
+        $actions = DocumentActionItem::where('site_id', $room->site_id)->where('company_id', $room->company_id)
+            ->where(fn ($q) => $q->whereNull('payload->superseded_by_analysis')->orWhere('payload->superseded_by_analysis', false))
+            ->whereNotIn('status', ['ignored', 'completed'])->whereHas('document', fn ($q) => $q
+            ->where('access_level', '!=', 'private')->whereIn('ai_status', ['ready', 'review_required'])
+            ->whereNull('ai_payload->duplicate_document_id')->whereNull('ai_payload->scope_review_reason')->whereNull('ai_payload->source_review_reason')
+            ->where('site_id', $room->site_id)->where('company_id', $room->company_id))
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('work_followups')->where('source_type', 'document_action')
+                ->whereRaw('source_id = CAST(document_action_items.id AS VARCHAR)'))
+            ->whereIn('intelligent_document_id', CommunicationMessageFile::select('intelligent_document_id')->whereHas('message', fn ($q) => $q
+                ->where('communication_room_id', $room->id)->whereNull('removed_at')
+                ->where('sent_at', '>=', CarbonImmutable::parse($room->payload['work_followup_started_at'])->setTimezone(config('app.timezone')))))
+            ->orderBy('id')->limit(100)->get();
+        foreach ($actions as $action) {
+            $file = CommunicationMessageFile::where('intelligent_document_id', $action->intelligent_document_id)
+                ->whereHas('message', fn ($q) => $q->where('communication_room_id', $room->id)->whereNull('removed_at')
+                    ->where('sent_at', '>=', CarbonImmutable::parse($room->payload['work_followup_started_at'])->setTimezone(config('app.timezone'))))
+                ->with('message')->orderBy('id')->first();
+            $actor = $file?->message?->sender_user_id ? User::find($file->message->sender_user_id) : null;
+            if (! $actor || ! app(CommunicationService::class)->canAccessRoom($actor, $room)) {
+                continue;
+            }
+            try {
+                $this->importDocumentAction($actor, $action->id);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
     }
 
     private function replyTarget(CommunicationMessage $message, CommunicationRoom $room, User $actor): ?WorkFollowup

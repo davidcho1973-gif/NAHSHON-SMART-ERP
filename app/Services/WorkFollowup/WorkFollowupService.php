@@ -280,7 +280,7 @@ final class WorkFollowupService
             $cancelled = $source->status === 'ignored';
             $stage = 'document_action';
             $action = $source->recommended_action ?: '문서에 명시된 후속 조치와 완료 증거를 확인하세요.';
-            $fingerprint = hash('sha256', json_encode([$source->status, $source->completed_at, $due]));
+            $fingerprint = hash('sha256', json_encode([$source->status, $source->completed_at, $due, $action, $source->payload['superseded_by_analysis'] ?? false]));
         }
         if ($fingerprint === $row->source_fingerprint) {
             return $row;

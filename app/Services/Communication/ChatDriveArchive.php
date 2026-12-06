@@ -25,6 +25,15 @@ class ChatDriveArchive
         $document = $file->document;
         if ($document && in_array($document->ai_status, ['ready', 'review_required', 'failed'], true)) {
             $file->update(['processing_status' => $document->ai_status === 'failed' ? 'failed' : 'stored']);
+            if (($file->cloud_archive['status'] ?? null) === 'verified') {
+                // The original upload is immutable. Later AI classification is metadata,
+                // never a claim that an already verified remote file moved folders.
+                $classification = ['segments' => app(self::class)->segments($file), 'document_id' => $document->id,
+                    'ai_status' => $document->ai_status, 'original_location_preserved' => true];
+                if (($file->cloud_archive['classification'] ?? null) !== $classification) {
+                    $file->update(['cloud_archive' => array_merge($file->cloud_archive, ['classification' => $classification])]);
+                }
+            }
         }
         if ($file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified') {
             ArchiveChatAttachmentJob::dispatch($file->id)->afterCommit();

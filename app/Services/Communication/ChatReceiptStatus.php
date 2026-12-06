@@ -34,6 +34,7 @@ class ChatReceiptStatus
                 ? $expenses->get('document:'.$document->id) : null;
             $archivePending = $file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified';
             $status = match (true) {
+                $file->processing_status === 'unsupported' => __('원본 보관됨 · AI 미지원 형식: JPEG·PNG·PDF로 다시 올려 주세요.'),
                 $archivePending => match ($file->cloud_archive['status'] ?? 'queued') {
                     'failed' => __('OneDrive 저장 재시도 필요'),
                     'paused' => __('OneDrive 보관 중지'),
