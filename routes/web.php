@@ -153,6 +153,8 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/demo/{id}', 'demoStatus')->whereNumber('id');
         Route::post('/rooms/{id}', 'configureRoom')->whereNumber('id');
         Route::post('/{id}/observations', 'observe')->whereNumber('id');
+        Route::get('/{id}/finance-reconciliation', 'financePreview')->whereNumber('id');
+        Route::post('/{id}/finance-reconciliation', 'financeLink')->whereNumber('id');
     });
     Route::get('/attendance-app/purchase-requests', [PurchaseRequestController::class, 'mobile'])->name('attendance-app.purchase-requests');
     Route::prefix('purchase-requests')->group(function (): void {

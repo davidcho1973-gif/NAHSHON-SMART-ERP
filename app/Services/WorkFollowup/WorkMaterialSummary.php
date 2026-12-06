@@ -5,6 +5,7 @@ namespace App\Services\WorkFollowup;
 use App\Models\MobileExpense;
 use App\Models\PurchaseReceiptAllocation;
 use App\Models\User;
+use App\Services\Finance\PurchaseFinanceReconciliation;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 
@@ -44,6 +45,7 @@ final class WorkMaterialSummary
                     continue;
                 }
                 $expense = $expenses->get('material-receipt:'.$receipt->id);
+                $expense ??= app(PurchaseFinanceReconciliation::class)->linkedEvidence($receipt)['expense'] ?? null;
                 $currency = strtoupper((string) data_get($receipt->analysis, 'currency', ''));
                 $receipts[$allocation->purchase_request_line_id][] = [
                     'receipt_id' => $receipt->id, 'received_on' => $receipt->received_on?->toDateString(),

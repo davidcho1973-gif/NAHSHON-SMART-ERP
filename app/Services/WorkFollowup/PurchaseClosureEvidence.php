@@ -4,6 +4,7 @@ namespace App\Services\WorkFollowup;
 
 use App\Models\MobileExpense;
 use App\Models\PurchaseRequest;
+use App\Services\Finance\PurchaseFinanceReconciliation;
 use App\Services\Finance\ReceiptWbsAttribution;
 
 /** Receiving is one milestone. Closure also needs process attribution and reviewed finance. */
@@ -23,7 +24,9 @@ final class PurchaseClosureEvidence
             $allocation = app(ReceiptWbsAttribution::class)->resolve($receipt);
             $expense = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)
                 ->where('source_ref', 'material-receipt:'.$receipt->id)->first();
-            $snapshot = data_get($expense?->ocr_data, 'wbs_attribution', []);
+            $linked = $expense ? null : app(PurchaseFinanceReconciliation::class)->linkedEvidence($receipt);
+            $expense ??= $linked['expense'] ?? null;
+            $snapshot = $linked['snapshot'] ?? data_get($expense?->ocr_data, 'wbs_attribution', []);
             $mappingMatches = $allocation['complete'] && (! $expense || (
                 (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code']
                 && is_array($snapshot) && ($snapshot['complete'] ?? null) === true
@@ -33,7 +36,7 @@ final class PurchaseClosureEvidence
                 && $this->targetKey($snapshot['targets'] ?? []) === $this->targetKey($allocation['targets'])));
             $mapped = $mapped && $mappingMatches;
             $amount = $receipt->lines->sum(fn ($line) => $line->amount() ?? 0);
-            $pricingMatches = $expense && data_get($expense->ocr_data, 'pricing_complete') === true
+            $pricingMatches = $expense && ($linked || data_get($expense->ocr_data, 'pricing_complete') === true)
                 && $allocation['cost_total_matches'] === true && ($snapshot['cost_total_matches'] ?? null) === true
                 && $receipt->lines->every(fn ($line) => $line->amount() !== null)
                 && abs((float) $expense->amount - $amount) < 0.01;

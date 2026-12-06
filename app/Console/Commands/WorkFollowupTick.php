@@ -33,13 +33,11 @@ class WorkFollowupTick extends Command
         CommunicationRoom::where('status', 'active')->where('payload->work_followup_enabled', true)->whereNotNull('site_id')
             ->whereNotIn('type', CommunicationRoom::MEMBERS_ONLY)->chunkById(50, function ($rooms) use ($service, &$sources, &$errors): void {
                 foreach ($rooms as $room) {
-                    $actor = User::find(data_get($room->payload, 'work_followup_enabled_by'));
-                    if (! $actor) {
-                        continue;
-                    }
-                    PurchaseRequest::where('communication_room_id', $room->id)->where('status', '!=', 'cancelled')->orderBy('id')->chunkById(100, function ($requests) use ($service, $actor, &$sources, &$errors): void {
+                    PurchaseRequest::where('communication_room_id', $room->id)->where('status', '!=', 'cancelled')->orderBy('id')->chunkById(100, function ($requests) use ($service, &$sources, &$errors): void {
                         foreach ($requests as $request) {
                             try {
+                                // Enabling a room does not grant its creator access to everyone's purchases.
+                                $actor = User::findOrFail($request->requested_by_id);
                                 $service->track($actor, ['source_type' => 'purchase_request', 'source_id' => (string) $request->id, 'site_id' => $request->site_id,
                                     'title' => '구매요청 PR-'.str_pad((string) $request->id, 6, '0', STR_PAD_LEFT), 'due_at' => $request->need_by?->toIso8601String()]);
                                 $sources++;

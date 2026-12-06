@@ -11,6 +11,7 @@ use App\Models\Site;
 use App\Models\User;
 use App\Models\WorkFollowup;
 use App\Services\Communication\CommunicationService;
+use App\Services\Finance\PurchaseFinanceReconciliation;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\AiInformationAccess;
 use Carbon\CarbonImmutable;
@@ -410,6 +411,7 @@ final class WorkFollowupService
         $labels = ['waiting' => '진행 확인', 'attention' => '책임자 확인 필요', 'verification' => '완료 증거 확인', 'completed' => '완료', 'cancelled' => '취소', 'blocked' => '접근 확인 필요'];
 
         return $row->only(['id', 'site_id', 'company_id', 'owner_id', 'assignee_id', 'title', 'source_type', 'source_id', 'workflow_kind', 'status', 'stage', 'next_action', 'is_sample', 'reminder_count', 'escalation_level']) + [
+            'can_reconcile_finance' => $row->source_type === 'purchase_request' && ! $row->is_sample && app(PurchaseFinanceReconciliation::class)->canReconcile(auth()->user()),
             'owner_name' => User::find($row->owner_id)?->name,
             'assignee_name' => $row->assignee_id ? User::find($row->assignee_id)?->name : null,
             'status_label' => $labels[$row->status] ?? $row->status, 'due_at' => $row->due_at?->toIso8601String(), 'next_check_at' => $row->next_check_at?->toIso8601String(), 'last_checked_at' => $row->last_checked_at?->toIso8601String(), 'completed_at' => $row->completed_at?->toIso8601String(),

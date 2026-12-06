@@ -8,6 +8,7 @@ use App\Models\CommunicationRoom;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\CommunicationService;
+use App\Services\Finance\PurchaseFinanceReconciliation;
 use App\Services\WorkFollowup\WorkFollowupService;
 use App\Services\WorkFollowup\WorkMaterialSummary;
 use App\Support\AiInformationAccess;
@@ -100,6 +101,25 @@ class WorkFollowupController extends Controller
             'text' => 'required|string|max:2000', 'due_at' => 'nullable|date', 'evidence_ref' => 'nullable|string|max:500']);
 
         return response()->json(['row' => $service->present($service->observe($actor, $id, $data))]);
+    }
+
+    public function financePreview(Request $request, int $id, WorkFollowupService $service, PurchaseFinanceReconciliation $finance)
+    {
+        $actor = $this->actor($request);
+
+        return response()->json($finance->preview($actor, $service->visible($actor, $id)))->header('Cache-Control', 'private, no-store');
+    }
+
+    public function financeLink(Request $request, int $id, WorkFollowupService $service, PurchaseFinanceReconciliation $finance)
+    {
+        $actor = $this->actor($request);
+        $data = $request->validate(['receipt_id' => 'required|integer|min:1', 'expense_id' => 'required|integer|min:1',
+            'preview_token' => 'required|string|regex:/^[a-f0-9]{64}$/D', 'note' => 'required|string|min:8|max:2000', 'currency_confirmed' => 'required|in:USD']);
+        $work = $service->visible($actor, $id);
+        $finance->link($actor, $work, $data['receipt_id'], $data['expense_id'], $data['preview_token'], $data['note'], $data['currency_confirmed']);
+        $work = $service->track($actor, ['site_id' => $work->site_id, 'source_type' => 'purchase_request', 'source_id' => $work->source_id, 'title' => $work->title]);
+
+        return response()->json(['success' => true, 'row' => $service->present($work), 'message' => '기존 승인 경비와 입고의 대조 근거를 연결했습니다. 경비 금액·귀속·승인 상태는 변경하지 않았습니다.']);
     }
 
     public function configureRoom(Request $request, int $id)

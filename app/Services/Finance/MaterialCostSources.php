@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Models\MaterialReceipt;
 use App\Models\MobileExpense;
 use App\Models\ProcurementItem;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** Both entry routes must recognize the same PO before creating a second cost. */
@@ -23,19 +24,24 @@ final class MaterialCostSources
 
     public function oppositeExpense(MaterialReceipt|ProcurementItem $source): ?MobileExpense
     {
+        $prefix = $source instanceof MaterialReceipt ? 'procurement:' : 'material-receipt:';
+
+        return MobileExpense::query()->whereIn('source_ref', $this->matchingOppositeSources($source)->pluck('id')->map(fn ($id) => $prefix.$id))
+            ->whereIn('status', ['pending', 'approved', 'paid'])->orderBy('id')->first();
+    }
+
+    public function matchingOppositeSources(MaterialReceipt|ProcurementItem $source): Collection
+    {
         $po = trim((string) $source->po_no);
         if ($po === '' || ! $source->site_id) {
-            return null;
+            return collect();
         }
         $receipt = $source instanceof MaterialReceipt;
         $class = $receipt ? ProcurementItem::class : MaterialReceipt::class;
-        $ids = $class::query()->where('site_id', $source->site_id)
-            ->whereRaw('upper(trim(po_no)) = ?', [mb_strtoupper($po)])->get()
-            ->filter(fn ($candidate) => $this->sameVendor($source, $candidate))->pluck('id');
-        $prefix = $receipt ? 'procurement:' : 'material-receipt:';
 
-        return MobileExpense::query()->whereIn('source_ref', $ids->map(fn ($id) => $prefix.$id))
-            ->whereIn('status', ['pending', 'approved', 'paid'])->orderBy('id')->first();
+        return $class::query()->where('site_id', $source->site_id)
+            ->whereRaw('upper(trim(po_no)) = ?', [mb_strtoupper($po)])->get()
+            ->filter(fn ($candidate) => $this->sameVendor($source, $candidate));
     }
 
     private function sameVendor(MaterialReceipt|ProcurementItem $a, MaterialReceipt|ProcurementItem $b): bool
