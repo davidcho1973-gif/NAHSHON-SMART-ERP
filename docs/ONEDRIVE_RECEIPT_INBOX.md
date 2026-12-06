@@ -40,6 +40,6 @@
 
 ## 로컬 검증 증거 (실제 외부 API 아님)
 
-- ReceiptInboxTest 25 tests / 98 assertions 통과: 실제 canonical DB/서비스, Graph와 AI 응답은 mock. 신규 HTTP 설정, 시작 watermark, 페이지/오류 커서, 인코딩, 권한 회수 전/분석 중, 원본/수정본/중복/수출본, 샘플 격리, 정상 재무 pending, 재시도/lease/한도, 명시 제외를 검증했다.
+- ReceiptInboxTest 26 tests / 101 assertions 통과: 실제 canonical DB/서비스, Graph와 AI 응답은 mock. 신규 HTTP 설정, 시작 watermark, 페이지/오류 커서, 인코딩, 권한 회수 전/분석 중, 원본/수정본/중복/수출본, 샘플 격리, 정상 재무 pending, 재시도/lease/한도, 명시 제외를 검증했다.
 - 이전 관련 회귀와 합산 67 tests / 361 assertions 통과 (ChatDriveArchive, DocumentScopeReliability, DocumentIntelligenceHub 및 당시 ReceiptInbox 24개).
 - 실제 연결·AI·브라우저·배포 검증은 별도 root acceptance 결과로 기록한다. 이 문서의 로컬 시험은 운영 성공 주장이 아니다.

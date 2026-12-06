@@ -37,6 +37,7 @@ class ReceiptInboxAccess
         $inbox->loadMissing('room', 'site');
         if ($actor->account_status !== 'active' || ! $actor->canAccessCompany($inbox->company_id)
          || ! AccessPolicy::canSeeCompany($actor, $inbox->company_id) || ! $inbox->site || ! AiInformationAccess::canUseSite($actor, $inbox->site)
+         || (int) $inbox->site->company_id !== (int) $inbox->company_id
          || ! $inbox->room || ! ChatAttachmentService::shouldFileToHub($inbox->room)
          || (int) $inbox->room->company_id !== (int) $inbox->company_id || (int) $inbox->room->site_id !== (int) $inbox->site_id
          || ! app(CommunicationService::class)->canAccessRoom($actor, $inbox->room)) {

@@ -44,7 +44,9 @@ class ReceiptInboxController extends Controller
         $destinations = ChatDriveDestination::with('connection')->where('enabled', true)->get()->filter(fn ($d) => $request->user()->canAccessCompany($d->company_id) && AccessPolicy::canSeeCompany($request->user(), $d->company_id));
         $rooms = CommunicationRoom::with('site')->whereIn('company_id', $destinations->pluck('company_id'))->whereNotNull('site_id')->get()
             ->filter(fn ($room) => ChatAttachmentService::shouldFileToHub($room) && app(CommunicationService::class)->canAccessRoom($request->user(), $room));
-        $items = ReceiptInboxItem::with('inbox', 'document')->whereIn('receipt_inbox_id', $inboxes->pluck('id'))->latest('id')->paginate(30);
+        $focus = $request->validate(['item' => 'nullable|integer|min:1']);
+        $items = ReceiptInboxItem::with('inbox', 'document')->whereIn('receipt_inbox_id', $inboxes->pluck('id'))
+            ->when($focus['item'] ?? null, fn ($query, $id) => $query->whereKey($id))->latest('id')->paginate(30)->withQueryString();
         $expenses = MobileExpense::whereIn('source_ref', $items->getCollection()->pluck('intelligent_document_id')->filter()->map(fn ($id) => 'document:'.$id))->get()->keyBy('source_ref');
 
         return view('communication.receipt-inboxes', compact('inboxes', 'destinations', 'rooms', 'items', 'expenses', 'canManage'));

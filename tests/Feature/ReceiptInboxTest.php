@@ -466,4 +466,16 @@ class ReceiptInboxTest extends TestCase
         $this->assertNotNull($created->started_at);
         $this->assertSame($this->base.'new-inbox/delta?token=baseline', $created->cursor);
     }
+
+    public function test_followup_source_link_opens_exact_older_item(): void
+    {
+        $rows = [];
+        for ($i = 1; $i <= 32; $i++) {
+            $rows[] = $this->remote('file'.$i, 'v1', 'receipt-'.$i.'.heic');
+        }
+        $this->scan($rows);
+        $first = ReceiptInboxItem::oldest('id')->firstOrFail();
+        $this->actingAsPersonalAppUser($this->owner);
+        $this->get(route('receipt-inboxes.index', ['item' => $first->id]))->assertOk()->assertSee('receipt-1.heic')->assertDontSee('receipt-32.heic');
+    }
 }
