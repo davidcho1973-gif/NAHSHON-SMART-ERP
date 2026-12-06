@@ -16,6 +16,16 @@ return [
 
     'max_upload_kb' => (int) env('DOCUMENT_MAX_UPLOAD_KB', 51200),
 
+    /*
+     * 대량 발송·자동 안내 메일(뉴스레터, 계정 안내, 시스템 알림)은 원본만 보관하고
+     * 자동 분석하지 않는다 — EmailMessageIngestor::automatedReason().
+     * 공사 플랫폼 알림처럼 대량 발송 표시가 붙어도 업무인 발신 도메인은 여기에 두면
+     * 계속 자동 분석한다(하위 도메인 포함). 쉼표로 구분.
+     */
+    'mail_always_analyze_domains' => array_values(array_filter(array_map('trim', explode(',', (string) env(
+        'MAIL_ALWAYS_ANALYZE_DOMAINS', 'procore.com,autodesk.com'
+    ))))),
+
     'allowed_extensions' => [
         'pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'txt', 'rtf',
         'jpg', 'jpeg', 'png', 'webp', 'tif', 'tiff', 'eml',

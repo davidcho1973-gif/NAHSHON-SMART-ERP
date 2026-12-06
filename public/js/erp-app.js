@@ -1800,6 +1800,10 @@
               '<span style="font-size:9.5px;font-weight:800;padding:1px 6px;border-radius:5px;background:' + color + '22;color:' + color + '">' + dashEsc(it.module) + '</span>' + dashEsc(it.title) + '</div>' +
               '<div style="font-size:10.5px;color:var(--text-tertiary);margin-top:3px">' + dashEsc(it.detail) + '</div></div></div>';
           }).join('') : '<div style="padding:16px 13px;border-top:1px solid var(--border-subtle);font-size:11.5px;color:var(--text-tertiary);text-align:center">해당 항목 없음</div>';
+          // 즉시조치·주의는 알림 센터와 같은 원장이다 — 목록은 앞부분만, 전체는 알림 센터에서.
+          if (!isNormal && items && typeof count === 'number' && count > items.length) {
+            body += '<a href="/?view=alerts" style="display:block;padding:9px 13px;border-top:1px solid var(--border-subtle);font-size:11.5px;font-weight:700;color:' + color + ';text-decoration:none">알림 센터에서 전체 ' + count + '건 보기 →</a>';
+          }
           return '<div style="border:1px solid ' + color + '55;border-radius:12px;overflow:hidden">' +
             '<div style="padding:10px 13px;background:' + color + '18;color:' + color + ';display:flex;align-items:center;justify-content:space-between;font-size:12.5px;font-weight:800">' +
             '<span>' + emoji + ' ' + title + '</span><span style="font-size:15px">' + count + '</span></div>' + body + '</div>';

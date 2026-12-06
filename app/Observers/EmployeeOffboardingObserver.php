@@ -3,8 +3,15 @@
 namespace App\Observers;
 
 use App\Models\Employee;
+use App\Models\EquipmentRental;
 use App\Models\PushSubscription;
+use App\Models\User;
+use App\Models\VehicleRental;
+use App\Services\Alerts\UnifiedAlertService;
+use App\Services\WorkFollowup\WorkFollowupService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Log;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * 퇴사 캐스케이드 — 직원이 퇴사·비활성이 되는 순간, 그 사람 이름으로 열려 있던
@@ -82,6 +89,79 @@ class EmployeeOffboardingObserver
 
         if ($closed !== []) {
             Log::info("퇴사 캐스케이드({$employee->name}#{$employee->id}, {$employee->employment_status}): ".implode(', ', $closed));
+        }
+
+        // 6. 몸에 지닌 회사 자산 — 장비·차량.
+        $this->raiseAssetRecovery($employee);
+    }
+
+    /**
+     * 퇴사자 앞으로 불출 중인 장비·차량의 회수를 사람에게 맡긴다.
+     *
+     * 원인: 캐스케이드가 계정·배지·기기 같은 «열쇠» 만 회수하고, 그 사람 앞으로 열린
+     * 장비·차량 수불은 그대로 둬서, 대장에는 퇴사자가 장비를 계속 들고 있는 것으로
+     * 남고 아무도 회수를 요청받지 않았다(2026-12-06 통합 점검).
+     *
+     * 열쇠와 달리 자산은 <b>자동으로 반납 처리하지 않는다.</b> 실물이 안 돌아왔는데
+     * 대장만 반납으로 바꾸면 «지금 어디 있나» 가 거짓이 되고, 임대료 원가도 잘못
+     * 끊긴다. 그래서 알림으로 올리고, 장비 수불마다 후속 추적을 연다 — 후속 추적은
+     * 실제 반납 기록이 있어야만 닫힌다(WorkFollowupService 의 equipment_rental 규칙).
+     */
+    private function raiseAssetRecovery(Employee $employee): void
+    {
+        $equipment = EquipmentRental::query()->with('equipment')
+            ->where('employee_id', $employee->id)->whereNull('returned_at')->get();
+        $vehicles = VehicleRental::query()->with('vehicle')
+            ->where('employee_id', $employee->id)->whereNull('returned_at')->get();
+
+        if ($equipment->isEmpty() && $vehicles->isEmpty()) {
+            return;
+        }
+
+        $lines = $equipment->map(fn (EquipmentRental $r): string => '· 장비 '.trim(
+            ($r->equipment?->equipment_code ?? '#'.$r->equipment_id).' '.($r->equipment?->equipment_type ?? '')
+        ))->merge($vehicles->map(fn (VehicleRental $r): string => '· 차량 '.trim(
+            ($r->vehicle?->plate_number ?? $r->vehicle?->vehicle_code ?? '#'.$r->vehicle_id).' '.($r->vehicle?->model ?? '')
+        )))->all();
+
+        app(UnifiedAlertService::class)->emit('offboarding-asset-recovery:'.$employee->id, [
+            'company_id' => $employee->company_id,
+            'site_id' => $employee->site_id,
+            'employee_id' => $employee->id,
+            'source_module' => 'INV',
+            'source_type' => Employee::class,
+            'source_id' => (string) $employee->id,
+            'event_type' => 'offboarding_asset_recovery',
+            'severity' => 'warning',
+            'title' => "퇴사자 자산 회수 필요: {$employee->name} (".count($lines).'건)',
+            'content' => implode("\n", $lines)
+                ."\n\n퇴사 처리되었지만 아직 반납 기록이 없습니다. 실물을 회수한 뒤 [장비]·[차량] 화면에서 반납을 기록하세요.",
+            'action_url' => '/?view=inventory',
+        ]);
+
+        // 장비 수불마다 후속 추적을 연다. 퇴사를 처리한 사람이 그 현장을 볼 수 있을
+        // 때만 열린다 — 권한 밖이면 위의 알림이 대신 사람을 부른다.
+        $actor = auth()->user();
+        if (! $actor instanceof User) {
+            return;
+        }
+        foreach ($equipment as $rental) {
+            if (! $rental->site_id) {
+                continue;
+            }
+            try {
+                app(WorkFollowupService::class)->track($actor, [
+                    'site_id' => (int) $rental->site_id,
+                    'source_type' => 'equipment_rental',
+                    'source_id' => (string) $rental->id,
+                    'workflow_kind' => 'rental',
+                    'title' => mb_substr("퇴사자 장비 회수: {$employee->name} · "
+                        .($rental->equipment?->equipment_code ?? '#'.$rental->equipment_id), 0, 200),
+                    'next_action' => '퇴사자에게서 장비를 회수하고 반납을 기록하세요.',
+                ]);
+            } catch (HttpException|ModelNotFoundException $e) {
+                // 권한 밖 현장 — 알림이 대신한다.
+            }
         }
     }
 }
