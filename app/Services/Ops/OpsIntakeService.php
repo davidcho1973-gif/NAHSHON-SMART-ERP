@@ -227,6 +227,34 @@ class OpsIntakeService
     }
 
     /**
+     * 대화방 묶음을 지금 이 프로세스에서 판독한다 — 백그라운드 명령(ops:read-rooms)용.
+     *
+     * 붙여넣기·현장앱과 <b>같은 길</b>(queue 의 기록 + analyze)을 탄다. 그래서 인원 즉시 반영,
+     * 액션 아이템, 작업판, 설치 기성까지 똑같이 일어난다. 이미 백그라운드라 afterResponse 로
+     * 미룰 응답이 없으므로 바로 analyze 를 부른다.
+     */
+    public function analyzeNow(string $text, ?Site $site, ?int $userId, string $source, ?int $messageId): OpsIntakeBatch
+    {
+        $text = trim($text);
+        $site = $this->resolveSite($site, $text);
+
+        $batch = OpsIntakeBatch::create([
+            'site_id' => $site?->id,
+            'created_by_id' => $userId,
+            'source' => $source,
+            'communication_message_id' => $messageId,
+            'raw_text' => $text,
+            'image_count' => 0,
+            'status' => 'analyzing',
+        ]);
+
+        $this->tradeReports->attach($batch);
+        $this->analyze($batch->id);
+
+        return $batch->refresh();
+    }
+
+    /**
      * 예약된 원문을 실제로 판독한다(백그라운드에서 호출).
      *
      * 여기는 게이트웨이 제한 밖이라 AI 호출 타임아웃을 넉넉히 올린다 — 한 번에 다 읽게 하는 편이

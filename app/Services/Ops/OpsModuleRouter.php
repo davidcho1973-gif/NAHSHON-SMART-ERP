@@ -87,12 +87,17 @@ class OpsModuleRouter
             ? Carbon::parse($item->occurred_on)->toDateString()
             : Carbon::parse($batch->created_at)->toDateString();
 
+        // 업체 없이 "배관 5명, 전기 3명" 으로 오면 공종이 구분자다. 예전엔 둘 다 «소속 미상» 한 줄로
+        // 묶여 뒤 보고가 앞 보고를 덮어썼다(배관 5명이 사라짐).
+        $trade = trim((string) ($proposed['trade'] ?? ''));
+        $key = $label !== '' ? $label : ($trade !== '' ? $trade.' (업체 미상)' : '소속 미상');
+
         // 같은 날·같은 업체 보고가 다시 오면 덮어쓴다 — 하루에 여러 번 보고해도 중복 계상되지 않게.
         OpsLaborReport::updateOrCreate(
             [
                 'site_id' => $batch->site_id,
                 'work_date' => $workDate,
-                'company_label' => $label ?: '소속 미상',
+                'company_label' => $key,
             ],
             [
                 'ops_intake_batch_id' => $batch->id,
