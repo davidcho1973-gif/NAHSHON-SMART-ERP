@@ -233,10 +233,11 @@ class OpsIntakeService
      * 액션 아이템, 작업판, 설치 기성까지 똑같이 일어난다. 이미 백그라운드라 afterResponse 로
      * 미룰 응답이 없으므로 바로 analyze 를 부른다.
      */
-    public function analyzeNow(string $text, ?Site $site, ?int $userId, string $source, ?int $messageId): OpsIntakeBatch
+    public function analyzeNow(string $text, ?Site $site, ?int $userId, string $source, ?int $messageId, bool $inferSite = true): OpsIntakeBatch
     {
         $text = trim($text);
-        $site = $this->resolveSite($site, $text);
+        // 대화방 판독은 글쓴이 소속 현장을 이미 정해서 넘긴다 — 본문 속 현장 이름으로 바꾸지 않는다.
+        $site = $inferSite ? $this->resolveSite($site, $text) : $site;
 
         $batch = OpsIntakeBatch::create([
             'site_id' => $site?->id,

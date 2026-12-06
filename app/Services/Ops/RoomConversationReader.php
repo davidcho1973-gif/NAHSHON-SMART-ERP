@@ -30,6 +30,12 @@ use Throwable;
  *    지난 대화를 오늘 일로 잘못 적는다.
  *  · 현장 상황실(site_ops)은 지금처럼 글마다 바로 읽고 답한다(OpsRoomAutoReader).
  *  · 1:1·AI 비서방은 기본으로 읽지 않는다(개인 대화). 설정으로만 켠다.
+ *
+ * 어느 현장에 반영하나 (오너 지시 2026-12-06: «글쓴이가 소속된 현장에만 반영»)
+ *  1. 글쓴이의 소속 현장(직원 기록의 현장, 없으면 현장 단위 계정의 허용 현장).
+ *  2. 소속 현장이 없는 사람(전 현장 관리자)이면 그 방의 현장.
+ *  3. 둘 다 없으면 현장 미정으로 둔다. 본문에 나온 현장 이름으로 <b>추측하지 않는다</b> —
+ *     B현장 사람이 A현장 이야기를 했다고 A현장 공정표가 움직이면 안 된다.
  */
 class RoomConversationReader
 {
@@ -98,7 +104,7 @@ class RoomConversationReader
             ->where('created_at', '<=', now()->subSeconds(self::SETTLE_SECONDS))
             ->orderBy('id')
             ->limit(self::MAX_MESSAGES)
-            ->with(['senderUser:id,name', 'senderEmployee:id,name'])
+            ->with(['senderUser:id,name,employee_id,access_scope,allowed_site_id', 'senderUser.employee:id,site_id', 'senderEmployee:id,name,site_id'])
             ->get();
         if ($messages->isEmpty()) {
             return $none;
@@ -108,8 +114,8 @@ class RoomConversationReader
         $result = $none;
         $result['skipped'] = $messages->count() - $readable->count();
 
-        // 회사방처럼 현장이 없는 방은 글마다 현장이 다를 수 있다 — 현장별로 나눠 읽는다.
-        foreach ($readable->groupBy(fn (CommunicationMessage $m) => (int) ($m->site_id ?: $room->site_id)) as $siteId => $group) {
+        // 글쓴이 소속 현장별로 나눠 읽는다 — 회사방·주제방에는 여러 현장 사람이 함께 있다.
+        foreach ($readable->groupBy(fn (CommunicationMessage $m) => $this->siteFor($m, $room)) as $siteId => $group) {
             foreach ($this->chunks($group) as $chunk) {
                 try {
                     $senders = $chunk->pluck('sender_user_id')->filter()->unique();
@@ -119,6 +125,7 @@ class RoomConversationReader
                         $senders->count() === 1 ? (int) $senders->first() : null,
                         'room',
                         (int) $chunk->first()->id,
+                        inferSite: false,
                     );
                     $result['batches']++;
                 } catch (Throwable $e) {
@@ -134,6 +141,21 @@ class RoomConversationReader
         $this->advance($room, (int) $messages->last()->id);
 
         return $result;
+    }
+
+    /** 반영할 현장: 글쓴이 소속 → (소속 없는 관리자면) 방의 현장 → 없음(0). */
+    private function siteFor(CommunicationMessage $m, CommunicationRoom $room): int
+    {
+        $employeeSite = $m->senderEmployee?->site_id ?: $m->senderUser?->employee?->site_id;
+        if ($employeeSite) {
+            return (int) $employeeSite;
+        }
+        $user = $m->senderUser;
+        if ($user && $user->access_scope === 'site' && $user->allowed_site_id) {
+            return (int) $user->allowed_site_id;
+        }
+
+        return (int) ($room->site_id ?: 0);
     }
 
     /** 사람이 쓴, 뜻이 있는 글인가. AI 답글·시스템 글·짧은 맞장구는 읽지 않는다. */
