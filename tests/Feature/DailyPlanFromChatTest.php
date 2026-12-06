@@ -40,7 +40,7 @@ class DailyPlanFromChatTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $company = Company::create(['code' => 'NM', 'name' => 'NAHSHON', 'status' => 'active']);
+        $company = Company::create(['code' => 'DH', 'name' => '대한설비', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $company->id, 'code' => 'CHI', 'name' => 'Chicago', 'status' => 'active']);
         $this->other = Site::create(['company_id' => $company->id, 'code' => 'IND', 'name' => 'Indiana', 'status' => 'active']);
     }
