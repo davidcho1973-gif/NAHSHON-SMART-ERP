@@ -59,7 +59,7 @@ class AlertLedgerOneSourceTest extends TestCase
 
     public function test_alert_closes_when_its_condition_clears_and_reopens_when_it_returns(): void
     {
-        $po = ProcurementItem::create(['project_code' => 'P1', 'site_id' => $this->site->id, 'po_no' => 'PO-7',
+        $po = ProcurementItem::create(['project_code' => 'P1', 'site_id' => $this->site->id, 'wbs_code' => 'P1-A300', 'po_no' => 'PO-7',
             'status' => '선적중', 'eta' => Carbon::today()->subDays(9)->toDateString()]);
         $this->refresh();
         $alert = UnifiedAlert::query()->where('event_type', 'procurement_late')->sole();
