@@ -94,7 +94,7 @@ test('finance confirmation requires a current preview token, explicit attestatio
   assert.throws(()=>UI.financePayload(receipt,candidate,'송장 수량과 금액 대조',false));
   assert.throws(()=>UI.financePayload(receipt,candidate,'확인',true));
   assert.throws(()=>UI.financePayload(receipt,{...candidate,preview_token:''},'송장 수량과 금액 대조',true));
-  assert.equal(JSON.stringify(UI.financePayload(receipt,candidate,' 송장 A-1, 리듀서 6개 및 $30 대조 ',true)),JSON.stringify({receipt_id:3,expense_id:7,preview_token:'a'.repeat(64),note:'송장 A-1, 리듀서 6개 및 $30 대조'}));
+  assert.equal(JSON.stringify(UI.financePayload(receipt,candidate,' 송장 A-1, 리듀서 6개 및 $30 대조 ',true)),JSON.stringify({receipt_id:3,expense_id:7,preview_token:'a'.repeat(64),note:'송장 A-1, 리듀서 6개 및 $30 대조',currency_confirmed:'USD'}));
 });
 
 test('finance receipt and candidate evidence is escaped and unknown currency is explicit',()=>{
@@ -111,4 +111,13 @@ test('finance comparison shows actual item quantities and only safe internal evi
   assert.match(html,/Reducer · 4 EA/);
   assert.match(html,/href="\/receipts\/3"/);
   assert.doesNotMatch(html,/href="javascript/);
+});
+
+
+test('USD attestation is explicit while receipt currency stays unknown and candidate currency is canonical',()=>{
+  const html=UI.financeHtml({can_reconcile:true,receipts:[{id:3,amount:30,currency:null,candidates:[{id:7,amount:30,currency:'USD',description:'원본 <송장> 확인',eligible:true,preview_token:'a'.repeat(64)}]}]});
+  assert.match(html,/입고 금액 30 \(통화 미확인\)/);
+  assert.match(html,/경비 #7 · 30 USD/);
+  assert.match(html,/동일 거래이며 모두 USD임/);
+  assert.match(html,/원본 &lt;송장&gt; 확인/);
 });
