@@ -25,6 +25,7 @@ use App\Models\MaterialReceiptLine;
 use App\Models\MemberRegistration;
 use App\Models\OpsIntakeBatch;
 use App\Models\PayApplication;
+use App\Models\PayrollTimesheet;
 use App\Models\Payslip;
 use App\Models\PhotoUpload;
 use App\Models\ProcurementItem;
@@ -37,10 +38,13 @@ use App\Models\SiteContractor;
 use App\Models\Submittal;
 use App\Models\Vehicle;
 use App\Models\WbsItem;
+use App\Models\WbsLaborAllocation;
 use App\Models\WorkSection;
 
 // Trusted parent chains for records with no direct company/site ownership.
 return [
+    'WbsLaborAllocation' => [['payroll_timesheet_id', PayrollTimesheet::class]],
+    'WbsLaborAllocationLine' => [['wbs_labor_allocation_id', WbsLaborAllocation::class], ['wbs_item_id', WbsItem::class]],
     'ClaimSubmission' => [['pay_application_id', PayApplication::class], ['project_contract_id', ProjectContract::class]],
     'PurchaseRequestEvent' => [['purchase_request_id', PurchaseRequest::class]],
     'PurchaseRequestOrder' => [['purchase_request_id', PurchaseRequest::class]],

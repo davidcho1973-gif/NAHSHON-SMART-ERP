@@ -64,6 +64,19 @@ final class JobEndpointPolicy
         $route = $request->route();
         $controller = class_basename(explode('@', $route?->getActionName() ?? '')[0]);
         $action = explode('@', $route?->getActionName() ?? '')[1] ?? '__invoke';
+        if ($controller === 'WbsTimeAllocationController') {
+            if ($action === 'approve') {
+                return ['payroll', 'approve'];
+            }
+            if ($action === 'draft') {
+                return JobAccess::can($request->user(), 'payroll', 'edit') ? ['payroll', 'edit'] : ['progress', 'edit'];
+            }
+            if (in_array($action, ['page', 'index'], true)) {
+                return JobAccess::can($request->user(), 'payroll', 'view') ? ['payroll', 'view'] : ['progress', 'edit'];
+            }
+
+            return null;
+        }
         if (in_array($controller, ['CadAiSessionController', 'CadConnectionController'], true)
             || ($request->is('oauth/cad/authorize') && in_array($controller,
                 ['CadOAuthController'], true))) {

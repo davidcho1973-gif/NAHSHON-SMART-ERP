@@ -88,6 +88,7 @@ use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
 use App\Http\Controllers\SiteWorkspaceController;
+use App\Http\Controllers\WbsTimeAllocationController;
 use App\Http\Controllers\WorkFollowupController;
 use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequireCadAiActor;
@@ -145,6 +146,12 @@ Route::middleware('auth')->prefix('field-claims')->group(function (): void {
 });
 
 Route::middleware('auth')->group(function (): void {
+    Route::get('/attendance-app/labor-allocations', [WbsTimeAllocationController::class, 'page'])->name('attendance-app.labor-allocations');
+    Route::prefix('labor-allocations')->controller(WbsTimeAllocationController::class)->middleware('throttle:60,1,labor-allocations')->group(function (): void {
+        Route::get('/', 'index');
+        Route::post('/{timesheet}/draft', 'draft')->whereNumber('timesheet');
+        Route::post('/{allocation}/approve', 'approve')->whereNumber('allocation');
+    });
     Route::get('/attendance-app/work-followups', [WorkFollowupController::class, 'page'])->name('attendance-app.work-followups');
     Route::prefix('work-followups')->controller(WorkFollowupController::class)->middleware('throttle:60,1,work-followups')->group(function (): void {
         Route::get('/', 'index');
