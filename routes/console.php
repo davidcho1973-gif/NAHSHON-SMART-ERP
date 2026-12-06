@@ -129,6 +129,10 @@ Schedule::command('attendance:remind-clockout')->everyTenMinutes();
 // 그 사실을 아무도 모른다.
 Schedule::command('ops:remind-trade-report')->everyTenMinutes();
 
+// 회사 대화방 전체 판독 — 10분마다 방별 새 대화를 묶어 읽고 공정·조달·인력·재무로 보낸다.
+// 상황실(site_ops)은 글마다 바로 읽으므로 여기서 빠진다(RoomConversationReader).
+Schedule::command('ops:read-rooms')->everyTenMinutes()->withoutOverlapping(30)->runInBackground();
+
 // 현장 상황실 하루 요약 — 일과 종료 무렵.
 foreach (SiteSchedule::timezones() as $timezone) {
     Schedule::command('ops:digest --timezone='.$timezone)->dailyAt(Org::time('schedule.ops_digest_at', '18:00'))->timezone($timezone)->withoutOverlapping(30);
