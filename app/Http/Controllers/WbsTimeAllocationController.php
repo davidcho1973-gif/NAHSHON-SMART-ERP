@@ -47,7 +47,7 @@ class WbsTimeAllocationController extends Controller
                         throw $e;
                     }
 
-return null;
+                    return null;
                 }
             })->filter()->values()->all() : [];
 

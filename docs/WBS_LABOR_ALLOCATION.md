@@ -14,6 +14,10 @@
 
 기존 PayrollExpenseConnector가 paid 급여에 만든 MobileExpense를 payroll_run_id로 읽어 표시한다. 공정 배분은 추가 지출이 아니라 동일 급여의 원가 귀속이다. 이 화면은 경비 생성·급여 승인·지급·송금을 하지 않는다. 세금·fringe·경비 환급의 공정별 배분은 gross wage 배분과 별개이며 자동 환산하지 않는다.
 
+프로젝트 진행 API `api_getProjectProgressSummary`는 기존 `cost.actual`을 변경하지 않는다. 급여 열람 권한자에게만 별도 `labor_attribution`을 제공한다. `amount`는 검증된 공정 gross 배분 합계이며 원장 실적에 더하지 않는다. `payroll_marked_paid_amount`/`payroll_approved_unpaid_amount`는 급여 원장 상태이고 은행 실행 증거가 아니다. `ledger_expense_ids`와 연결 건수는 기존 gross 경비의 참조이며 별도 배분 경비를 생성하지 않는다. 미배분 근태는 프로젝트를 추정할 수 없어 현장 범위 경고로 표시한다. 정정된 배분액은 검증 합계에서 제외하고 stale 건수를 보인다.
+
+같은 현장의 두 프로젝트에 125/150을 배분한 시험에서 site-only 급여 경비275의 project_id가 null이어도 각 프로젝트 배분액은 보인다. 경비 project_id를 첫 프로젝트로 지정해도 `cost.actual=275`, `labor_attribution.amount=125`를 별도로 유지하여 400으로 중복 합산하지 않는다. finance-only managed 계정과 비급여 현장 담당자는 API에 labor_attribution 키 자체가 없다.
+
 ## 후속 추적 계약
 
 WbsTimeAllocationService::canAccess(?User): bool — 진입 버튼.

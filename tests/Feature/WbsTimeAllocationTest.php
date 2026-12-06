@@ -7,11 +7,13 @@ use App\Models\Employee;
 use App\Models\MobileExpense;
 use App\Models\PayrollRun;
 use App\Models\PayrollTimesheet;
+use App\Models\Project;
 use App\Models\Site;
 use App\Models\User;
 use App\Models\WbsItem;
 use App\Services\Payroll\PayrollExpenseConnector;
 use App\Services\Wbs\WbsLaborService;
+use App\Services\Wbs\WbsService;
 use App\Services\Wbs\WbsTimeAllocationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -234,5 +236,53 @@ class WbsTimeAllocationTest extends TestCase
         $this->assertSame([$visible->id], $service->followupCandidates($actor, $sheet->site_id, $sheet->id, 50));
         $this->assertSame([], $service->followupCandidates($actor, $sheet->site_id, $visible->id, 50));
         $this->assertTrue($service->followupState($actor, $rejected->id)['cancelled']);
+    }
+
+    public function test_project_payroll_breakdown_exposes_125_and_150_without_adding_to_ledger_actual(): void
+    {
+        [$actor,$sheet,$a,$b,$slip] = $this->sample();
+        $p1 = Project::create(['project_code' => 'ALLOC', 'name' => 'Project A', 'construction_type' => '신축', 'company_id' => $sheet->company_id, 'site_id' => $sheet->site_id]);
+        $p2 = Project::create(['project_code' => 'ALLOC-B', 'name' => 'Project B', 'construction_type' => '신축', 'company_id' => $sheet->company_id, 'site_id' => $sheet->site_id]);
+        $a->update(['project_id' => $p1->id]);
+        $b->update(['project_id' => $p2->id, 'project_code' => $p2->project_code]);
+        $row = $this->draft($sheet, $a, $b)->assertCreated()->json('row');
+        $this->postJson('/labor-allocations/'.$row['revisions'][0]['id'].'/approve')->assertOk();
+        $wbs = app(WbsService::class);
+        $first = $wbs->progressSummary('ALLOC');
+        $this->assertSame(0.0, ($first['cost']['actual'] ?? 0.0));
+        $this->assertSame(125.0, $first['labor_attribution']['amount']);
+        $this->assertSame(125.0, $first['labor_attribution']['payroll_approved_unpaid_amount']);
+        $this->assertSame(1, $first['labor_attribution']['ledger_unlinked_allocation_count']);
+        $this->postJson('/smart-company-api/api_getProjectProgressSummary', ['args' => ['ALLOC'], 'siteId' => (string) $sheet->site_id])
+            ->assertOk()->assertJsonPath('labor_attribution.amount', 125);
+        $slip->run->update(['status' => 'paid']);
+        app(PayrollExpenseConnector::class)->syncExpense($slip->run);
+        $this->assertNull(MobileExpense::where('payroll_run_id', $slip->payroll_run_id)->first()->project_id);
+        $first = $wbs->progressSummary('ALLOC');
+        $second = $wbs->progressSummary('ALLOC-B');
+        $this->assertSame(0.0, ($first['cost']['actual'] ?? 0.0));
+        $this->assertSame(0.0, ($second['cost']['actual'] ?? 0.0));
+        $this->assertSame(125.0, $first['labor_attribution']['amount']);
+        $this->assertSame(150.0, $second['labor_attribution']['amount']);
+        $this->assertSame(125.0, $first['labor_attribution']['payroll_marked_paid_amount']);
+        $this->assertSame(1, $first['labor_attribution']['ledger_linked_allocation_count']);
+        MobileExpense::where('payroll_run_id', $slip->payroll_run_id)->update(['project_id' => $p1->id]);
+        $first = $wbs->progressSummary('ALLOC');
+        $this->assertSame(275.0, ($first['cost']['actual'] ?? 0.0)); // Must not become 400 by adding attribution again.
+        $this->assertSame(125.0, $first['labor_attribution']['amount']);
+        $slip->lines()->where('hour_type', 'REG')->update(['rate_applied' => 30, 'amount' => 240]);
+        $first = $wbs->progressSummary('ALLOC');
+        $this->assertSame(275.0, ($first['cost']['actual'] ?? 0.0));
+        $this->assertSame(0.0, $first['labor_attribution']['amount']);
+        $this->assertSame(1, $first['labor_attribution']['stale_allocation_count']);
+        $this->assertFalse($first['labor_attribution']['complete']);
+        $manager = User::factory()->create(['access_role' => 'site_manager', 'account_status' => 'active', 'access_scope' => 'site', 'allowed_site_id' => $sheet->site_id]);
+        $this->actingAsPersonalAppUser($manager);
+        $this->assertArrayNotHasKey('labor_attribution', $wbs->progressSummary('ALLOC'));
+        $actor->forceFill(['job_role' => 'office', 'job_site_ids' => [$sheet->site_id], 'job_permissions' => ['finance' => ['view'], 'progress' => ['view']]])->save();
+        $this->actingAsPersonalAppUser($actor);
+        $this->assertArrayNotHasKey('labor_attribution', $wbs->progressSummary('ALLOC'));
+        $this->postJson('/smart-company-api/api_getProjectProgressSummary', ['args' => ['ALLOC'], 'siteId' => (string) $sheet->site_id])
+            ->assertOk()->assertJsonMissingPath('labor_attribution');
     }
 }
