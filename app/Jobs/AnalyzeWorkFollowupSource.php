@@ -29,6 +29,7 @@ class AnalyzeWorkFollowupSource implements ShouldQueue
         if (! $job || ! AiJob::whereKey($job->id)->where('status', 'queued')->update(['status' => 'running', 'started_at' => now()])) {
             return;
         }
+        $job->refresh();
         try {
             $result = $intake->process($job->fresh());
             $job->update(['status' => 'done', 'result' => $result, 'finished_at' => now(), 'error' => null]);
