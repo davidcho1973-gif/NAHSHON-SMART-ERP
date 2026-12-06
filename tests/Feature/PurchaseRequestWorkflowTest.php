@@ -528,6 +528,14 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->assertSame('PIPE-01', $expense->wbs_code);
         $this->assertTrue($expense->ocr_data['wbs_attribution']['complete']);
         $this->assertSame(0, $wbs->fresh()->progress, 'Material arrival is not installed construction progress.');
+        $last = $receiving->save(['site_id' => $this->site->id, 'received_on' => '2026-12-06', 'vendor' => 'Supplier', 'lines' => [['name' => 'Reducer', 'quantity' => 4, 'unit' => 'EA', 'unit_price' => 5]]]);
+        $this->assertTrue($receiving->confirm($last['id'])['success']);
+        $complete = $this->receive($partial, MaterialReceipt::findOrFail($last['id']), 4)->assertOk()->json('request');
+        $this->assertSame('received', $complete['status']);
+        $this->assertSame(0.0, (float) $complete['lines'][0]['remaining_to_receive']);
+        $this->assertSame(2, MobileExpense::where('status', 'pending')->count(), 'Each physical delivery remains a separate review draft.');
+        $this->assertSame(50.0, (float) MobileExpense::where('project_id', $project->id)->where('wbs_code', 'PIPE-01')->sum('amount'));
+        $this->assertSame(0, $wbs->fresh()->progress);
     }
 
     public function test_purchase_wbs_rejects_a_foreign_site_even_when_id_is_known(): void

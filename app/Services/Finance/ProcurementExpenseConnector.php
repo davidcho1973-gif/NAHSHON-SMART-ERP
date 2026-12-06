@@ -43,6 +43,12 @@ class ProcurementExpenseConnector
         $sourceRef = "procurement:{$item->id}";
         $existing = MobileExpense::query()->where('source_ref', $sourceRef)->first();
 
+        // The expense ledger has no currency/rate column. A description suffix
+        // cannot turn a foreign amount into USD; require finance review instead.
+        if (filled($item->currency) && strtoupper(trim($item->currency)) !== 'USD') {
+            return "{$item->currency} 발주 금액은 환산 근거가 없어 USD 회계 대기에 자동 반영하지 않았습니다. 환율·기준일·환산 금액을 재무 담당자가 확인하세요.".($existing ? " 기존 회계 내역 #{$existing->id}는 변경하지 않았습니다." : '');
+        }
+
         // 사람이 이미 승인/지급한 건은 손대지 않는다 — 장부 확정 후 소급 변경 금지.
         if ($existing && $existing->status !== 'pending') {
             return null;

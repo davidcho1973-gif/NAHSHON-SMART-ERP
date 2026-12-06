@@ -114,4 +114,20 @@ class MaterialCostSourceIntegrityTest extends TestCase
         }
         $this->assertDatabaseCount('mobile_expenses', 1);
     }
+
+    public function test_foreign_procurement_amount_is_not_posted_as_dollars_or_overwritten(): void
+    {
+        $receipt = $this->receipt();
+        $item = $this->procurement($receipt, ['currency' => 'KRW', 'amount' => 100000]);
+        $warning = app(ProcurementExpenseConnector::class)->sync($item);
+        $this->assertStringContainsString('환산 근거', $warning);
+        $this->assertDatabaseCount('mobile_expenses', 0);
+        $item->update(['currency' => 'USD', 'amount' => 50]);
+        app(ProcurementExpenseConnector::class)->sync($item);
+        $expense = MobileExpense::firstOrFail();
+        $before = $expense->getRawOriginal();
+        $item->update(['currency' => 'EUR', 'amount' => 100]);
+        $this->assertStringContainsString('변경하지 않았습니다', app(ProcurementExpenseConnector::class)->sync($item));
+        $this->assertSame($before, $expense->fresh()->getRawOriginal());
+    }
 }
