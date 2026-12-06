@@ -110,9 +110,9 @@ class ErpMcpReadTest extends TestCase
         [$a, $b, $siteA, $siteB, $user] = $this->fixture();
         Storage::fake('local');
         config(['filesystems.disks.local.root' => Storage::disk('local')->path('')]);
-        Storage::disk('local')->put('mcp-test/safe.txt', 'Authorized test content');
+        Storage::disk('local')->put('mcp-test/nested/safe.txt', 'Authorized test content');
         $document = $this->document(['company_id' => $a->id, 'site_id' => $siteA->id, 'title' => 'Safe text',
-            'disk' => 'local', 'file_path' => 'mcp-test/safe.txt', 'original_file_name' => 'safe.txt', 'document_type' => 'other']);
+            'disk' => 'local', 'file_path' => 'mcp-test/nested/safe.txt', 'original_file_name' => 'safe.txt', 'document_type' => 'other']);
         $reader = app(ErpAttachmentReader::class);
         $file = $reader->read('documents', 'original', $document->id, new ErpReadContext($user, $a->id));
         $this->assertSame('Authorized test content', $file['bytes']);
@@ -138,11 +138,26 @@ class ErpMcpReadTest extends TestCase
                 $this->assertSame($expected, $exception->getStatusCode());
             }
         }
+    }
+
+    public function test_attachment_rejects_symlink_escape_and_forbidden_canonical_filename(): void
+    {
+        [$a, $b, $siteA, $siteB, $user] = $this->fixture();
+        Storage::fake('local');
+        config(['filesystems.disks.local.root' => Storage::disk('local')->path('')]);
+        Storage::disk('local')->makeDirectory('mcp-test');
+        $document = $this->document(['company_id' => $a->id, 'site_id' => $siteA->id, 'title' => 'Symlink test',
+            'disk' => 'local', 'file_path' => 'mcp-test/outside.txt', 'original_file_name' => 'safe.txt', 'document_type' => 'other']);
+        $reader = app(ErpAttachmentReader::class);
         $outside = tempnam(sys_get_temp_dir(), 'erp-mcp-outside-');
         file_put_contents($outside, 'Outside storage root');
         $link = Storage::disk('local')->path('mcp-test/outside.txt');
         try {
-            symlink($outside, $link);
+            $created = @symlink($outside, $link);
+            if (! $created && DIRECTORY_SEPARATOR === '\\') {
+                $this->markTestSkipped('This Windows account lacks symlink privilege; Linux CI must exercise canonical symlink guards.');
+            }
+            $this->assertTrue($created, 'Could not create the symlink security fixture.');
             $document->update(['file_path' => 'mcp-test/outside.txt']);
             try {
                 $reader->read('documents', 'original', $document->id, new ErpReadContext($user, $a->id));

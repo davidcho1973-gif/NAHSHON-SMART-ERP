@@ -3,10 +3,14 @@
 namespace App\Services\Finance;
 
 use App\Models\MobileExpense;
+use App\Models\Scopes\JobDataScope;
+use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\DecisionReplyConnector;
 use App\Support\AccessPolicy;
+use App\Support\AiInformationAccess;
 use App\Support\JobAccess;
+use Illuminate\Support\Facades\DB;
 
 /**
  * 경비 승인 규칙의 정본 — 누가, 어떤 상태로 바꿀 수 있는가.
@@ -27,7 +31,7 @@ class ExpenseReviewService
 
     public function canReview(?User $user): bool
     {
-        return AccessPolicy::canManageMoney($user);
+        return $user?->account_status === 'active' && AccessPolicy::canManageMoney($user);
     }
 
     /**
@@ -37,6 +41,14 @@ class ExpenseReviewService
      */
     public function review(MobileExpense $expense, string $decision, ?User $reviewer): array
     {
+        return DB::transaction(fn () => $this->reviewLocked($expense, $decision, $reviewer));
+    }
+
+    private function reviewLocked(MobileExpense $expense, string $decision, ?User $reviewer): array
+    {
+        // Serialize against pending mapping changes on the same canonical expense row.
+        $current = MobileExpense::withoutGlobalScope(JobDataScope::class)->lockForUpdate()->find($expense->id);
+        $reviewer = $reviewer?->fresh();
         if (JobAccess::managed($reviewer) && $reviewer->access_role !== 'super_admin'
             && ! JobAccess::can($reviewer, 'finance', $decision === 'paid' ? 'pay' : 'approve')) {
             return ['success' => false, 'message' => '승인 또는 지급 실행 권한이 없습니다.'];
@@ -49,6 +61,17 @@ class ExpenseReviewService
             return ['success' => false, 'message' => '알 수 없는 처리 유형입니다.'];
         }
 
+        // The reviewer argument is authoritative even in jobs/services without HTTP auth.
+        // Reload persisted scope: a caller-supplied or stale model cannot substitute its site.
+        if (! $current || ! $this->withinScope($current, $reviewer)) {
+            return ['success' => false, 'message' => '담당 범위 밖의 경비입니다.'];
+        }
+        $expense = $current;
+
+        if ($expense->status === $decision) {
+            return ['success' => true, 'message' => '이미 처리한 결정입니다.', 'status' => $decision];
+        }
+
         if (JobAccess::managed($reviewer) && $reviewer->access_role !== 'super_admin') {
             if (($decision === 'paid' && $expense->status !== 'approved') || ($decision !== 'paid' && ! in_array($expense->status, ['pending', 'submitted'], true))) {
                 return ['success' => false, 'message' => '현재 상태에서는 처리할 수 없습니다. 승인 후 지급하세요.'];
@@ -56,14 +79,12 @@ class ExpenseReviewService
             if ($decision !== 'paid' && $reviewer->employee_id && (int) $expense->employee_id === (int) $reviewer->employee_id) {
                 return ['success' => false, 'message' => '본인 경비는 다른 승인자가 확인해야 합니다.'];
             }
-            if (! MobileExpense::whereKey($expense->id)->exists()) {
-                return ['success' => false, 'message' => '담당 범위 밖의 경비입니다.'];
-            }
         }
         $expense->update([
             'status' => $decision,
-            'reviewed_by_user_id' => $reviewer->id,
-            'reviewed_at' => now(),
+            // Payment has its own audit stamps; it must not replace the approval evidence.
+            'reviewed_by_user_id' => $decision === 'paid' ? $expense->reviewed_by_user_id : $reviewer->id,
+            'reviewed_at' => $decision === 'paid' ? $expense->reviewed_at : now(),
             'paid_by_user_id' => $decision === 'paid' ? $reviewer->id : $expense->paid_by_user_id,
             'paid_at' => $decision === 'paid' ? now() : $expense->paid_at,
         ]);
@@ -76,5 +97,31 @@ class ExpenseReviewService
             'message' => '영수증을 '.self::DECISION_LABELS[$decision].' 처리했습니다.',
             'status' => $decision,
         ];
+    }
+
+    private function withinScope(MobileExpense $expense, User $reviewer): bool
+    {
+        if (! AccessPolicy::canSeeCompany($reviewer, $expense->company_id)) {
+            return false;
+        }
+        if (JobAccess::managed($reviewer) && $reviewer->access_role !== 'super_admin'
+            && ! MobileExpense::withoutGlobalScope(JobDataScope::class)
+                ->withGlobalScope('expense_reviewer', new JobDataScope($reviewer))->whereKey($expense->id)->exists()) {
+            return false;
+        }
+        if ($expense->site_id) {
+            $site = Site::withoutGlobalScopes()->find($expense->site_id);
+
+            return $site && (! $expense->company_id || (int) $expense->company_id === (int) $site->company_id)
+                && AiInformationAccess::canUseSite($reviewer, $site);
+        }
+        if ($reviewer->access_role === 'super_admin') {
+            return true;
+        }
+        if ($reviewer->access_scope === 'company') {
+            return $expense->company_id && (int) $expense->company_id === (int) ($reviewer->allowed_company_id ?: $reviewer->employee?->company_id);
+        }
+
+        return $reviewer->access_scope === 'all_sites';
     }
 }

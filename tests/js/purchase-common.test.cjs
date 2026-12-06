@@ -113,3 +113,14 @@ test('saved requests expose a scoped printable form while unsaved drafts do not'
   assert.ok(!P.details({lines:[]}).includes('/print'));
   assert.ok(!P.details({id:'12" onclick="bad',lines:[]}).includes('/print'));
 });
+
+
+test('purchase editor carries an explicit WBS selection without inferring a process from the product name', () => {
+  const {P}=harness();
+  const html=P.editLinesHtml([{name:'Reducer',wbs_item_id:7,wbs_label:'PIP-1'}],false,[{id:7,name:'배관',code:'PIP-1'}]);
+  assert.ok(html.includes('data-field="wbs_item_id"'));
+  assert.ok(html.includes('value="7" selected'));
+  assert.ok(html.includes('미지정 · 담당자 확인 필요'));
+  const line=P.readEditedLines({querySelectorAll:()=>[{querySelectorAll:()=>[{dataset:{field:'wbs_item_id'},type:'select-one',value:'7'}]}]})[0];
+  assert.equal(line.wbs_item_id,7);
+});

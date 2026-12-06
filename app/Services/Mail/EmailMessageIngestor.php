@@ -69,7 +69,11 @@ class EmailMessageIngestor
         $disk = (string) config('document-intelligence.disk', 'local');
         $safeId = hash('sha256', $providerId);
         $path = "email-intake/{$connection->id}/{$safeId}.eml";
-        Storage::disk($disk)->put($path, $rawMime);
+        // Disks return false on write failures by default. Do not persist intake
+        // records or let mailbox sync advance its cursor without the original.
+        if (! Storage::disk($disk)->put($path, $rawMime)) {
+            throw new \RuntimeException('이메일 원본을 저장하지 못했습니다.');
+        }
         $sha = hash('sha256', $rawMime);
         $document = IntelligentDocument::query()
             ->where('source', 'email')->where('external_id', $providerId)
@@ -148,7 +152,9 @@ class EmailMessageIngestor
         }
         $disk = (string) config('document-intelligence.disk', 'local');
         $path = 'email-intake/'.$connection->id.'/attachments/'.Str::uuid().'-'.Str::slug(pathinfo($name, PATHINFO_FILENAME)).'.'.$extension;
-        Storage::disk($disk)->put($path, $bytes);
+        if (! Storage::disk($disk)->put($path, $bytes)) {
+            throw new \RuntimeException('첨부 원본을 저장하지 못했습니다.');
+        }
         $doc = IntelligentDocument::query()->create([
             'uuid' => (string) Str::uuid(), 'company_id' => $connection->company_id,
             'uploaded_by' => $connection->user_id, 'owner_user_id' => $connection->user_id,

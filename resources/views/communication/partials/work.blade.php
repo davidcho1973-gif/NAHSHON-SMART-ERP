@@ -1,6 +1,9 @@
 <link rel="stylesheet" href="{{ asset('css/chat-work.css') }}?v={{ hash_file('sha256', public_path('css/chat-work.css')) }}">
 <nav class="chat-work-bar" aria-label="대화와 업무">
     <button type="button" id="chat-work-open">{{ __('업무 · 자료') }}</button>
+    @if($room->site_id)
+        <a href="{{ route('attendance-app.work-followups', ['site_id' => $room->site_id, 'room_id' => $room->id]) }}">업무 끝까지 추적</a>
+    @endif
 </nav>
 <dialog id="chat-work" class="chat-work" aria-labelledby="chat-work-title" data-url="{{ route('communication.work', $room, false) }}">
     <header><div><small>{{ $room->site?->code ?: $room->name }}</small><h2 id="chat-work-title">대화가 업무로 이어지는 곳</h2></div><button type="button" data-work-close aria-label="업무 패널 닫기">닫기</button></header>

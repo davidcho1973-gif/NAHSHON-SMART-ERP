@@ -8,6 +8,7 @@ use App\Models\CommunicationMessageFile;
 use App\Models\MailboxConnection;
 use App\Models\Site;
 use App\Services\Mail\MicrosoftMailboxClient;
+use App\Services\Storage\OneDriveVerifiedStorage;
 use App\Support\AccessPolicy;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -17,13 +18,22 @@ class ChatDriveArchive
 {
     public const GRAPH = 'https://graph.microsoft.com/v1.0';
 
-    public function __construct(private readonly MicrosoftMailboxClient $graph) {}
+    public function __construct(private readonly MicrosoftMailboxClient $graph, private readonly OneDriveVerifiedStorage $storage) {}
 
     public static function queueWhenReady(CommunicationMessageFile $file): void
     {
         $document = $file->document;
         if ($document && in_array($document->ai_status, ['ready', 'review_required', 'failed'], true)) {
             $file->update(['processing_status' => $document->ai_status === 'failed' ? 'failed' : 'stored']);
+            if (($file->cloud_archive['status'] ?? null) === 'verified') {
+                // The original upload is immutable. Later AI classification is metadata,
+                // never a claim that an already verified remote file moved folders.
+                $classification = ['segments' => app(self::class)->segments($file), 'document_id' => $document->id,
+                    'ai_status' => $document->ai_status, 'original_location_preserved' => true];
+                if (($file->cloud_archive['classification'] ?? null) !== $classification) {
+                    $file->update(['cloud_archive' => array_merge($file->cloud_archive, ['classification' => $classification])]);
+                }
+            }
         }
         if ($file->chat_drive_destination_id && ($file->cloud_archive['status'] ?? null) !== 'verified') {
             ArchiveChatAttachmentJob::dispatch($file->id)->afterCommit();
@@ -133,23 +143,9 @@ class ChatDriveArchive
         foreach ($segments as $segment) {
             $parent = $this->folder($connection, $destination->drive_id, $parent, $segment)['id'];
         }
-        $path = $this->url($destination->drive_id, $parent).':/'.rawurlencode($name);
-        $existing = $this->graph->request($connection)->get($path);
-        if ($existing->successful()) {
-            $item = $existing->json();
-        } else {
-            if ($existing->status() !== 404) {
-                $existing->throw();
-            }
-            $uploaded = $this->graph->request($connection)->withBody($bytes, 'application/octet-stream')
-                ->put($path.':/content?@microsoft.graph.conflictBehavior=fail', []);
-            $item = $uploaded->status() === 409 ? $this->graph->request($connection)->get($path)->throw()->json() : $uploaded->throw()->json();
-        }
-        // Do not claim saved until the remote bytes have been checked.
-        $download = $this->graph->request($connection)->get($this->url($destination->drive_id, $item['id']).'/content')->throw();
-        if (! hash_equals($sha, hash('sha256', $download->body()))) {
-            throw new RuntimeException('OneDrive archive checksum mismatch.');
-        }
+        $item = $this->storage->store(fn () => $this->graph->request($connection),
+            self::GRAPH.'/drives/'.rawurlencode($destination->drive_id).'/items',
+            $parent, $name, $bytes, $sha);
         $file->update(['cloud_archive' => ['status' => 'verified', 'segments' => $segments, 'file_name' => $name,
             'sha256' => $sha, 'item_id' => $item['id'], 'drive_id' => $destination->drive_id,
             'web_url' => $item['webUrl'] ?? null, 'path' => implode('/', [$destination->folder_name, ...$segments, $name]),

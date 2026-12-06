@@ -15,9 +15,10 @@ use App\Models\Team;
 use App\Models\UnifiedAlert;
 use App\Models\User;
 use App\Models\WbsItem;
-use App\Services\Communication\DecisionReplyConnector;
+use App\Services\Alerts\UnifiedAlertService;
 use App\Services\Finance\ExpenseReviewService;
 use App\Services\Ops\OpsIntakeService;
+use App\Services\Ops\OpsModuleRouter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -62,11 +63,12 @@ class IntegrationRepairR3Test extends TestCase
             'target_type' => 'expense', 'target_code' => 'EXP',
             'proposed' => ['amount' => 120, 'vendor' => 'Home Depot'], 'status' => 'pending',
         ]);
-        $applied = app(\App\Services\Ops\OpsModuleRouter::class)->applyExpense($item);
+        $applied = app(OpsModuleRouter::class)->applyExpense($item);
         $expense = MobileExpense::find($applied['expenseId']);
 
-        $reviewer = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
-        app(ExpenseReviewService::class)->review($expense, 'approved', $reviewer);
+        $reviewer = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active',
+            'access_scope' => 'site', 'allowed_company_id' => $this->company->id, 'allowed_site_id' => $this->site->id]);
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense, 'approved', $reviewer)['success']);
 
         $reply = CommunicationMessage::query()->where('parent_id', $origin->id)
             ->where('kind', CommunicationMessage::KIND_SYSTEM)->first();
@@ -75,12 +77,15 @@ class IntegrationRepairR3Test extends TestCase
         $this->assertStringContainsString('120', $reply->body);
 
         // 같은 결정으로 두 번 답하지 않는다.
-        app(ExpenseReviewService::class)->review($expense->fresh(), 'approved', $reviewer);
+        $approval = $expense->fresh()->only(['reviewed_by_user_id', 'reviewed_at']);
+        $this->travel(1)->minutes();
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense->fresh(), 'approved', $reviewer)['success']);
+        $this->assertEquals($approval, $expense->fresh()->only(['reviewed_by_user_id', 'reviewed_at']));
         $this->assertSame(1, CommunicationMessage::query()->where('parent_id', $origin->id)->count());
 
         // 반려로 바뀌면 그건 새 결정이다 — 새 답글이 간다.
         $expense->fresh()->update(['rejection_reason' => '증빙 불명확']);
-        app(ExpenseReviewService::class)->review($expense->fresh(), 'rejected', $reviewer);
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense->fresh(), 'rejected', $reviewer)['success']);
         $this->assertSame(2, CommunicationMessage::query()->where('parent_id', $origin->id)->count());
         $this->assertStringContainsString('증빙 불명확', CommunicationMessage::query()->where('parent_id', $origin->id)->latest('id')->first()->body);
     }
@@ -122,14 +127,14 @@ class IntegrationRepairR3Test extends TestCase
         $this->assertEqualsCanonicalizing([CommunicationRoom::TYPE_COMPANY, CommunicationRoom::TYPE_TEAM], $types);
     }
 
-    public function test_조달_ETA_초과가_알림_센터에_실린다(): void
+    public function test_조달_et_a_초과가_알림_센터에_실린다(): void
     {
         ProcurementItem::create([
             'project_code' => 'R3-P', 'site_id' => $this->site->id, 'wbs_code' => 'R3-P-W-A100',
             'po_no' => 'PO-55', 'status' => '발주완료', 'eta' => now()->subDays(3)->toDateString(),
         ]);
 
-        app(\App\Services\Alerts\UnifiedAlertService::class)->refreshKnownModules();
+        app(UnifiedAlertService::class)->refreshKnownModules();
 
         $alert = UnifiedAlert::query()->where('event_type', 'procurement_late')->first();
         $this->assertNotNull($alert, '조달은 알림 6갈래 어디에도 발원이 없었다');
@@ -146,7 +151,7 @@ class IntegrationRepairR3Test extends TestCase
         ]);
         $stale->forceFill(['created_at' => now()->subDays(10)])->save();
 
-        app(\App\Services\Alerts\UnifiedAlertService::class)->refreshKnownModules();
+        app(UnifiedAlertService::class)->refreshKnownModules();
 
         $this->assertSame(1, UnifiedAlert::query()->where('event_type', 'expense_backlog')->count());
     }

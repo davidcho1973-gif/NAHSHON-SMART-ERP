@@ -65,7 +65,7 @@ class RequirePersonalAppAccess
             'MobileAskController', 'MobileDocumentController', 'MobileOpsRoomController',
             'AssistantWorkspaceController', 'OpsPhotoController', 'OpsVoiceController',
             'CommunicationController', 'MaterialReceiptController', 'PurchaseRequestController',
-            'PurchaseAnalysisController', 'AttendanceGeoController',
+            'PurchaseAnalysisController', 'WorkFollowupController', 'AttendanceGeoController',
             'MobileEquipmentController',
         ], true)) {
             return true;

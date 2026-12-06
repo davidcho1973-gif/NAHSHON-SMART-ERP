@@ -515,6 +515,8 @@
                     (typeof f.receipt.reviewUrl === 'string' && /^\/mobile-expense\/\d+\/edit$/.test(f.receipt.reviewUrl)
                         ? ' <a href="' + esc(f.receipt.reviewUrl) + '" target="_blank" rel="noopener">' + esc(t('검토')) + ' ↗</a>' : '') + '</div>';
             }
+            if (!f.receipt && f.analysisNotice) cloud += '<div class="chat-receipt-status" role="status">' + esc(f.analysisNotice) + '</div>';
+            if (f.archiveClassification) cloud += '<details class="file-classification"><summary>' + esc(t('분류 정보')) + '</summary>' + esc(f.archiveClassification) + '</details>';
             var retry = typeof f.retryUrl === 'string' && /^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(f.retryUrl)
                 ? '<button type="button" class="file-retry" data-file-retry="' + esc(f.retryUrl) + '">' + esc(t('다시 시도')) + '</button>' : '';
             if (f.isImage && f.url) {

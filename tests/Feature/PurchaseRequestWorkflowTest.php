@@ -10,6 +10,7 @@ use App\Models\CommunicationRoom;
 use App\Models\Company;
 use App\Models\MaterialReceipt;
 use App\Models\MobileExpense;
+use App\Models\Project;
 use App\Models\PurchaseReceiptAllocation;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestAttachment;
@@ -18,7 +19,10 @@ use App\Models\PurchaseRequestOrder;
 use App\Models\Site;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Models\WbsItem;
 use App\Services\Communication\RoomStreamService;
+use App\Services\Finance\MaterialReceiptExpenseConnector;
+use App\Services\Inventory\MaterialReceiptService;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\PurchaseAccess;
 use App\Support\WorkerDeviceSession;
@@ -496,6 +500,50 @@ class PurchaseRequestWorkflowTest extends TestCase
         $this->assertSame(0, MobileExpense::count());
         $receipt->forceFill(['status' => 'draft', 'confirmed_at' => null])->save();
         $this->getJson('/purchase-requests/'.$ordered['id'])->assertOk()->assertJsonPath('request.status', 'ordered')->assertJsonPath('request.lines.0.received_quantity', 0);
+    }
+
+    public function test_ten_requested_six_received_four_remaining_posts_one_actual_cost_to_explicit_wbs(): void
+    {
+        $project = Project::create(['company_id' => $this->company->id, 'site_id' => $this->site->id, 'project_code' => 'PURCHASE-WBS', 'name' => 'Synthetic project', 'construction_type' => 'mechanical']);
+        $wbs = WbsItem::create(['site_id' => $this->site->id, 'project_code' => $project->project_code, 'wbs_code' => 'PIPE-01', 'level' => WbsItem::LEVEL_SUBTASK, 'name' => 'Pipe installation', 'progress' => 0]);
+        $request = $this->createRequest(['lines' => [['name' => 'Reducer', 'quantity' => 10, 'unit' => 'EA', 'wbs_item_id' => $wbs->id]]]);
+        $this->assertSame($wbs->id, $request['lines'][0]['wbs_item_id']);
+        $this->getJson('/purchase-requests')->assertOk()->assertJsonPath('wbs_choices.0.id', $wbs->id);
+        $ordered = $this->order($request);
+        $receiving = app(MaterialReceiptService::class);
+        $saved = $receiving->save(['site_id' => $this->site->id, 'received_on' => '2026-12-05', 'vendor' => 'Supplier', 'lines' => [['name' => 'Reducer', 'quantity' => 6, 'unit' => 'EA', 'unit_price' => 5]]]);
+        $this->assertTrue($saved['success']);
+        $this->assertTrue($receiving->confirm($saved['id'])['success']);
+        $receipt = MaterialReceipt::findOrFail($saved['id']);
+        $partial = $this->receive($ordered, $receipt, 6)->assertOk()->json('request');
+        $this->assertSame('partial', $partial['status']);
+        $this->assertSame(6.0, (float) $partial['lines'][0]['received_quantity']);
+        $this->assertSame(4.0, (float) $partial['lines'][0]['remaining_to_receive']);
+        app(MaterialReceiptExpenseConnector::class)->sync($receipt);
+        $this->assertDatabaseCount('mobile_expenses', 1);
+        $expense = MobileExpense::firstOrFail();
+        $this->assertSame('pending', $expense->status);
+        $this->assertSame(30.0, (float) $expense->amount, 'Use actual six received at $5, not the $125.50 order.');
+        $this->assertSame($project->id, $expense->project_id);
+        $this->assertSame('PIPE-01', $expense->wbs_code);
+        $this->assertTrue($expense->ocr_data['wbs_attribution']['complete']);
+        $this->assertSame(0, $wbs->fresh()->progress, 'Material arrival is not installed construction progress.');
+        $last = $receiving->save(['site_id' => $this->site->id, 'received_on' => '2026-12-06', 'vendor' => 'Supplier', 'lines' => [['name' => 'Reducer', 'quantity' => 4, 'unit' => 'EA', 'unit_price' => 5]]]);
+        $this->assertTrue($receiving->confirm($last['id'])['success']);
+        $complete = $this->receive($partial, MaterialReceipt::findOrFail($last['id']), 4)->assertOk()->json('request');
+        $this->assertSame('received', $complete['status']);
+        $this->assertSame(0.0, (float) $complete['lines'][0]['remaining_to_receive']);
+        $this->assertSame(2, MobileExpense::where('status', 'pending')->count(), 'Each physical delivery remains a separate review draft.');
+        $this->assertSame(50.0, (float) MobileExpense::where('project_id', $project->id)->where('wbs_code', 'PIPE-01')->sum('amount'));
+        $this->assertSame(0, $wbs->fresh()->progress);
+    }
+
+    public function test_purchase_wbs_rejects_a_foreign_site_even_when_id_is_known(): void
+    {
+        $project = Project::create(['company_id' => $this->company->id, 'site_id' => $this->otherSite->id, 'project_code' => 'FOREIGN-WBS', 'name' => 'Other project', 'construction_type' => 'mechanical']);
+        $wbs = WbsItem::create(['site_id' => $this->otherSite->id, 'project_code' => $project->project_code, 'wbs_code' => 'OTHER-01', 'level' => WbsItem::LEVEL_SUBTASK, 'name' => 'Other work']);
+        $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests', $this->payload(['lines' => [['name' => 'Reducer', 'quantity' => 10, 'unit' => 'EA', 'wbs_item_id' => $wbs->id]]]))->assertUnprocessable();
+        $this->getJson('/purchase-requests')->assertOk()->assertJsonCount(0, 'wbs_choices');
     }
 
     public function test_draft_other_site_and_reused_receipt_quantities_are_rejected(): void

@@ -85,8 +85,11 @@ use App\Http\Controllers\JobApprovalController;
 use App\Http\Controllers\JobWorkspaceController;
 use App\Http\Controllers\MailIntakeController;
 use App\Http\Controllers\Mcp\CadConnectionController;
+use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
 use App\Http\Controllers\SiteWorkspaceController;
+use App\Http\Controllers\WorkFollowupController;
+use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequireCadAiActor;
 use App\Support\Org;
 use App\Support\QueueHealth;
@@ -142,6 +145,17 @@ Route::middleware('auth')->prefix('field-claims')->group(function (): void {
 });
 
 Route::middleware('auth')->group(function (): void {
+    Route::get('/attendance-app/work-followups', [WorkFollowupController::class, 'page'])->name('attendance-app.work-followups');
+    Route::prefix('work-followups')->controller(WorkFollowupController::class)->middleware('throttle:60,1,work-followups')->group(function (): void {
+        Route::get('/', 'index');
+        Route::post('/', 'store');
+        Route::post('/demo', 'demo')->middleware('throttle:3,60,work-followup-demo');
+        Route::get('/demo/{id}', 'demoStatus')->whereNumber('id');
+        Route::post('/rooms/{id}', 'configureRoom')->whereNumber('id');
+        Route::post('/{id}/observations', 'observe')->whereNumber('id');
+        Route::get('/{id}/finance-reconciliation', 'financePreview')->whereNumber('id');
+        Route::post('/{id}/finance-reconciliation', 'financeLink')->whereNumber('id');
+    });
     Route::get('/attendance-app/purchase-requests', [PurchaseRequestController::class, 'mobile'])->name('attendance-app.purchase-requests');
     Route::prefix('purchase-requests')->group(function (): void {
         Route::post('/analyze', [PurchaseAnalysisController::class, 'store'])->middleware('throttle:12,1');
@@ -435,6 +449,18 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/document-hub/documents/{document}/download', [DocumentIntelligenceController::class, 'download'])->name('document-intelligence.download');
     Route::get('/document-hub/documents/{document}/preview', [DocumentIntelligenceController::class, 'preview'])->name('document-intelligence.preview');
 
+    // Personal file consent is independent of Outlook and company chat storage.
+    Route::get('/personal-drive', [PersonalDriveController::class, 'index'])->name('personal-drive.index');
+    Route::post('/personal-drive/microsoft/connect', [PersonalDriveController::class, 'connect'])->middleware('throttle:10,1,personal-drive-connect:')->name('personal-drive.connect');
+    Route::get('/personal-drive/microsoft/callback', [PersonalDriveController::class, 'callback'])
+        // Consume the nonce before the controller rejects an inactive user; auth/session remain required.
+        ->withoutMiddleware(RequireActiveAccount::class)
+        ->name('personal-drive.callback');
+    Route::get('/personal-drive/connections/{connection}/folders', [PersonalDriveController::class, 'folders'])->middleware('throttle:30,1,personal-drive-folders:')->name('personal-drive.folders');
+    Route::post('/personal-drive/connections/{connection}/folder', [PersonalDriveController::class, 'selectFolder'])->middleware('throttle:10,1,personal-drive-select:')->name('personal-drive.folder');
+    Route::delete('/personal-drive/connections/{connection}', [PersonalDriveController::class, 'disconnect'])->name('personal-drive.disconnect');
+    Route::post('/personal-drive/documents/{document}/archive', [PersonalDriveController::class, 'archive'])->middleware('throttle:20,1,personal-drive-archive:')->name('personal-drive.archive');
+    Route::get('/personal-drive/documents/{document}/archive', [PersonalDriveController::class, 'archiveStatus'])->name('personal-drive.archive-status');
     // Personal Outlook analysis: each signed-in user owns the connection and private source.
     Route::get('/email-ai', [EmailAiInboxController::class, 'index'])->name('email-ai.index');
     Route::post('/email-ai/connections/{connection}/pilot', [MailIntakeController::class, 'pilot'])->name('email-ai.pilot');

@@ -22,7 +22,7 @@ class PhosphorIconsTest extends TestCase
             if (! $file->isFile() || ! str_ends_with($file->getFilename(), '.blade.php')) {
                 continue;
             }
-            $relative = str_replace(resource_path('views').DIRECTORY_SEPARATOR, '', $file->getPathname());
+            $relative = str_replace(DIRECTORY_SEPARATOR, '/', str_replace(resource_path('views').DIRECTORY_SEPARATOR, '', $file->getPathname()));
             $body = (string) file_get_contents($file->getPathname());
 
             if ($relative !== $partial && preg_match('/@phosphor-icons\/web/', $body)) {

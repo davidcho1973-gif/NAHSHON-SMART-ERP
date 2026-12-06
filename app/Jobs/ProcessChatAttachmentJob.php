@@ -73,7 +73,7 @@ class ProcessChatAttachmentJob implements ShouldQueue
                 throw new RuntimeException('Chat document intake failed.');
             }
             $file->update(['intelligent_document_id' => $result['document']?->id ?? null,
-                'processing_status' => ($result['document'] ?? null) ? 'analyzing' : 'stored']);
+                'processing_status' => ($result['document'] ?? null) ? 'analyzing' : 'unsupported']);
             // Link first; then the classifier and completion hook see the attachment,
             // including an existing document reused from another intake channel.
             if ($file->document?->ai_status === 'queued') {

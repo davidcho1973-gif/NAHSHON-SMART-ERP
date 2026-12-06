@@ -392,7 +392,10 @@ class RoomStreamService
                 'size' => $f->humanSize(),
                 'isImage' => $f->isImage(),
                 'receipt' => $receipts[$f->id] ?? null,
+                'analysisNotice' => $f->processing_status === 'unsupported' ? __('원본 보관됨 · AI 미지원 형식: JPEG·PNG·PDF로 다시 올려 주세요.') : null,
                 'archiveStatus' => $f->cloud_archive['status'] ?? ($f->chat_drive_destination_id ? 'queued' : null),
+                'archiveClassification' => isset($f->cloud_archive['classification']['segments'])
+                    ? __('AI 분류').' · '.implode(' / ', $f->cloud_archive['classification']['segments']).' · '.__('원본 폴더 유지') : null,
                 'retryUrl' => (($f->cloud_archive['status'] ?? null) === 'failed' || ($f->processing_status === 'failed' && ! $f->intelligent_document_id))
                     && ((int) $message->sender_user_id === (int) $viewer->id || AccessPolicy::canManageSystem($viewer))
                     ? route('communication.file.retry', ['room' => $room, 'file' => $f], false) : null,

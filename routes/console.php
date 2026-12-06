@@ -176,3 +176,10 @@ Schedule::command('claims:sync-evidence')->everyTenMinutes()->withoutOverlapping
 // Deployment alone never activates checks; the server gate and each owner's approval are both required.
 Schedule::command('assistant:check')->everyFifteenMinutes()->withoutOverlapping()
     ->when(fn (): bool => (bool) config('ai_assistant.checks_enabled', false));
+
+// Business obligations are revisited even when nobody writes another message.
+Schedule::command('work:follow-up')->everyFiveMinutes()->withoutOverlapping(15)
+    ->when(fn (): bool => (bool) config('work_followup.enabled', false));
+Schedule::command('queue:work document-analysis --queue=work-followup --stop-when-empty --max-time=50 --tries=1 --timeout=600')
+    ->everyMinute()->withoutOverlapping(15)->runInBackground()
+    ->when(fn (): bool => (bool) config('work_followup.enabled', false));

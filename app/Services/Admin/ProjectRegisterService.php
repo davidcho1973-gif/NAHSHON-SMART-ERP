@@ -13,7 +13,10 @@ use App\Services\Takeoff\RelatedDrawingFinder;
 use App\Services\Takeoff\SubmittalCommsService;
 use App\Services\Takeoff\SubmittalRequestService;
 use App\Services\Takeoff\SubmittalResearchService;
-use App\Support\CurrentCompany;
+use App\Support\AccessPolicy;
+use App\Support\AiInformationAccess;
+use App\Support\JobAccess;
+use Illuminate\Support\Arr;
 
 /**
  * 제출물 대장 + 물량/BOQ — 시방·도면에서 뽑은 계약 요구를 프로젝트 단위로 추적한다.
@@ -60,7 +63,7 @@ class ProjectRegisterService
         $q = Submittal::query()
             ->with(['sourceDocument:id,title,original_file_name,extension', 'documents:id,title,original_file_name', 'lastEvent'])
             ->orderBy('seq');
-        $this->applyScope($q);
+        $this->applyRegisterScope($q);
 
         // 물량 대장과 같은 규칙 — 고른 현장에 프로젝트가 없으면 남의 것을 보여 주지 않는다.
         if ($siteKey !== null && ! $projectId) {
@@ -147,7 +150,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 수정 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find((int) ($data['id'] ?? 0));
+        $query = Submittal::query();
+        $this->applyRegisterScope($query, $actor);
+        $row = $query->find((int) ($data['id'] ?? 0));
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -193,7 +198,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 수정 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find($submittalId);
+        $query = Submittal::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find($submittalId);
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -223,7 +230,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 수정 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find($submittalId);
+        $query = Submittal::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find($submittalId);
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -242,7 +251,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 수정 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find($submittalId);
+        $query = Submittal::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find($submittalId);
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -263,7 +274,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 수정 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find($submittalId);
+        $query = Submittal::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find($submittalId);
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -275,7 +288,7 @@ class ProjectRegisterService
             'overview' => $comms->overview($row),
             'contacts' => $comms->saveContacts($row, is_array($args['data'] ?? null) ? $args['data'] : [], (bool) ($args['applyToCsi'] ?? false)),
             'request' => $comms->sendRequest($row, $userId),
-            'link' => $comms->linkDocuments($row, is_array($args['documentIds'] ?? null) ? $args['documentIds'] : [], (string) ($args['kind'] ?? 'received'), $userId, \Illuminate\Support\Arr::only($args, ['disposition', 'decisionOn', 'decisionNote'])),
+            'link' => $comms->linkDocuments($row, is_array($args['documentIds'] ?? null) ? $args['documentIds'] : [], (string) ($args['kind'] ?? 'received'), $userId, Arr::only($args, ['disposition', 'decisionOn', 'decisionNote'])),
             'transmit' => $comms->sendTransmit($row, $userId),
             default => ['success' => false, 'error' => '알 수 없는 동작입니다: '.$action],
         };
@@ -335,7 +348,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '제출물 대장 열람 권한이 없습니다.'];
         }
 
-        $row = Submittal::query()->find($submittalId);
+        $query = Submittal::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find($submittalId);
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -356,7 +371,7 @@ class ProjectRegisterService
         $projectId = $this->resolveProject($projectId, $projects);
 
         $q = BoqItem::query()->with('sourceDocument:id,title,original_file_name,extension')->orderBy('seq');
-        $this->applyScope($q);
+        $this->applyRegisterScope($q);
 
         // 현장을 골랐는데 그 현장에 프로젝트가 없으면 <b>비어 있는 것이 맞다</b>.
         // 예전에는 여기서 조건 없이 전체 대장을 훑어, 남의 현장 물량이 그대로 떴다.
@@ -433,7 +448,9 @@ class ProjectRegisterService
             return ['success' => false, 'error' => '물량/BOQ 수정 권한이 없습니다.'];
         }
 
-        $row = BoqItem::query()->find((int) ($data['id'] ?? 0));
+        $query = BoqItem::query();
+        $this->applyRegisterScope($query);
+        $row = $query->find((int) ($data['id'] ?? 0));
         if (! $row) {
             return ['success' => false, 'error' => '해당 항목이 없습니다.'];
         }
@@ -473,7 +490,7 @@ class ProjectRegisterService
     private function projectOptions(?int $siteId = null): array
     {
         $q = Project::query()->orderBy('project_code');
-        $this->applyScope($q);
+        $this->applyRegisterScope($q);
         if ($siteId !== null) {
             $q->where('site_id', $siteId);
         }
@@ -504,21 +521,29 @@ class ProjectRegisterService
         return $ids[0] ?? null;
     }
 
-    private function applyScope($query): void
+    /** Shared authorization for register reads, individual writes and sheet operations. */
+    public function applyRegisterScope($query, ?User $actor = null): void
     {
-        $user = auth()->user();
-        if (! $user) {
+        $user = $actor ?? auth()->user();
+        if (! $this->canView($user)) {
             $query->whereRaw('1 = 0');
 
             return;
         }
-        if (in_array($user->access_role, ['super_admin', 'admin'], true) || $user->access_scope === 'all_sites') {
+        if ($user->access_role === 'super_admin') {
             return;
         }
-
-        $companyId = CurrentCompany::id() ?? ($user->allowed_company_id ?: $user->employee?->company_id);
-        if ($companyId) {
-            $query->where(fn ($q) => $q->where('company_id', $companyId)->orWhereNull('company_id'));
+        AccessPolicy::applyCompanyLock($query, $user);
+        if (! JobAccess::managed($user) && $user->access_scope === 'all_sites') {
+            return;
         }
+        if (! JobAccess::managed($user) && $user->access_scope === 'company') {
+            $companyId = $user->allowed_company_id ?: $user->employee?->company_id;
+            $companyId ? $query->where('company_id', $companyId) : $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $siteIds = Site::query()->get()->filter(fn (Site $site) => AiInformationAccess::canUseSite($user, $site))->pluck('id');
+        $query->whereIn('site_id', $siteIds);
     }
 }
