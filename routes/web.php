@@ -84,6 +84,7 @@ use App\Http\Controllers\FieldClaimController;
 use App\Http\Controllers\JobApprovalController;
 use App\Http\Controllers\JobWorkspaceController;
 use App\Http\Controllers\MailIntakeController;
+use App\Http\Controllers\MaterialStockController;
 use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
@@ -151,6 +152,15 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/', 'index');
         Route::post('/{timesheet}/draft', 'draft')->whereNumber('timesheet');
         Route::post('/{allocation}/approve', 'approve')->whereNumber('allocation');
+    });
+    Route::get('/attendance-app/material-stock', [MaterialStockController::class, 'page'])->name('attendance-app.material-stock');
+    Route::prefix('material-stock')->controller(MaterialStockController::class)->middleware('throttle:60,1,material-stock')->group(function (): void {
+        Route::get('/', 'index');
+        Route::post('/movements', 'store');
+        Route::post('/movements/{id}/credits', 'credit')->whereNumber('id');
+        Route::post('/credits/{id}/cancel', 'cancel')->whereNumber('id');
+        Route::post('/credits/{id}/review', 'review')->whereNumber('id');
+        Route::get('/credits/{id}/evidence', 'evidence')->whereNumber('id');
     });
     Route::get('/attendance-app/work-followups', [WorkFollowupController::class, 'page'])->name('attendance-app.work-followups');
     Route::prefix('work-followups')->controller(WorkFollowupController::class)->middleware('throttle:60,1,work-followups')->group(function (): void {

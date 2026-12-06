@@ -5,6 +5,7 @@ namespace App\Services\Inventory;
 use App\Models\Item;
 use App\Models\MaterialReceipt;
 use App\Models\MaterialReceiptLine;
+use App\Models\MaterialStockMovement;
 use App\Models\PurchaseReceiptAllocation;
 use App\Models\Site;
 use App\Models\User;
@@ -296,6 +297,10 @@ class MaterialReceiptService
 
     private function purchaseLinkBlocker(MaterialReceipt $receipt): ?string
     {
+        if (MaterialStockMovement::whereIn('material_receipt_line_id', $receipt->lines()->select('id'))->exists()) {
+            return '수불 이력이 있는 입고는 원본을 보존합니다. 사용·이동·반품 역거래로 정정하세요.';
+        }
+
         // Save replaces all lines. Once a purchase uses a line as receiving evidence,
         // unconfirming and rewriting it would erase purchase quantities and their history.
         // Callers hold the receipt lock, shared with purchase allocation, before checking.
