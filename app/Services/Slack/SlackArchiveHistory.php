@@ -28,7 +28,7 @@ class SlackArchiveHistory
                 ->whereColumn('microsoft_file_connections.provider_user_id', 'slack_original_archives.provider_user_id')
                 ->whereColumn('microsoft_file_connections.drive_id', 'slack_original_archives.drive_id'));
         $total = (clone $query)->count();
-        $archives = $query->select(['id', 'status', 'folder_name', 'created_at', 'last_archived_at'])
+        $archives = $query->select(['id', 'status', 'intake_state', 'folder_name', 'created_at', 'last_archived_at'])
             ->withCount([
                 'items as items_total',
                 'items as items_verified' => fn (Builder $items) => $items->where('status', 'verified')->whereNotNull('verified_at'),
@@ -50,7 +50,8 @@ class SlackArchiveHistory
                 $verified = (int) $archive->items_verified;
 
                 return [
-                    'status' => (string) $archive->status,
+                    'status' => $archive->status === 'queued' && in_array($archive->intake_state, ['cancelled', 'failed'], true)
+                        ? $archive->intake_state : (string) $archive->status,
                     'source_complete' => $archive->status === 'verified' && $total > 0 && $total === $verified,
                     'folder_name' => $archive->folder_name,
                     'created_at' => $archive->created_at?->toIso8601String(),

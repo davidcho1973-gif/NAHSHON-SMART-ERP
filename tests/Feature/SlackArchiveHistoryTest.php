@@ -288,6 +288,20 @@ class SlackArchiveHistoryTest extends TestCase
         $this->assertSame([], $result['items']);
     }
 
+    public function test_cancelled_or_failed_unstarted_intake_is_not_shown_as_waiting(): void
+    {
+        foreach (['cancelled', 'failed'] as $state) {
+            $archive = $this->archive(['status' => 'queued', 'intake_state' => $state]);
+            $result = $this->history->forOwner($this->owner)['archives'][0];
+            $this->assertSame($state, $result['status']);
+            $this->assertFalse($result['source_complete']);
+            $archive->delete();
+        }
+        $archive = $this->archive(['status' => 'verified', 'intake_state' => 'cancelled']);
+        $this->item($archive, ['status' => 'verified', 'verified_at' => now()]);
+        $this->assertTrue($this->history->forOwner($this->owner)['archives'][0]['source_complete']);
+    }
+
     public static function storedEvidenceStates(): array
     {
         return [

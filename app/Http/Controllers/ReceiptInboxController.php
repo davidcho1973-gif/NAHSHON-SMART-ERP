@@ -138,7 +138,9 @@ class ReceiptInboxController extends Controller
         $data = $request->validate(['reason' => 'required|string|min:5|max:1000']);
         DB::transaction(function () use ($item, $request, $data) {
             $item = ReceiptInboxItem::lockForUpdate()->findOrFail($item->id);
-            abort_unless(in_array($item->status, ['failed', 'review_required', 'unsupported', 'superseded', 'duplicate'], true) && ! $item->lease_until?->isFuture(), 409);
+            // A withdrawn draft can leave a historical ready item. Exclusion may
+            // reconcile that state, but must never withdraw an existing finance row.
+            abort_unless(in_array($item->status, ['ready', 'failed', 'review_required', 'unsupported', 'superseded', 'duplicate'], true) && ! $item->lease_until?->isFuture(), 409);
             abort_if($item->intelligent_document_id && (MobileExpense::where('source_ref', 'document:'.$item->intelligent_document_id)->exists()
              || in_array($item->document?->ai_status, ['queued', 'analyzing'], true)), 409, '연결된 재무 초안이나 분석 작업을 먼저 처리하세요.');
             $item->update(['status' => 'dismissed', 'error' => null, 'metadata' => array_merge($item->metadata, ['resolution' => ['reason' => $data['reason'], 'user_id' => $request->user()->id, 'at' => now()->toIso8601String()]])]);

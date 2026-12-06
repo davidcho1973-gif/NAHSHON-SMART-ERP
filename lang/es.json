@@ -897,5 +897,13 @@
     "검색 조건 추가": "Afinar búsqueda",
     "조건을 더해 다시 찾기": "Buscar con criterios adicionales",
     "분류 정보": "Información de clasificación",
-    "OneDrive 영수증 자동 접수 설정": "Configurar la recepción automática de recibos de OneDrive"
+    "OneDrive 영수증 자동 접수 설정": "Configurar la recepción automática de recibos de OneDrive",
+    "지정한 Slack 대화의 자동 보관이 켜져 있습니다. 약 10분마다 새 자료를 확인하며, 저장 완료 여부는 아래 기록에서 확인하세요.": "El archivo automático está activado para la conversación de Slack seleccionada. Se comprueba material nuevo aproximadamente cada 10 minutos; consulte las copias completadas abajo.",
+    "Slack 자동 보관 연결 확인이 필요합니다. 이미 보관한 원본은 유지됩니다.": "La conexión de archivo de Slack necesita revisión. Los originales ya archivados se conservan.",
+    "자동 보관 폴더": "Carpeta de archivo automático",
+    "대기·처리 중 :count건": ":count pendientes o en proceso",
+    "확인 필요 :count건": ":count que requieren revisión",
+    "원본 보관 대기": "Original pendiente de archivar",
+    "Slack 자동 보관이 중지되어 있습니다. 이미 보관한 원본은 유지됩니다.": "El archivo automático de Slack está pausado. Los originales ya archivados se conservan.",
+    "자동 보관 취소됨": "Archivo automático cancelado"
 }

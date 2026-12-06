@@ -38,6 +38,7 @@ class ReceiptInboxProcessor
         }
         $previousAuth = Auth::user();
         try {
+            $this->recordTiming($item, 'processing_started_at');
             $inbox = $item->inbox;
             if (! $inbox->enabled) {
                 throw new RuntimeException('접수가 일시 중지되었습니다. 다시 활성화한 뒤 항목을 재시도하세요.');
@@ -67,6 +68,7 @@ class ReceiptInboxProcessor
                     throw new RuntimeException('영수증 원본 보존 검증에 실패했습니다.');
                 }
                 $item->update(['disk' => $disk, 'path' => $path, 'sha256' => $sha, 'status' => 'stored', 'error' => null]);
+                $this->recordTiming($item, 'original_stored_at');
             }
             $bytes = Storage::disk($item->disk)->get($item->path);
             if (! hash_equals($item->sha256, hash('sha256', $bytes))) {
@@ -86,13 +88,16 @@ class ReceiptInboxProcessor
             if ($inbox->is_sample || $item->previous_item_id) {
                 $document = new IntelligentDocument(['source' => 'chat', 'company_id' => $inbox->company_id, 'site_id' => $inbox->site_id,
                     'original_file_name' => $item->name, 'extension' => $extension, 'mime_type' => $mime, 'file_size' => strlen($bytes)]);
+                $this->recordTiming($item, 'analysis_started_at');
                 $analysis = app(DocumentIntelligenceAnalyzer::class)->analyze($document, $bytes);
+                $this->recordTiming($item, 'analysis_completed_at');
                 $this->access->authorize($inbox->fresh());
                 if (! $inbox->fresh()->enabled) {
                     throw new RuntimeException('분석 중 접수가 중지되었습니다.');
                 }
                 $item->update(['status' => 'review_required', 'analysis_preview' => array_intersect_key($analysis, array_flip(['data', 'engine', 'model'])),
                     'error' => $inbox->is_sample ? '샘플 분석 결과입니다. 실제 재무 원장에는 등록하지 않았습니다.' : '기존 원본의 수정본입니다. 중복 지출을 막기 위해 기존 재무 기록과 대조 후 담당자가 반영해야 합니다.']);
+                $this->recordTiming($item, 'preview_ready_at');
 
                 return;
             }
@@ -131,6 +136,7 @@ class ReceiptInboxProcessor
                     $item->file->update(['intelligent_document_id' => $document->id]);
                     $item->update(['intelligent_document_id' => $document->id]);
                 });
+                $this->recordTiming($item, 'document_registered_at');
                 if (($result['status'] ?? null) === 'duplicate') {
                     // Reusing a historical queued document is not authorization to resume the paused inbox backlog.
                     $item->update(['status' => 'duplicate', 'error' => '기존 문서에 연결했습니다. 기존 분석 대기열은 재개하지 않았습니다. 담당자가 기존 처리 상태를 확인하세요.']);
@@ -162,7 +168,9 @@ class ReceiptInboxProcessor
                 $item->update(['status' => 'analyzing']);
                 $analysisJob = new AnalyzeIntelligentDocumentJob($document->id);
                 $item->update(['metadata' => array_merge($item->metadata, ['_analysis_run_token' => $analysisJob->analysisToken])]);
+                $this->recordTiming($item, 'analysis_started_at');
                 $analysisJob->handle(app(DocumentIntelligenceService::class), app(UnifiedAlertService::class));
+                $this->recordTiming($item, 'analysis_completed_at');
             }
             $document->refresh();
             if (! in_array($document->ai_status, ['ready', 'review_required'], true)) {
@@ -171,6 +179,9 @@ class ReceiptInboxProcessor
             $this->access->authorize($inbox->fresh());
             // The existing service may intentionally withhold a draft for an uncertain source/scope; do not bypass that decision.
             $expense = MobileExpense::where('source_ref', 'document:'.$document->id)->first();
+            if ($expense) {
+                $this->recordTiming($item, 'finance_draft_created_at', $expense->created_at->toISOString());
+            }
             $item->update(['status' => $expense ? 'ready' : 'review_required', 'error' => $expense ? null : '재무 초안이 생성되지 않았습니다. 문서 종류·금액·현장 및 AI 검토 사유를 확인해 주세요.']);
             $item->file->update(['processing_status' => 'stored']);
         } catch (\Throwable $e) {
@@ -178,8 +189,18 @@ class ReceiptInboxProcessor
             $item->file?->update(['processing_status' => 'failed']);
             throw $e;
         } finally {
+            $this->recordTiming($item, 'processing_finished_at');
             $item->update(['lease_until' => null]);
             $previousAuth ? Auth::setUser($previousAuth) : Auth::forgetUser();
         }
+    }
+
+    private function recordTiming(ReceiptInboxItem $item, string $phase, ?string $at = null): void
+    {
+        // Per-attempt evidence distinguishes queue wait from AI/canonical processing. The item
+        // lease owns this metadata; retain Graph identity, analysis token and previous attempts.
+        $metadata = $item->metadata ?? [];
+        $metadata['processing_timings'][(string) $item->attempts][$phase] = $at ?? now()->toISOString();
+        $item->update(['metadata' => $metadata]);
     }
 }

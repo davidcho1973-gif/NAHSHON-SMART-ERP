@@ -3,6 +3,7 @@
 namespace App\Services\Slack;
 
 use App\Models\MicrosoftFileConnection;
+use App\Models\SlackIntakeFeed;
 use App\Models\SlackOriginalArchive;
 use App\Models\SlackOriginalArchiveItem;
 use App\Models\User;
@@ -22,6 +23,11 @@ class SlackThreadArchive
 
     public const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
+    public const QUEUED_LOCK_SECONDS = 660;
+
+    private const PINNED_FIELDS = ['owner_user_id', 'team_id', 'slack_user_id', 'peer_user_id', 'channel_id',
+        'microsoft_file_connection_id', 'provider_user_id', 'drive_id', 'folder_id', 'folder_name'];
+
     private const FAILURE = 'Slack 원본 보관을 완료하지 못했습니다. 저장된 원본과 성공한 보관 기록은 유지됩니다. 연결·권한·파일 제한을 확인한 뒤 같은 요청을 재시도해 주세요.';
 
     public function __construct(
@@ -38,79 +44,164 @@ class SlackThreadArchive
             // A host-local application cache cannot serialize archives across servers.
             return Cache::store('database')->lock('slack-original-archive:'.$key, 3600)->block(3, function () use ($anchor, $connection, $actor): array {
                 $archive = $this->receipt($anchor, $connection, $actor);
-                try {
-                    $archive->update(['status' => 'collecting', 'error' => null]);
-                    $messages = $this->slack->thread($archive->channel_id, $anchor);
-                    $this->connection($archive, $actor);
-                    if ($messages === [] || count($messages) > 100) {
-                        throw new RuntimeException(self::FAILURE);
-                    }
-                    $snapshot = $this->snapshot($archive, $messages);
-                    $snapshotBytes = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-                    if (strlen($snapshotBytes) > self::MAX_FILE_BYTES) {
-                        throw new RuntimeException(self::FAILURE);
-                    }
-                    // Keep the source snapshot even if an external/unsupported file cannot be copied.
-                    $items = [$this->original($archive, 'thread', $anchor, 'thread-'.$anchor.'.json', 'application/json', $snapshotBytes, [])];
-                    if ($snapshot['unsupported_content'] ?? false) {
-                        throw new RuntimeException(self::FAILURE);
-                    }
-                    $references = [];
-                    foreach ($messages as $message) {
-                        foreach (($message['files'] ?? []) as $reference) {
-                            if (! is_array($reference) || ! is_string($reference['id'] ?? null) || $reference['id'] === '') {
-                                throw new RuntimeException(self::FAILURE);
-                            }
-                            $references[$reference['id']] = $reference;
-                        }
-                    }
-                    if (count($references) > 20) {
-                        throw new RuntimeException(self::FAILURE);
-                    }
-                    $total = strlen($snapshotBytes);
-                    foreach ($references as $reference) {
-                        $this->connection($archive, $actor);
-                        $file = $this->slack->file($reference);
-                        if (($file['id'] ?? null) !== $reference['id'] || ! is_string($file['bytes'] ?? null)
-                            || strlen($file['bytes']) > self::MAX_FILE_BYTES) {
-                            throw new RuntimeException(self::FAILURE);
-                        }
-                        $total += strlen($file['bytes']);
-                        if ($total > self::MAX_TOTAL_BYTES) {
-                            throw new RuntimeException(self::FAILURE);
-                        }
-                        $this->connection($archive, $actor);
-                        $items[] = $this->original($archive, 'file', $file['id'], (string) ($file['name'] ?? 'original.bin'),
-                            (string) ($file['mime_type'] ?? 'application/octet-stream'), $file['bytes'], $this->safeFile($reference));
-                    }
 
-                    // Older received versions must not disappear from the completion claim when
-                    // upstream messages change. Oversized recovery uses the explicit stored retry.
-                    $currentIds = array_map(fn (SlackOriginalArchiveItem $item): int => $item->id, $items);
-                    $previous = $archive->items()->where('status', '!=', 'verified')->whereNotIn('id', $currentIds)
-                        ->orderBy('id')->limit(22)->get();
-                    $items = array_merge($items, $previous->all());
-                    $total = $this->validateBatch($items);
-                    $this->assertDestination($archive, $actor);
-                    $archive->update(['status' => 'saving']);
-                    foreach ($items as $item) {
-                        $this->store($archive, $item, $actor);
-                    }
-                    if ($archive->items()->where('status', '!=', 'verified')->exists()) {
-                        throw new RuntimeException(self::FAILURE);
-                    }
-                    $archive->update(['status' => 'verified', 'last_archived_at' => now(), 'error' => null]);
-
-                    return ['archive_id' => $archive->id, 'status' => 'verified', 'items' => count($items),
-                        'verified' => count($items), 'files' => count(array_filter($items, fn (SlackOriginalArchiveItem $item): bool => $item->kind === 'file')),
-                        'bytes' => $total, 'remaining' => 0, 'source_refreshed' => true, 'source_complete' => true];
-                } catch (Throwable) {
-                    $archive->update(['status' => 'failed', 'error' => self::FAILURE]);
-                    throw new RuntimeException(self::FAILURE);
-                }
+                return $this->preserve($archive, $actor);
             });
         } catch (Throwable) {
             // Provider exceptions may contain private text, download URLs or credentials.
+            throw new RuntimeException(self::FAILURE);
+        }
+    }
+
+    /** Reserve immutable source/destination metadata inside the caller's intake transaction. */
+    public function reservePinned(string $anchor, MicrosoftFileConnection $connection, User $actor, array $target): SlackOriginalArchive
+    {
+        $this->lockKey($anchor, $actor);
+
+        return $this->receipt($anchor, $connection, $actor, target: $target);
+    }
+
+    /** Process only the existing generation; no discovery or replacement receipt is allowed. */
+    public function archiveQueued(int $archiveId, string $requestId): ?array
+    {
+        try {
+            $snapshot = SlackOriginalArchive::find($archiveId);
+            if (! $snapshot || $snapshot->intake_request_id !== $requestId
+                || ! in_array($snapshot->intake_state, ['queued', 'processing'], true)) {
+                return null;
+            }
+            $key = hash('sha256', implode(':', [$snapshot->owner_user_id, $snapshot->team_id, $snapshot->channel_id, $snapshot->anchor_ts]));
+            $lock = Cache::store('database')->lock('slack-original-archive:'.$key, self::QUEUED_LOCK_SECONDS);
+            if (! $lock->get()) {
+                throw new SlackArchiveBusy;
+            }
+            try {
+                $run = DB::transaction(function () use ($snapshot, $requestId): ?array {
+                    // The poller uses the same row-lock order. Never hold this
+                    // transaction open while fetching source or remote bytes.
+                    $feed = SlackIntakeFeed::whereKey($snapshot->intake_feed_id)->lockForUpdate()->first();
+                    $actor = User::whereKey($snapshot->owner_user_id)->lockForUpdate()->first();
+                    $connection = MicrosoftFileConnection::whereKey($snapshot->microsoft_file_connection_id)->lockForUpdate()->first();
+                    $current = SlackOriginalArchive::whereKey($snapshot->id)->lockForUpdate()->first();
+                    if (! $current || $current->intake_request_id !== $requestId
+                        || ! in_array($current->intake_state, ['queued', 'processing'], true)) {
+                        return null;
+                    }
+                    if (! $feed || ! $actor || ! $connection || (int) $current->intake_feed_id !== (int) $feed->id) {
+                        throw new RuntimeException(self::FAILURE);
+                    }
+                    if (! $feed->enabled) {
+                        $current->update(['intake_state' => 'cancelled', 'intake_checked_at' => now(), 'intake_error' => null]);
+
+                        return null;
+                    }
+                    $this->lockKey($current->anchor_ts, $actor);
+                    $target = $this->pinnedTarget($feed->only(self::PINNED_FIELDS), $connection, $actor);
+                    $this->assertSameTarget($current, $target);
+                    $this->connection($current, $actor);
+                    $current->update(['intake_state' => 'processing', 'intake_error' => null]);
+
+                    return [$current, $actor];
+                });
+                if ($run === null) {
+                    return null;
+                }
+                [$archive, $actor] = $run;
+                $result = $this->preserve($archive, $actor);
+                SlackOriginalArchive::whereKey($archiveId)->where('intake_request_id', $requestId)
+                    ->where('intake_state', 'processing')->update([
+                        'intake_state' => 'verified', 'intake_checked_at' => now()->format('Y-m-d H:i:sP'), 'intake_error' => null,
+                    ]);
+
+                return $result;
+            } finally {
+                $lock->release();
+            }
+        } catch (SlackArchiveBusy $error) {
+            throw $error;
+        } catch (Throwable) {
+            throw new RuntimeException(self::FAILURE);
+        }
+    }
+
+    public function markQueuedFailed(int $archiveId, string $requestId): void
+    {
+        SlackOriginalArchive::whereKey($archiveId)->where('intake_request_id', $requestId)
+            ->whereIn('intake_state', ['queued', 'processing'])->update([
+                'intake_state' => 'failed', 'intake_checked_at' => now()->format('Y-m-d H:i:sP'), 'intake_error' => self::FAILURE,
+            ]);
+    }
+
+    /** One preservation path for manual and queued requests. */
+    private function preserve(SlackOriginalArchive $archive, User $actor): array
+    {
+        $anchor = $archive->anchor_ts;
+        try {
+            $archive->update(['status' => 'collecting', 'error' => null]);
+            $messages = $this->slack->thread($archive->channel_id, $anchor);
+            $this->connection($archive, $actor);
+            if ($messages === [] || count($messages) > 100) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            $snapshot = $this->snapshot($archive, $messages);
+            $snapshotBytes = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (strlen($snapshotBytes) > self::MAX_FILE_BYTES) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            // Keep received source even when an attachment cannot be copied.
+            $items = [$this->original($archive, 'thread', $anchor, 'thread-'.$anchor.'.json', 'application/json', $snapshotBytes, [])];
+            if ($snapshot['unsupported_content'] ?? false) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            $references = [];
+            foreach ($messages as $message) {
+                foreach (($message['files'] ?? []) as $reference) {
+                    if (! is_array($reference) || ! is_string($reference['id'] ?? null) || $reference['id'] === '') {
+                        throw new RuntimeException(self::FAILURE);
+                    }
+                    $references[$reference['id']] = $reference;
+                }
+            }
+            if (count($references) > 20) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            $total = strlen($snapshotBytes);
+            foreach ($references as $reference) {
+                $this->connection($archive, $actor);
+                $file = $this->slack->file($reference);
+                if (($file['id'] ?? null) !== $reference['id'] || ! is_string($file['bytes'] ?? null)
+                    || strlen($file['bytes']) > self::MAX_FILE_BYTES) {
+                    throw new RuntimeException(self::FAILURE);
+                }
+                $total += strlen($file['bytes']);
+                if ($total > self::MAX_TOTAL_BYTES) {
+                    throw new RuntimeException(self::FAILURE);
+                }
+                $this->connection($archive, $actor);
+                $items[] = $this->original($archive, 'file', $file['id'], (string) ($file['name'] ?? 'original.bin'),
+                    (string) ($file['mime_type'] ?? 'application/octet-stream'), $file['bytes'], $this->safeFile($reference));
+            }
+            // Preserve earlier received versions when upstream contents change.
+            $currentIds = array_map(fn (SlackOriginalArchiveItem $item): int => $item->id, $items);
+            $previous = $archive->items()->where('status', '!=', 'verified')->whereNotIn('id', $currentIds)
+                ->orderBy('id')->limit(22)->get();
+            $items = array_merge($items, $previous->all());
+            $total = $this->validateBatch($items);
+            $this->assertDestination($archive, $actor);
+            $archive->update(['status' => 'saving']);
+            foreach ($items as $item) {
+                $this->store($archive, $item, $actor);
+            }
+            if ($archive->items()->where('status', '!=', 'verified')->exists()) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            $archive->update(['status' => 'verified', 'last_archived_at' => now(), 'error' => null]);
+
+            return ['archive_id' => $archive->id, 'status' => 'verified', 'items' => count($items),
+                'verified' => count($items), 'files' => count(array_filter($items, fn (SlackOriginalArchiveItem $item): bool => $item->kind === 'file')),
+                'bytes' => $total, 'remaining' => 0, 'source_refreshed' => true, 'source_complete' => true];
+        } catch (Throwable) {
+            $archive->update(['status' => 'failed', 'error' => self::FAILURE]);
             throw new RuntimeException(self::FAILURE);
         }
     }
@@ -226,10 +317,19 @@ class SlackThreadArchive
         }
     }
 
-    private function receipt(string $anchor, MicrosoftFileConnection $connection, User $actor, bool $create = true): SlackOriginalArchive
+    private function receipt(string $anchor, MicrosoftFileConnection $connection, User $actor, bool $create = true, ?array $target = null): SlackOriginalArchive
     {
-        return DB::transaction(function () use ($anchor, $connection, $actor, $create): SlackOriginalArchive {
+        return DB::transaction(function () use ($anchor, $connection, $actor, $create, $target): SlackOriginalArchive {
+            $actor = $actor->exists ? User::whereKey($actor->id)->lockForUpdate()->first() : null;
+            if (! $actor) {
+                throw new RuntimeException(self::FAILURE);
+            }
             $this->authorize($actor);
+            $fresh = $connection->exists ? MicrosoftFileConnection::whereKey($connection->id)->lockForUpdate()->first() : null;
+            if (! $fresh || $fresh->status !== 'active' || (int) $fresh->user_id !== (int) $actor->id) {
+                throw new RuntimeException(self::FAILURE);
+            }
+            $pinned = $target === null ? null : $this->pinnedTarget($target, $fresh, $actor);
             $archive = SlackOriginalArchive::where('owner_user_id', $actor->id)
                 ->where('team_id', config('slack-intake.team_id'))->where('channel_id', config('slack-intake.channel_id'))
                 ->where('anchor_ts', $anchor)->lockForUpdate()->first();
@@ -238,15 +338,17 @@ class SlackThreadArchive
                     throw new RuntimeException(self::FAILURE);
                 }
                 $this->connection($archive, $actor);
+                if ($pinned !== null) {
+                    $this->assertSameTarget($archive, $pinned);
+                }
 
                 return $archive;
             }
             if (! $create) {
                 throw new RuntimeException(self::FAILURE);
             }
-            $fresh = $connection->exists ? MicrosoftFileConnection::find($connection->id) : null;
             if (! $this->graph->configured() || ! $fresh || $fresh->status !== 'active'
-                || (int) $fresh->user_id !== (int) $actor->id || blank($fresh->selected_folder_id)
+                || (int) $fresh->user_id !== (int) $actor->id || ($pinned === null && blank($fresh->selected_folder_id))
                 || blank($fresh->provider_user_id) || blank($fresh->drive_id)) {
                 throw new RuntimeException(self::FAILURE);
             }
@@ -256,10 +358,49 @@ class SlackThreadArchive
                 'team_id' => config('slack-intake.team_id'), 'slack_user_id' => config('slack-intake.user_id'),
                 'peer_user_id' => config('slack-intake.peer_user_id'), 'channel_id' => config('slack-intake.channel_id'), 'anchor_ts' => $anchor,
                 'microsoft_file_connection_id' => $fresh->id, 'provider_user_id' => $fresh->provider_user_id,
-                'drive_id' => $fresh->drive_id, 'folder_id' => $fresh->selected_folder_id, 'folder_name' => $fresh->selected_folder_name,
-                'status' => 'collecting',
+                'drive_id' => $fresh->drive_id, 'folder_id' => $pinned['folder_id'] ?? $fresh->selected_folder_id,
+                'folder_name' => $pinned !== null ? $pinned['folder_name'] : $fresh->selected_folder_name,
+                'status' => $pinned === null ? 'collecting' : 'queued',
             ]);
         });
+    }
+
+    private function pinnedTarget(array $target, MicrosoftFileConnection $connection, User $actor): array
+    {
+        $this->authorize($actor);
+        foreach (self::PINNED_FIELDS as $field) {
+            if (! array_key_exists($field, $target)) {
+                throw new RuntimeException(self::FAILURE);
+            }
+        }
+        if ((int) $target['owner_user_id'] !== (int) $actor->id
+            || (int) $target['microsoft_file_connection_id'] !== (int) $connection->id
+            || (int) $connection->user_id !== (int) $actor->id || $connection->status !== 'active'
+            || $target['team_id'] !== config('slack-intake.team_id')
+            || $target['slack_user_id'] !== config('slack-intake.user_id')
+            || $target['peer_user_id'] !== config('slack-intake.peer_user_id')
+            || $target['channel_id'] !== config('slack-intake.channel_id')
+            || $target['provider_user_id'] !== $connection->provider_user_id || blank($connection->provider_user_id)
+            || $target['drive_id'] !== $connection->drive_id || blank($connection->drive_id)
+            || ! is_string($target['folder_id']) || trim($target['folder_id']) === ''
+            || strlen($target['folder_id']) > 255
+            || ($target['folder_name'] !== null && ! is_string($target['folder_name']))) {
+            throw new RuntimeException(self::FAILURE);
+        }
+
+        return array_intersect_key($target, array_flip(self::PINNED_FIELDS));
+    }
+
+    private function assertSameTarget(SlackOriginalArchive $archive, array $target): void
+    {
+        foreach (self::PINNED_FIELDS as $field) {
+            $same = in_array($field, ['owner_user_id', 'microsoft_file_connection_id'], true)
+                ? (int) $archive->{$field} === (int) $target[$field]
+                : $archive->{$field} === $target[$field];
+            if (! $same) {
+                throw new RuntimeException(self::FAILURE);
+            }
+        }
     }
 
     private function connection(SlackOriginalArchive $archive, User $actor): MicrosoftFileConnection
