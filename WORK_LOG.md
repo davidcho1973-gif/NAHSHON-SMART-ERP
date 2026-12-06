@@ -1419,3 +1419,9 @@ User reported generic file/role questions returning the same private-ask notice.
 - Reproduced a site manager editing another site's BOQ through api_saveBoqItem (10 → 999); role checks lacked row scope.
 - Unified project/register scope for BOQ edit, export, import, deletion and submittal updates/research/communications. Explicit background actors use their own scope.
 - Validation: isolated operations PostgreSQL DB, BoqAuthorizationTest + BoqSheetTest + SubmittalResearchTest + SubmittalCommsTest: 49 tests / 273 assertions passed. No production changes or external messages.
+
+## 2026-12-05 — Launch audit: WBS labor accounting (Codex)
+- A whole-day timesheet was counted on each signed work card; current payroll rates rewrote historical WBS cost and omitted overtime premiums.
+- Keep multi-card days explicitly unallocated, deduplicate same-card signatures, and use only unique approved/paid payroll site REG/OT snapshot rates for actual hourly cost. Missing/ambiguous records and daily/salary allocations remain unknown, including UI totals.
+- Validation: independent operations PostgreSQL DB; 89 tests / 493 assertions passed including BOQ/submittal scope, labor accounting, safety-to-payroll, payroll/expense, progress billing and 5 GC workbook tests. JS syntax passed. Initial GC test failures in shared storage all passed in the independent worktree.
+- Remaining: actual supervisor-approved work-hour allocation and daily/salary project-cost allocation need their own evidence workflow; no inferred split was created. No production payroll/payment or external messages.

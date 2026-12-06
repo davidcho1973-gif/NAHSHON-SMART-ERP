@@ -10370,13 +10370,14 @@
             : labor.days.map(function(d) {
                 var people = (d.people || []).map(function(p) {
                   var hrs = p.hours === null
-                    ? '<span style="color:var(--text-tertiary)" title="출퇴근 기록이 아직 없습니다">기록 대기</span>'
+                    ? '<span style="color:#f59e0b">' + wbsEsc(p.allocationReason || '기록 확인 필요') + '</span>'
                     : '<span class="cell-mono" style="color:#10b981">' + p.hours + 'h</span>';
                   return '<div style="display:flex;align-items:center;gap:8px;font-size:12px;padding:3px 0">' +
                     '<i class="ph ph-user-circle" style="color:var(--text-tertiary)"></i>' +
                     '<span style="color:var(--text-primary)">' + wbsEsc(p.name) + '</span>' +
                     '<span style="color:var(--text-tertiary);font-size:10px">' + wbsEsc(p.role || '') + '</span>' +
-                    '<span style="margin-left:auto">' + hrs + '</span></div>';
+                    '<span style="margin-left:auto">' + hrs + '</span></div>' +
+                    '<div style="font-size:11px;color:var(--text-tertiary);padding:0 0 5px 24px">노무원가 · ' + (p.cost == null ? wbsEsc(p.costReason || '근거 확인 필요') : '$' + Number(p.cost).toLocaleString()) + '</div>';
                 }).join('') || '<div style="font-size:11px;color:var(--text-tertiary);padding:3px 0">서명한 인원이 없습니다.</div>';
 
                 return '<div style="border:1px solid var(--border-default);border-radius:8px;padding:12px;margin-bottom:8px">' +
@@ -10386,7 +10387,7 @@
                   (d.tbmCleared
                     ? '<span style="background:rgba(16,185,129,0.15);color:#10b981;font-size:10px;padding:2px 7px;border-radius:4px;font-weight:700">TBM 완료</span>'
                     : '<span style="background:rgba(245,158,11,0.15);color:#f59e0b;font-size:10px;padding:2px 7px;border-radius:4px;font-weight:700">TBM 대기</span>') +
-                  '<span style="margin-left:auto;font-size:11px;color:var(--text-secondary)">서명 ' + d.signedCount + '/' + d.slotCount + ' · 실근무 <strong class="cell-mono" style="color:var(--text-primary)">' + d.hours + 'h</strong></span>' +
+                  '<span style="margin-left:auto;font-size:11px;color:var(--text-secondary)">서명 ' + d.signedCount + '/' + d.slotCount + ' · 실근무 <strong class="cell-mono" style="color:var(--text-primary)">' + (d.hours == null ? '배분·기록 확인 필요' : d.hours + 'h') + '</strong></span>' +
                   '<button class="btn-secondary" style="padding:3px 9px;font-size:11px" onclick="window.openSignerAssign(\'' + wbsJsArg(d.workCode) + '\',\'' + wbsJsArg(d.date) + '\')"><i class="ph ph-user-plus"></i> 인원 배정</button>' +
                   '</div>' + people + '</div>';
               }).join('');
@@ -10397,8 +10398,10 @@
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px">' +
             '<div style="background:var(--bg-base);border-radius:8px;padding:12px"><div style="font-size:11px;color:var(--text-tertiary)">계획 인원</div><div style="font-size:18px;font-weight:700;color:var(--text-primary)">' + (labor.plannedCrew !== null ? labor.plannedCrew + '명' : '-') + '</div></div>' +
             '<div style="background:var(--bg-base);border-radius:8px;padding:12px"><div style="font-size:11px;color:var(--text-tertiary)">계획 공수</div><div style="font-size:18px;font-weight:700;color:var(--text-primary)">' + labor.plannedHours + ' MH</div></div>' +
-            '<div style="background:var(--bg-base);border-radius:8px;padding:12px"><div style="font-size:11px;color:var(--text-tertiary)">실투입 (출퇴근 기준)</div><div style="font-size:18px;font-weight:700;color:' + pctColor + '">' + labor.actualHours + 'h' + (pct !== null ? ' <span style="font-size:12px">(' + pct + '%)</span>' : '') + '</div></div>' +
+            '<div style="background:var(--bg-base);border-radius:8px;padding:12px"><div style="font-size:11px;color:var(--text-tertiary)">실투입 (출퇴근 기준)</div><div style="font-size:18px;font-weight:700;color:' + pctColor + '">' + (labor.actualHours == null ? '배분·기록 확인 필요' : labor.actualHours + 'h') + (pct !== null ? ' <span style="font-size:12px">(' + pct + '%)</span>' : '') + '</div></div>' +
             '</div>' +
+            '<div style="font-size:12px;color:var(--text-secondary);margin-bottom:12px">확정 급여 기준 노무원가 · <strong>' + (labor.actualLaborCost == null ? '근거·배분 확인 필요' : '$' + Number(labor.actualLaborCost).toLocaleString()) + '</strong></div>' +
+            (labor.hoursComplete === false ? '<p style="font-size:12px;color:#f59e0b">여러 작업의 참여 서명을 하루 전체 근무시간으로 중복 합산하지 않습니다. 작업별 시간 배분 또는 출퇴근 기록을 확인하세요.</p>' : '') +
             '<div style="font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:8px">일자별 투입</div>' +
             daysHtml +
             '<button class="btn-secondary" style="width:100%;margin-top:10px" onclick="this.closest(\'div[style*=fixed]\').remove()">닫기</button>';
@@ -10443,7 +10446,7 @@
 
         modal.innerHTML = '<div style="background:var(--bg-panel);border:1px solid var(--border-default);border-radius:14px;padding:22px;width:480px;max-height:78vh;overflow-y:auto">' +
           '<h3 style="margin:0 0 4px 0;display:flex;align-items:center;gap:8px"><i class="ph ph-user-plus" style="color:#3b82f6"></i> 인원 배정</h3>' +
-          '<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:6px">' + wbsEsc(workCode) + ' · 배정하면 이 사람의 출퇴근 시간이 이 공정에 귀속됩니다.</div>' +
+          '<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:6px">' + wbsEsc(workCode) + ' · 한 작업만 서명한 날은 출퇴근 시간을 연결합니다. 여러 작업에 참여한 날은 공수 배분 확인이 필요합니다.</div>' +
           (present.length
             ? '<div style="font-size:11px;color:#10b981;margin-bottom:14px"><i class="ph ph-check-circle"></i> 오늘 출근 ' + present.length + '명 — 목록 상단에 표시됩니다.</div>'
             : '<div style="font-size:11px;color:#f59e0b;margin-bottom:14px"><i class="ph ph-warning"></i> 오늘 출근 기록이 없습니다 — 출퇴근이 등록되면 상단에 뜹니다.</div>') +
