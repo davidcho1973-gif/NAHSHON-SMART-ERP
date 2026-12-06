@@ -11,14 +11,18 @@ use App\Models\Equipment;
 use App\Models\Item;
 use App\Models\MaterialReceipt;
 use App\Models\MaterialReceiptLine;
+use App\Models\Project;
 use App\Models\PurchaseReceiptAllocation;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestAttachment;
 use App\Models\PurchaseRequestLine;
 use App\Models\PurchaseRequestOrder;
+use App\Models\Site;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Models\WbsItem;
 use App\Services\Communication\CommunicationService;
+use App\Services\Finance\MaterialReceiptExpenseConnector;
 use App\Services\Vendors\VendorResolver;
 use App\Support\JobAccess;
 use App\Support\PurchaseAccess;
@@ -78,6 +82,7 @@ class PurchaseRequestService
 
         return ['success' => true, 'can_request' => PurchaseAccess::canRequest($user), 'can_buy' => PurchaseAccess::canBuy($user),
             'sites' => $sites->map(fn ($s): array => ['id' => $s->id, 'name' => $s->name, 'code' => $s->code])->all(),
+            'wbs_choices' => $this->wbsChoices($sites->pluck('id')->all()),
             'statuses' => PurchaseRequest::STATUSES, 'reasons' => self::REASONS, 'has_more' => $rows->count() > 500, 'rows' => $rows->take(500)->values()->all()];
     }
 
@@ -186,7 +191,7 @@ class PurchaseRequestService
         ] + $this->lineRules())->validate();
         $site = PurchaseAccess::assertSite($user, (int) $data['site_id']);
         abort_unless($site->status === 'active', 422, '운영 중인 현장을 선택하세요.');
-        $data['lines'] = $this->cleanLines($data['lines']);
+        $data['lines'] = $this->cleanLines($data['lines'], $site->id);
         $fingerprint = $this->fingerprint($data);
         $key = $user->id.':'.strtolower($data['request_key']);
 
@@ -293,7 +298,7 @@ class PurchaseRequestService
             } elseif ($action === 'resolve') {
                 abort_if($row->orders()->exists() || in_array($status, ['cancelled', 'received'], true), 422, '주문 전 요청만 확정할 수 있습니다.');
                 abort_unless(! empty($data['lines']), 422, '품목을 입력하세요.');
-                $confirmed = $this->cleanLines($data['lines']);
+                $confirmed = $this->cleanLines($data['lines'], $row->site_id);
                 $confirmed = $this->preserveRequesterProducts($row, $confirmed, $data['lines']);
                 foreach ($confirmed as $line) {
                     abort_unless($line['quantity'] !== null && filled($line['unit']), 422, '구매 전 수량과 단위를 확인하세요.');
@@ -309,7 +314,7 @@ class PurchaseRequestService
                 if (! empty($data['lines'])) {
                     abort_if($row->orders()->exists(), 422, '이미 구매한 품목은 변경할 수 없습니다. 추가 내용으로 알려주세요.');
                     $row->lines()->delete();
-                    foreach ($this->cleanLines($data['lines']) as $seq => $line) {
+                    foreach ($this->cleanLines($data['lines'], $row->site_id) as $seq => $line) {
                         $row->lines()->create($line + ['seq' => $seq]);
                     }
                 }
@@ -461,6 +466,8 @@ class PurchaseRequestService
             $received = round((float) $line->allocations->filter(fn ($a): bool => $a->receiptLine?->receipt?->isConfirmed() === true)->sum('quantity'), 3);
 
             return ['id' => $line->id, 'name' => $line->name, 'specification' => $line->specification,
+                'wbs_item_id' => $line->wbs_item_id, 'wbs_label' => $line->wbsItem ? $line->wbsItem->wbs_code.' · '.$line->wbsItem->name : null,
+                'wbs_project_code' => $line->wbsItem?->project_code,
                 'manufacturer' => $line->manufacturer, 'model_number' => $line->model_number, 'product_confirmed' => $line->product_confirmed,
                 'quantity' => $line->quantity !== null ? (float) $line->quantity : null, 'unit' => $line->unit, 'product_url' => $line->product_url,
                 'ordered_quantity' => $ordered, 'remaining_to_order' => max(0, round((float) $line->quantity - $ordered, 3)),
@@ -597,7 +604,10 @@ class PurchaseRequestService
             $link->save();
         }
 
-        return ['receipt_id' => $receipt->id, 'allocations' => $data['allocations']];
+        // Cost attribution follows the actual received source, never the order total.
+        $finance = app(MaterialReceiptExpenseConnector::class)->sync($receipt);
+
+        return ['receipt_id' => $receipt->id, 'allocations' => $data['allocations'], 'finance' => $finance];
     }
 
     private function attachAnalysis(PurchaseRequest $row, int $jobId, User $user, string $mode): ?PurchaseRequestAttachment
@@ -662,6 +672,7 @@ class PurchaseRequestService
     {
         return ['lines' => ($required ? 'required' : 'sometimes').'|array|min:1|max:100',
             'lines.*.id' => 'sometimes|integer|min:1|distinct',
+            'lines.*.wbs_item_id' => 'nullable|integer|min:1',
             'lines.*.manufacturer' => 'nullable|string|max:160', 'lines.*.model_number' => 'nullable|string|max:160',
             'lines.*.product_confirmed' => 'sometimes|boolean',
             'lines.*.name' => 'required|string|max:255', 'lines.*.specification' => 'nullable|string|max:4000',
@@ -669,9 +680,13 @@ class PurchaseRequestService
             'lines.*.unit' => 'nullable|string|max:32', 'lines.*.product_url' => 'nullable|url:http,https|max:2048'];
     }
 
-    private function cleanLines(array $lines): array
+    private function cleanLines(array $lines, int $siteId): array
     {
-        return array_map(function (array $line): array {
+        $allowed = collect($this->wbsChoices([$siteId]))->pluck('id')->all();
+
+        return array_map(function (array $line) use ($allowed): array {
+            $wbsId = ! empty($line['wbs_item_id']) ? (int) $line['wbs_item_id'] : null;
+            abort_if($wbsId && ! in_array($wbsId, $allowed, true), 422, '같은 현장·프로젝트의 확인 가능한 WBS를 선택하세요.');
             $name = trim($line['name']);
             $unit = trim((string) ($line['unit'] ?? ''));
             if ($name === '') {
@@ -679,6 +694,7 @@ class PurchaseRequestService
             }
 
             return ['name' => $name, 'specification' => trim((string) ($line['specification'] ?? '')) ?: null,
+                'wbs_item_id' => $wbsId,
                 'manufacturer' => trim((string) ($line['manufacturer'] ?? '')) ?: null,
                 'model_number' => trim((string) ($line['model_number'] ?? '')) ?: null,
                 'product_confirmed' => (bool) ($line['product_confirmed'] ?? false),
@@ -713,7 +729,22 @@ class PurchaseRequestService
 
     private function relations(): array
     {
-        return ['site:id,company_id,name,code,address,timezone', 'requester:id,name', 'lines.orderLines', 'lines.allocations.receiptLine.receipt', 'events', 'attachments', 'orders.lines'];
+        return ['site:id,company_id,name,code,address,timezone', 'requester:id,name', 'lines.wbsItem', 'lines.orderLines', 'lines.allocations.receiptLine.receipt', 'events', 'attachments', 'orders.lines'];
+    }
+
+    private function wbsChoices(array $siteIds): array
+    {
+        $items = WbsItem::query()->whereIn('site_id', $siteIds)->orderBy('project_code')->orderBy('wbs_code')->get();
+        $projects = Project::whereIn('project_code', $items->pluck('project_code')->unique())->get()->groupBy('project_code');
+        $companies = Site::whereIn('id', $siteIds)->pluck('company_id', 'id');
+
+        return $items->filter(function (WbsItem $wbs) use ($projects, $companies): bool {
+            $matches = $projects->get($wbs->project_code, collect());
+            $project = $matches->first();
+
+            return $matches->count() === 1 && (int) $project->site_id === (int) $wbs->site_id
+                && (! $project->company_id || (int) $project->company_id === (int) $companies->get($wbs->site_id));
+        })->map(fn (WbsItem $wbs) => ['id' => $wbs->id, 'site_id' => $wbs->site_id, 'code' => $wbs->wbs_code, 'name' => $wbs->name, 'project_code' => $wbs->project_code])->values()->all();
     }
 
     /** Read-only source records; matching a name is not proof of an interchangeable product. */

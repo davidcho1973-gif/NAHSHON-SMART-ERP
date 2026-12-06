@@ -6,7 +6,12 @@ use App\Models\Company;
 use App\Models\MaterialReceipt;
 use App\Models\MobileExpense;
 use App\Models\ProcurementItem;
+use App\Models\Project;
+use App\Models\PurchaseReceiptAllocation;
+use App\Models\PurchaseRequest;
 use App\Models\Site;
+use App\Models\User;
+use App\Models\WbsItem;
 use App\Services\Finance\MaterialReceiptExpenseConnector;
 use App\Services\Finance\ProcurementExpenseConnector;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -87,5 +92,26 @@ class MaterialCostSourceIntegrityTest extends TestCase
         $this->assertStringContainsString('확인된 소계', $expense->description);
         $this->assertFalse($expense->ocr_data['pricing_complete']);
         $this->assertSame($line->id, $expense->ocr_data['unpriced_lines'][0]['id']);
+    }
+
+    public function test_partial_or_mixed_wbs_allocations_are_not_guessed_for_the_whole_receipt(): void
+    {
+        $receipt = $this->receipt();
+        $receipt->lines()->first()->update(['quantity' => 6, 'unit_price' => 5]);
+        $project = Project::create(['site_id' => $receipt->site_id, 'company_id' => $receipt->company_id, 'project_code' => 'MIXED', 'name' => 'Mixed WBS', 'construction_type' => 'mechanical']);
+        $user = User::factory()->create();
+        $request = PurchaseRequest::create(['site_id' => $receipt->site_id, 'company_id' => $receipt->company_id, 'requested_by_id' => $user->id, 'request_key' => 'mixed', 'request_fingerprint' => str_repeat('a', 64)]);
+        foreach (['W-A', 'W-B'] as $code) {
+            $wbs = WbsItem::create(['site_id' => $receipt->site_id, 'project_code' => $project->project_code, 'wbs_code' => $code, 'name' => $code, 'level' => WbsItem::LEVEL_SUBTASK]);
+            $line = $request->lines()->create(['name' => 'Reducer', 'quantity' => 3, 'unit' => 'EA', 'wbs_item_id' => $wbs->id]);
+            PurchaseReceiptAllocation::create(['purchase_request_line_id' => $line->id, 'material_receipt_line_id' => $receipt->lines()->first()->id, 'quantity' => 3, 'allocated_by_id' => $user->id]);
+            $result = app(MaterialReceiptExpenseConnector::class)->sync($receipt);
+            $this->assertStringContainsString('WBS 귀속 확인 필요', $result['note']);
+            $expense = MobileExpense::firstOrFail();
+            $this->assertNull($expense->project_id);
+            $this->assertNull($expense->wbs_code);
+            $this->assertSame(30.0, (float) $expense->amount);
+        }
+        $this->assertDatabaseCount('mobile_expenses', 1);
     }
 }

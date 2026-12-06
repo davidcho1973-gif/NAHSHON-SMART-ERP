@@ -53,7 +53,7 @@ class MaterialReceiptExpenseConnector
             return ['posted' => true, 'amount' => (float) $existing->amount, 'note' => '이미 승인된 회계 내역이 있어 그대로 둡니다.'];
         }
 
-        $receipt->loadMissing('lines');
+        $receipt->load('lines');
         $priced = $receipt->lines->filter(fn (MaterialReceiptLine $l): bool => $l->amount() !== null);
         $unpriced = $receipt->lines->filter(fn (MaterialReceiptLine $l): bool => $l->amount() === null);
         $warning = $unpriced->isNotEmpty() ? '단가 미확인 '.$unpriced->count().'개 품목이 있습니다. 금액은 확인된 품목의 소계이며 전체 금액이 아닙니다: '.$unpriced->pluck('name')->implode(', ') : null;
@@ -76,12 +76,15 @@ class MaterialReceiptExpenseConnector
         $names = $receipt->lines->pluck('name')->filter()->values();
         $label = $names->isEmpty() ? '자재' : ($names->first().($names->count() > 1 ? ' 외 '.($names->count() - 1).'건' : ''));
         $account = FinanceChartOfAccounts::normalize(self::ACCOUNT, (string) $receipt->vendor);
+        $wbs = app(ReceiptWbsAttribution::class)->resolve($receipt);
 
         $attributes = [
             'company_id' => $receipt->company_id
                 ?? ($receipt->site_id ? Site::query()->whereKey($receipt->site_id)->value('company_id') : null),
             'vendor_id' => $receipt->vendor_id ?: Vendor::matchByName((string) $receipt->vendor),
             'site_id' => $receipt->site_id,
+            'project_id' => $wbs['project_id'],
+            'wbs_code' => $wbs['wbs_code'],
             'payment_type' => 'corporate',
             'category' => $account,
             'accounting_account' => $account,
@@ -92,10 +95,14 @@ class MaterialReceiptExpenseConnector
             'amount' => $amount,
             'expense_date' => $receipt->received_on?->toDateString() ?? now()->toDateString(),
             'ocr_data' => ['source' => 'material-receipt', 'receipt_id' => $receipt->id, 'pricing_complete' => $unpriced->isEmpty(),
-                'unpriced_lines' => $unpriced->map(fn ($line) => ['id' => $line->id, 'name' => $line->name, 'quantity' => (float) $line->quantity])->values()->all(), 'pricing_warning' => $warning],
+                'unpriced_lines' => $unpriced->map(fn ($line) => ['id' => $line->id, 'name' => $line->name, 'quantity' => (float) $line->quantity])->values()->all(), 'pricing_warning' => $warning,
+                'wbs_attribution' => $wbs],
         ];
         if ($warning) {
             $attributes['description'] .= ' · [단가 미확인 '.$unpriced->count().'건 / 확인된 소계]';
+        }
+        if ($wbs['warning']) {
+            $attributes['description'] .= ' · [WBS 귀속 확인 필요]';
         }
 
         if ($existing === null) {
@@ -107,6 +114,6 @@ class MaterialReceiptExpenseConnector
             }
         }
 
-        return ['posted' => true, 'amount' => $amount, 'note' => $warning];
+        return ['posted' => true, 'amount' => $amount, 'note' => implode(' ', array_filter([$warning, $wbs['warning']])) ?: null];
     }
 }
