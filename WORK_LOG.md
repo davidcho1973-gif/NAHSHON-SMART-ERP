@@ -1485,3 +1485,8 @@ User reported generic file/role questions returning the same private-ask notice.
 - WorkFollowup and WorkFollowupEvent now serialize offsets explicitly; dueDate retains the site/explicit offset and runDue binds its cutoff as ISO8601. Legacy timestamp-without-timezone modules are unchanged.
 - Regression runs the original core tests under UTC and checks both UTC and America/New_York database sessions: site-local 23:59:59, exact one-hour next check, event/progress instants, no premature cron selection, and correct selection at the due instant.
 - Validation: before-fix reproduction failed all three selected timezone cases; after-fix 43 core/timezone/command/intake tests passed with 231 assertions. Pint and diff checks passed. No production timestamp rewrite was performed.
+## 2026-12-05 — CI register fixture and archive-label corrections
+- Reproduced three assigned CI failures: missing classification label translation and two BOQ selected-site assertions. UserFactory omits access_scope and the schema defaults it to self; these unassigned admin fixtures had relied on the removed role-wide bypass.
+- Explicitly grant all_sites only to the four SiteIsolation register-filter fixtures, including two empty-list cases that otherwise passed without exercising the selected-site filter. Production authorization/service code is unchanged; restricted, unknown and cross-site scope tests remain enforced.
+- Add English/Spanish translations for the attachment classification details label.
+- Validation: SiteIsolationTest, AppLocaleFollowsChoiceTest, BoqAuthorizationTest and BoqSheetTest: 56 tests / 273 assertions passed in isolated operations PostgreSQL. No production changes.

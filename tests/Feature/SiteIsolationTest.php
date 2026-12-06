@@ -90,6 +90,9 @@ class SiteIsolationTest extends TestCase
     }
 
     // ── 대장(물량·제출물)은 그 현장의 것이다 ──────────────────────────
+    // These tests exercise the selected-site filter for an explicitly authorized all-site
+    // administrator. The database default is self, not an implicit global admin grant.
+    // BoqAuthorizationTest separately verifies restricted and unassigned administrators.
 
     public function test_애리조나_현장에서_조지아_물량이_보이지_않는다(): void
     {
@@ -113,7 +116,7 @@ class SiteIsolationTest extends TestCase
             ]);
         }
 
-        $admin = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $admin = User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
         $this->actingAs($admin);
 
         $names = collect(app(ProjectRegisterService::class)->listBoq(null, 'AZ-01')['rows'])
@@ -136,7 +139,7 @@ class SiteIsolationTest extends TestCase
             'unit' => 'LF', 'qty' => 10, 'unit_price' => 1,
         ]);
 
-        $admin = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $admin = User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
         $res = $this->actingAs($admin)->postJson('/smart-company-api/api_getBoq', ['args' => [], 'siteId' => 'AZ-01']);
 
         $res->assertOk();
@@ -157,7 +160,7 @@ class SiteIsolationTest extends TestCase
             'status' => array_key_first(Submittal::STATUS_OPTIONS),
         ]);
 
-        $admin = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $admin = User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
         $rows = $this->actingAs($admin)
             ->postJson('/smart-company-api/api_getSubmittals', ['args' => [], 'siteId' => 'AZ-01'])
             ->assertOk()->json('rows');
@@ -177,7 +180,7 @@ class SiteIsolationTest extends TestCase
             'unit' => 'LF', 'qty' => 10, 'unit_price' => 1,
         ]);
 
-        $admin = User::factory()->create(['access_role' => 'admin', 'account_status' => 'active']);
+        $admin = User::factory()->create(['access_role' => 'admin', 'access_scope' => 'all_sites', 'account_status' => 'active']);
         $this->actingAs($admin);
 
         $rows = app(ProjectRegisterService::class)->listBoq(null, 'ALL')['rows'];
