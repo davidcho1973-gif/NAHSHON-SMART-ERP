@@ -1,21 +1,28 @@
 <?php
 
+use App\Support\ScheduledQueueWork;
+
 // Discover receipts before foreground housekeeping can delay this scheduler tick.
 // Dispatch only: per-inbox shared unique jobs and SQL leases replace a global
 // five-minute scheduler mutex that could leave every inbox waiting after interruption.
 Schedule::command('receipts:scan-inboxes')->everyMinute();
-// Keep short discovery independent from long AI calls. Remain alive through an empty
-// queue so a scan finishing moments later does not cost another whole scheduler tick.
-Schedule::command('queue:work document-analysis --queue=receipt-inbox-scan --sleep=1 --max-time=55 --tries=3 --timeout=240')
-    ->everyMinute()->name('receipt-inbox-scan-worker')->withoutOverlapping(5)->runInBackground();
-Schedule::command('queue:work document-analysis --queue=receipt-inbox --sleep=1 --max-time=55 --tries=3 --timeout=720')
-    ->everyMinute()->name('receipt-inbox-analysis-worker')->withoutOverlapping(15)->runInBackground();
+// Supervised consumers restart with their instance, without waiting for an old
+// scheduler mutex to expire after deployment. Keep the finite fallback only for
+// deployments that have not provisioned the two dedicated background processes.
+if (! config('receipt-inbox.supervised_workers', false)) {
+    Schedule::command('queue:work document-analysis --queue=receipt-inbox-scan --sleep=1 --max-time=55 --tries=3 --timeout=240')
+        ->everyMinute()->name('receipt-inbox-scan-worker')->withoutOverlapping(5)->runInBackground();
+    Schedule::command('queue:work document-analysis --queue=receipt-inbox --sleep=1 --max-time=55 --tries=3 --timeout=720')
+        ->everyMinute()->name('receipt-inbox-analysis-worker')->withoutOverlapping(15)->runInBackground();
+}
 
 // Chat uploads return after durable storage. Finite workers handle intake/archive and
 // AI independently, so slow analysis cannot block file delivery or other queue families.
 Schedule::command('queue:work document-analysis --queue=chat-files --stop-when-empty --max-time=50 --timeout=600 --tries=3')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'chat-files'))
     ->everyMinute()->name('chat-files-worker')->withoutOverlapping(15)->runInBackground();
 Schedule::command('queue:work document-analysis --queue=chat-analysis --stop-when-empty --max-time=50 --timeout=600 --tries=1')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'chat-analysis'))
     ->everyMinute()->name('chat-analysis-worker')->withoutOverlapping(15)->runInBackground();
 
 // Registration reads configuration only; the explicit feed and its pinned destination
@@ -33,6 +40,7 @@ Artisan::command('mail-ai:refresh-model', function () {
 })->purpose('Verify the latest available flagship GPT for mail analysis without company data');
 Schedule::command('mail-ai:refresh-model')->dailyAt('05:20')->timezone('America/New_York')->withoutOverlapping(10);
 Schedule::command('queue:work document-analysis --queue=mail-intake --stop-when-empty --max-jobs=1 --timeout=600 --tries=1')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'mail-intake'))
     ->everyMinute()->name('mail-intake-one-request')->withoutOverlapping(15)->runInBackground();
 
 use App\Models\SystemHeartbeat;
@@ -176,6 +184,7 @@ Schedule::command('mailboxes:sync')->everyFiveMinutes()->withoutOverlapping(10);
 // Durable dedicated queue: never depend on afterResponse, and never consume legacy default jobs.
 // A dedicated Cloud worker may run the same command continuously; database leases prevent double claims.
 Schedule::command('queue:work meeting-analysis --queue=meetings --stop-when-empty --max-time=50 --tries=2 --timeout=1500')
+    ->when(fn (): bool => ScheduledQueueWork::available('meeting-analysis', 'meetings'))
     ->everyMinute()->withoutOverlapping(35)->runInBackground();
 
 // 지식 창고 안전망 — 새 문서는 분석 직후 자동 수확되지만, 수확이 실패했거나
@@ -186,6 +195,7 @@ Schedule::command('erp:harvest-knowledge')->hourly();
 
 // Durable purchase analysis and notifications survive closing the personal app.
 Schedule::command('queue:work document-analysis --queue=purchase-notifications,purchases,claim-evidence --stop-when-empty --max-time=50 --tries=1 --timeout=600')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'purchase-notifications,purchases,claim-evidence'))
     ->everyMinute()->withoutOverlapping(15)->runInBackground();
 
 // Reuse the existing bounded worker; enabled contracts retain the authorizing manager.
@@ -199,5 +209,6 @@ Schedule::command('assistant:check')->everyFifteenMinutes()->withoutOverlapping(
 Schedule::command('work:follow-up')->everyFiveMinutes()->withoutOverlapping(15)
     ->when(fn (): bool => (bool) config('work_followup.enabled', false));
 Schedule::command('queue:work document-analysis --queue=work-followup --stop-when-empty --max-time=50 --tries=1 --timeout=600')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'work-followup'))
     ->everyMinute()->withoutOverlapping(15)->runInBackground()
     ->when(fn (): bool => (bool) config('work_followup.enabled', false));

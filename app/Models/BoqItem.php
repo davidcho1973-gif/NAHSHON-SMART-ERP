@@ -26,6 +26,8 @@ class BoqItem extends Model
         'seq', 'discipline_code', 'discipline', 'name_kr', 'name_en', 'spec',
         'unit', 'qty', 'qty_basis', 'unit_price', 'amount', 'source', 'note', 'flagged',
         'wbs_activity_id',
+        // 원청 계약 줄 — 여러 BOQ 줄이 한 계약 줄에 매달린다(현장 손익표의 기준 줄)
+        'contract_boq_line_id',
         // 도면 판독으로 들어온 줄이 달고 오는 것들
         'confidence', 'needs_review', 'review_reason', 'source_document_id', 'extracted_by',
     ];
@@ -52,6 +54,12 @@ class BoqItem extends Model
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class);
+    }
+
+    /** 이 견적 줄이 속한 원청 계약 줄 — 입고·설치·청구가 쌓이는 곳. */
+    public function contractLine(): BelongsTo
+    {
+        return $this->belongsTo(ContractBoqLine::class, 'contract_boq_line_id');
     }
 
     /** 이 물량을 뽑아 온 원본 도면 — 대장에서 근거를 바로 열 수 있게. */
