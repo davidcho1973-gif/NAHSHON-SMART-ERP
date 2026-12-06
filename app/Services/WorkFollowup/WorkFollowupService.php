@@ -58,7 +58,7 @@ final class WorkFollowupService
     public function track(User $actor, array $input): WorkFollowup
     {
         $data = Validator::make($input, [
-            'site_id' => 'required|integer', 'source_type' => ['required', Rule::in(['manual', 'chat', 'document_action', 'purchase_request', 'equipment_rental'])],
+            'site_id' => 'required|integer', 'source_type' => ['required', Rule::in(['manual', 'chat', 'document_action', 'purchase_request', 'equipment_rental', ...OperationalFollowupSources::TYPES])],
             'source_id' => 'required|string|max:150', 'title' => 'required|string|max:200', 'next_action' => 'nullable|string|max:2000',
             'workflow_kind' => ['nullable', Rule::in(['general', 'purchase', 'rental'])], 'due_at' => 'nullable|date',
             'assignee_id' => 'nullable|integer', 'is_sample' => 'sometimes|boolean',
@@ -122,7 +122,7 @@ final class WorkFollowupService
             if ($kind === 'confirm_completion') {
                 abort_unless((int) $row->owner_id === $actor->id || (int) $row->assignee_id === $actor->id, 403, '담당자만 완료 증거를 확인할 수 있습니다.');
                 abort_unless(filled($data['evidence_ref'] ?? null), 422, '완료를 확인한 증거를 기록하세요.');
-                abort_if(in_array($row->source_type, ['purchase_request', 'document_action'], true), 422, '연결된 ERP 업무의 입고·완료 기록을 먼저 확정하세요.');
+                abort_if(in_array($row->source_type, ['purchase_request', 'document_action', ...OperationalFollowupSources::TYPES], true), 422, '연결된 ERP 업무의 입고·완료 기록을 먼저 확정하세요.');
                 if ($row->source_type === 'equipment_rental') {
                     $rental = $this->source($actor, $row);
                     abort_unless($rental->returned_at && $rental->status === 'returned', 422, '장비 반환 기록과 실제 회수·임대 종료 증거를 먼저 확인하세요.');
@@ -249,7 +249,7 @@ final class WorkFollowupService
 
     private function syncLocked(WorkFollowup $row, User $actor, CarbonImmutable $at): WorkFollowup
     {
-        if (! in_array($row->source_type, ['purchase_request', 'equipment_rental', 'document_action'], true)) {
+        if (! in_array($row->source_type, ['purchase_request', 'equipment_rental', 'document_action', ...OperationalFollowupSources::TYPES], true)) {
             return $row;
         }
         $source = $this->source($actor, $row);
@@ -280,6 +280,13 @@ final class WorkFollowupService
             $stage = $returned ? 'rental_return_verification' : 'return_tracking';
             $action = $returned ? '장비 반환 기록이 있습니다. 업체 회수·임대 종료 증거를 담당자가 확인하세요.' : ($due ? '장비 사용 종료·반납 준비와 회수 예약을 확인하세요.' : '계약상 반납 기한을 확인하고 추적 기한을 기록하세요.');
             $fingerprint = hash('sha256', json_encode([$source->status, $source->returned_at, $due]));
+        } elseif (in_array($row->source_type, OperationalFollowupSources::TYPES, true)) {
+            $due = empty($source->due_at) ? null : $this->dueDate($source->due_at, Site::findOrFail($row->site_id));
+            $done = $source->complete;
+            $cancelled = $source->cancelled;
+            $stage = $source->stage;
+            $action = $source->next_action;
+            $fingerprint = $source->fingerprint;
         } else {
             $due = $source->due_at;
             $done = $source->status === 'completed' && $source->completed_at !== null;
@@ -332,6 +339,12 @@ final class WorkFollowupService
     private function source(User $actor, WorkFollowup $row): mixed
     {
         abort_unless(ctype_digit((string) $row->source_id), 422, '원본 식별자가 필요합니다.');
+        if (in_array($row->source_type, OperationalFollowupSources::TYPES, true)) {
+            $state = app(OperationalFollowupSources::class)->snapshot($actor, $row->source_type, (int) $row->source_id);
+            abort_unless((int) $state['site_id'] === (int) $row->site_id && (int) $state['company_id'] === (int) $row->company_id, 403);
+
+            return (object) $state;
+        }
         $source = match ($row->source_type) {
             'purchase_request' => app(PurchaseRequestService::class)->visible((int) $row->source_id, $actor),
             'equipment_rental' => EquipmentRental::visibleTo($actor)->with('equipment')->findOrFail($row->source_id),
@@ -416,7 +429,11 @@ final class WorkFollowupService
             'assignee_name' => $row->assignee_id ? User::find($row->assignee_id)?->name : null,
             'status_label' => $labels[$row->status] ?? $row->status, 'due_at' => $row->due_at?->toIso8601String(), 'next_check_at' => $row->next_check_at?->toIso8601String(), 'last_checked_at' => $row->last_checked_at?->toIso8601String(), 'completed_at' => $row->completed_at?->toIso8601String(),
             'source_url' => match ($row->source_type) {
-                'purchase_request' => '/attendance-app/purchase-requests?request='.$row->source_id, 'equipment_rental' => '/?view=equipment', 'chat' => '/attendance-app/messages/'.CommunicationMessage::find($row->source_id)?->communication_room_id.'?message='.$row->source_id, default => null
+                'purchase_request' => '/attendance-app/purchase-requests?request='.$row->source_id, 'equipment_rental' => '/?view=equipment', 'chat' => '/attendance-app/messages/'.CommunicationMessage::find($row->source_id)?->communication_room_id.'?message='.$row->source_id,
+                'material_return' => '/attendance-app/material-stock?site_id='.$row->site_id.'&movement_id='.$row->source_id,
+                'labor_allocation' => '/attendance-app/labor-allocations?site_id='.$row->site_id.'&timesheet_id='.$row->source_id,
+                'receipt_inbox' => '/attendance-app/messages/receipt-inboxes?site_id='.$row->site_id.'&item_id='.$row->source_id,
+                default => null
             },
             'events' => $row->events()->reorder('id', 'desc')->limit(30)->get()->map(fn ($e) => ['id' => $e->id, 'kind' => $e->kind, 'message' => $e->message, 'evidence_ref' => $e->evidence_ref, 'created_at' => $e->created_at?->toIso8601String()])->all(),
         ];

@@ -948,7 +948,9 @@ class WbsService
             $actual = round((float) ($byStatus['actual'] ?? 0), 2);
             $pending = round((float) ($byStatus['pending'] ?? 0), 2);
 
-            return ($planned > 0 || $actual > 0 || $pending > 0)
+            // Credits can be negative and a fully offset ledger can net to zero.
+            // Presence, not a positive balance, distinguishes it from no recorded costs.
+            return ($planned != 0.0 || $byStatus->isNotEmpty())
                 ? ['planned' => $planned, 'actual' => $actual, 'pending' => $pending]
                 : null;
         } catch (\Throwable $e) {
