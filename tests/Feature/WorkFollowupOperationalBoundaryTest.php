@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CommunicationRoom;
 use App\Models\Company;
+use App\Models\Item;
 use App\Models\MaterialReceipt;
 use App\Models\MobileExpense;
 use App\Models\ProcurementItem;
@@ -16,12 +17,14 @@ use App\Models\WbsItem;
 use App\Models\WorkFollowup;
 use App\Services\Finance\ExpenseReviewService;
 use App\Services\Finance\ProcurementExpenseConnector;
+use App\Services\Finance\PurchaseFinanceReconciliation;
 use App\Services\Inventory\MaterialReceiptService;
 use App\Services\WorkFollowup\PurchaseClosureEvidence;
 use App\Services\WorkFollowup\WorkFollowupService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -152,6 +155,58 @@ class WorkFollowupOperationalBoundaryTest extends TestCase
         $this->assertArrayNotHasKey('verified_expense_link', $receipt->fresh()->analysis ?? []);
         $this->actingAsPurchaseUser($this->requester)->getJson('/work-followups/'.$work->id.'/finance-reconciliation')->assertForbidden();
         $this->link($work, $receipt, $expense, $token)->assertForbidden();
+    }
+
+    public function test_payment_preserves_attested_approval_but_reapproval_requires_new_reconciliation(): void
+    {
+        [$work, $receipt, $expense, $procurement] = $this->received();
+        $item = Item::create(['company_id' => $this->site->company_id, 'code' => 'BOUNDARY-REDUCER', 'name' => 'Reducer master', 'unit' => 'EA', 'status' => 'active']);
+        $procurement->update(['item_id' => $item->id]);
+        $this->getJson('/work-followups/'.$work->id.'/finance-reconciliation')->assertOk()
+            ->assertJsonPath('receipts.0.candidates.0.lines.0.name', 'Reducer master')
+            ->assertJsonPath('receipts.0.candidates.0.lines.0.quantity', null)
+            ->assertJsonPath('receipts.0.candidates.0.lines.0.unit', 'EA');
+        $token = $this->getJson('/work-followups/'.$work->id.'/finance-reconciliation')->assertOk()->json('receipts.0.candidates.0.preview_token');
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+        $this->link($work, $receipt, $expense, $token)->assertOk();
+        $sourceLock = $poLock = $expenseLock = null;
+        foreach ($queries as $i => $sql) {
+            if (str_contains($sql, 'procurement_items') && str_contains($sql, 'for update')) {
+                $sourceLock ??= $i;
+            }
+            if (str_contains($sql, 'pg_advisory_xact_lock')) {
+                $poLock ??= $i;
+            }
+            if (str_contains($sql, 'mobile_expenses') && str_contains($sql, 'for update')) {
+                $expenseLock ??= $i;
+            }
+        }
+        $this->assertNotNull($sourceLock);
+        $this->assertNotNull($poLock);
+        $this->assertNotNull($expenseLock);
+        $this->assertTrue($sourceLock < $poLock && $poLock < $expenseLock);
+        $approval = $expense->fresh()->only(['reviewed_by_user_id', 'reviewed_at']);
+        $payer = $this->user(['access_role' => 'admin', 'purchase_buy_enabled' => true]);
+        $this->travel(1)->minutes();
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense, 'paid', $payer)['success']);
+        $this->assertEquals($approval, $expense->fresh()->only(['reviewed_by_user_id', 'reviewed_at']));
+        $this->assertSame($payer->id, $expense->fresh()->paid_by_user_id);
+        $this->assertNotNull($expense->fresh()->paid_at);
+        $paid = $expense->fresh()->only(['paid_by_user_id', 'paid_at']);
+        $this->travel(1)->minutes();
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense, 'paid', $this->buyer)['success']);
+        $this->assertEquals($paid, $expense->fresh()->only(['paid_by_user_id', 'paid_at']));
+        $finance = app(PurchaseFinanceReconciliation::class);
+        $this->assertNotNull($finance->linkedEvidence($receipt->fresh()));
+        $this->travel(1)->minutes();
+        $this->assertTrue(app(ExpenseReviewService::class)->review($expense, 'approved', $this->buyer)['success']);
+        $this->assertNull($finance->linkedEvidence($receipt->fresh()));
+        $this->assertFalse(app(PurchaseClosureEvidence::class)->inspect(PurchaseRequest::findOrFail($work->source_id))['complete']);
+        $token = $this->getJson('/work-followups/'.$work->id.'/finance-reconciliation')->assertOk()->json('receipts.0.candidates.0.preview_token');
+        $this->link($work, $receipt, $expense, $token)->assertOk()->assertJsonPath('row.status', 'completed');
     }
 
     public function test_amount_mismatch_and_foreign_expense_cannot_be_linked(): void

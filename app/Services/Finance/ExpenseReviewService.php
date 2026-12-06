@@ -68,6 +68,10 @@ class ExpenseReviewService
         }
         $expense = $current;
 
+        if ($expense->status === $decision) {
+            return ['success' => true, 'message' => '이미 처리한 결정입니다.', 'status' => $decision];
+        }
+
         if (JobAccess::managed($reviewer) && $reviewer->access_role !== 'super_admin') {
             if (($decision === 'paid' && $expense->status !== 'approved') || ($decision !== 'paid' && ! in_array($expense->status, ['pending', 'submitted'], true))) {
                 return ['success' => false, 'message' => '현재 상태에서는 처리할 수 없습니다. 승인 후 지급하세요.'];
@@ -78,8 +82,9 @@ class ExpenseReviewService
         }
         $expense->update([
             'status' => $decision,
-            'reviewed_by_user_id' => $reviewer->id,
-            'reviewed_at' => now(),
+            // Payment has its own audit stamps; it must not replace the approval evidence.
+            'reviewed_by_user_id' => $decision === 'paid' ? $expense->reviewed_by_user_id : $reviewer->id,
+            'reviewed_at' => $decision === 'paid' ? $expense->reviewed_at : now(),
             'paid_by_user_id' => $decision === 'paid' ? $reviewer->id : $expense->paid_by_user_id,
             'paid_at' => $decision === 'paid' ? now() : $expense->paid_at,
         ]);

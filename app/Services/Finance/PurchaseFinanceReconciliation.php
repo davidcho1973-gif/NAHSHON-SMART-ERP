@@ -56,6 +56,7 @@ final class PurchaseFinanceReconciliation
                 $reason = $this->reason($receipt, $expense, $source, $allocation);
                 $candidates[] = ['id' => $expense->id, 'source_ref' => $expense->source_ref, 'amount' => (float) $expense->amount, 'description' => $expense->description,
                     'status' => $expense->status, 'currency' => $source?->currency, 'project_name' => Project::find($expense->project_id)?->name,
+                    'lines' => $source?->item ? [['name' => $source->item->name, 'quantity' => null, 'unit' => $source->item->unit]] : [],
                     'wbs_code' => $expense->wbs_code, 'reviewed_by' => User::find($expense->reviewed_by_user_id)?->name,
                     'reviewed_at' => $expense->reviewed_at?->toIso8601String(), 'preview_token' => $reason ? null : $this->token($receipt, $expense, $source, $allocation),
                     'eligible' => $reason === null, 'reason' => $reason];
@@ -82,11 +83,14 @@ final class PurchaseFinanceReconciliation
         DB::transaction(function () use ($actor, $request, $receiptId, $expenseId, $token, $note): void {
             PurchaseRequest::whereKey($request->id)->lockForUpdate()->firstOrFail();
             $receipt = MaterialReceipt::whereKey($receiptId)->lockForUpdate()->firstOrFail();
+            // Lock the canonical source before its PO/expense, matching source writers.
+            $reference = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)->whereKey($expenseId)->value('source_ref');
+            $source = preg_match('/^procurement:(\d+)$/', (string) $reference, $m) ? ProcurementItem::whereKey($m[1])->lockForUpdate()->first() : null;
             app(MaterialCostSources::class)->lock($receipt);
             $expense = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)->whereKey($expenseId)->lockForUpdate()->firstOrFail();
             $receipt->load('lines');
             $allocation = app(ReceiptWbsAttribution::class)->resolve($receipt);
-            $source = preg_match('/^procurement:(\d+)$/', (string) $expense->source_ref, $m) ? ProcurementItem::whereKey($m[1])->lockForUpdate()->first() : null;
+            abort_unless($expense->source_ref === $reference, 409, '경비 출처가 변경되었습니다. 다시 대조하세요.');
             $reason = $this->reason($receipt, $expense, $source, $allocation);
             abort_if($reason, 422, $reason ?? '대조 근거를 확인하세요.');
             if ((int) data_get($receipt->analysis, 'verified_expense_link.expense_id') === $expense->id && $this->linkedEvidence($receipt)) {
@@ -170,12 +174,12 @@ final class PurchaseFinanceReconciliation
 
     private function expenseKey(MobileExpense $e): string
     {
-        return hash('sha256', json_encode($e->only(['id', 'source_ref', 'site_id', 'company_id', 'vendor_id', 'amount', 'project_id', 'wbs_code', 'accounting_account'])));
+        return hash('sha256', json_encode($e->only(['id', 'source_ref', 'site_id', 'company_id', 'vendor_id', 'amount', 'project_id', 'wbs_code', 'accounting_account', 'reviewed_by_user_id', 'reviewed_at'])));
     }
 
     private function sourceKey(ProcurementItem $s): string
     {
-        return hash('sha256', json_encode($s->only(['id', 'site_id', 'vendor_id', 'po_no', 'amount', 'currency', 'project_code', 'wbs_code', 'status'])));
+        return hash('sha256', json_encode($s->only(['id', 'site_id', 'vendor_id', 'po_no', 'amount', 'currency', 'project_code', 'wbs_code', 'status', 'item_id', 'wbs_item_id'])));
     }
 
     private function token(MaterialReceipt $r, MobileExpense $e, ProcurementItem $s, array $allocation): string
