@@ -1,0 +1,49 @@
+<?php
+
+namespace App\Services\WorkFollowup;
+
+use App\Models\MobileExpense;
+use App\Models\PurchaseRequest;
+use App\Services\Finance\ReceiptWbsAttribution;
+
+/** Receiving is one milestone. Closure also needs process attribution and reviewed finance. */
+final class PurchaseClosureEvidence
+{
+    public function inspect(PurchaseRequest $request): array
+    {
+        $request->loadMissing('lines.allocations.receiptLine.receipt');
+        $receipts = $request->lines->flatMap(fn ($line) => $line->allocations)
+            ->map(fn ($a) => $a->receiptLine?->receipt)->filter(fn ($r) => $r?->isConfirmed())->unique('id');
+        $mapped = $request->lines->isNotEmpty() && $request->lines->every(fn ($l) => $l->wbs_item_id !== null);
+        $priced = $receipts->isNotEmpty();
+        $reviewed = $receipts->isNotEmpty();
+        $evidence = [];
+        foreach ($receipts as $receipt) {
+            $receipt->loadMissing('lines');
+            $allocation = app(ReceiptWbsAttribution::class)->resolve($receipt);
+            $expense = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)
+                ->where('source_ref', 'material-receipt:'.$receipt->id)->first();
+            $mappingMatches = $allocation['complete'] && $expense
+                && (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code'];
+            $mapped = $mapped && $mappingMatches;
+            $amount = $receipt->lines->sum(fn ($line) => $line->amount() ?? 0);
+            $pricingMatches = $expense && data_get($expense->ocr_data, 'pricing_complete') === true
+                && $receipt->lines->every(fn ($line) => $line->amount() !== null)
+                && abs((float) $expense->amount - $amount) < 0.01;
+            $priced = $priced && $pricingMatches;
+            $reviewed = $reviewed && $expense && in_array($expense->status, ['approved', 'paid'], true)
+                && $expense->reviewed_by_user_id && $expense->reviewed_at;
+            $evidence[] = [$receipt->id, $allocation, $expense?->only(['id', 'status', 'amount', 'project_id', 'wbs_code', 'reviewed_by_user_id', 'reviewed_at']), $pricingMatches];
+        }
+        $stage = ! $mapped ? 'allocation_required' : (! $priced ? 'finance_reconciliation' : (! $reviewed ? 'finance_review' : 'completed'));
+        $action = match ($stage) {
+            'allocation_required' => '입고는 확인했습니다. 품목별 사용 공정과 재무 원가 귀속을 연결·대조하세요.',
+            'finance_reconciliation' => '입고는 확인했습니다. 누락 단가·통화·경비 연결·금액 차이를 재무 담당자가 대조하세요.',
+            'finance_review' => '입고와 공정 귀속은 연결됐습니다. 재무 담당자가 비용 초안을 확인·확정해야 전체 업무가 종료됩니다.',
+            default => '입고 수량·사용 공정·재무 확정 기록을 모두 대조했습니다.',
+        };
+
+        return ['complete' => $stage === 'completed', 'stage' => $stage, 'action' => $action,
+            'fingerprint' => hash('sha256', json_encode([$request->lines->pluck('wbs_item_id'), $evidence]))];
+    }
+}

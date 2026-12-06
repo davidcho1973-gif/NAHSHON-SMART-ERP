@@ -61,3 +61,13 @@ test('only a responsible person can explicitly confirm eligible work after a cla
   assert.doesNotMatch(UI.cardHtml({...row,status:'waiting'}),/option value="confirm_completion"/);
   delete sandbox.workFollowupConfig;
 });
+
+
+test('material quantities stay per product and receipt costs are not presented as installed progress', () => {
+  const html = UI.materialsHtml({available:true,groups:[{label:'<img src=x>',lines:[{request_id:2,form_number:'PR-000002',name:'리듀서',requested:10,ordered:10,received:6,remaining:4,unit:'개',receipts:[{receipt_id:1,quantity:6,known_line_amount:30,currency:null,finance_status:'pending'}]}]}]});
+  assert.ok(html.includes('요청 10 / 발주 10 / 입고 6 / 미확보 4 개'));
+  assert.ok(html.includes('재무 검토 대기'));
+  assert.ok(html.includes('통화 확인 필요'));
+  assert.ok(html.includes('입고 수량은 시공 완료율이 아닙니다'));
+  assert.ok(!html.includes('<img'));
+});

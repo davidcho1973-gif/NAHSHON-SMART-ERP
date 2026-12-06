@@ -44,7 +44,12 @@
     if (!steps.length) return '<p class="wf-error">샘플 실행 결과가 없습니다. 완료 여부를 확인할 수 없습니다.</p>';
     return (result.summary?'<p class="wf-demo-notice">'+esc(typeof result.summary==='string'?result.summary:JSON.stringify(result.summary))+'</p>':'')+'<p class="wf-demo-notice">샘플 자료 · 시뮬레이션 시간으로 실제 추적 엔진을 실행한 결과입니다.</p><ol class="wf-demo-steps">'+steps.map((step,i)=>'<li class="wf-demo-step"><span class="wf-step-number">'+(i+1)+'</span><div><h3>'+esc(({purchase:'구매',rental:'장비 반납'})[step.scenario] || step.scenario || step.title || '샘플')+' · '+esc(step.label || step.stage || step.action || '확인')+'</h3>'+badge(step)+'<p>'+esc(step.next_action || step.message || (terminal(step)?'추적 종료':'다음 행동 미확인'))+'</p>'+(!terminal(step)?'<small>다음 확인 · '+esc(date(step.next_check_at))+'</small>':'')+(step.evidence_ref?'<p class="wf-muted">근거: '+esc(typeof step.evidence_ref==='string'?step.evidence_ref:JSON.stringify(step.evidence_ref))+'</p>':'')+'</div></li>').join('')+'</ol>'+(result.ai_results?'<details><summary>AI가 읽은 샘플 내용</summary><pre class="wf-ai-result">'+esc(JSON.stringify(result.ai_results,null,2))+'</pre></details>':'');
   }
-  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml};
+  function materialsHtml(data) {
+    if(!data?.available)return '';
+    const finance={pending:'재무 검토 대기',approved:'재무 확정',paid:'지급 기록 확인',rejected:'재무 반려',reconciliation_required:'재무 연결·금액 대조 필요'};
+    return '<h2>공정별 자재 · 입고 · 재무 연결</h2><p class="wf-muted">같은 구매·입고 원장을 읽습니다. 입고 수량은 시공 완료율이 아닙니다. 단가 소계는 세금·운송비를 포함한 최종 결제 금액과 다를 수 있습니다.</p>'+(data.has_more?'<p class="wf-error">표시 한도를 넘어 일부 구매요청만 보입니다. 전체 합계로 사용하지 마세요.</p>':'')+(data.groups?.length?data.groups.map(group=>'<details><summary>'+esc(group.label)+' · '+esc(group.lines.length)+'품목</summary>'+group.lines.map(line=>'<div class="wf-next"><strong>'+esc(line.name)+'</strong><p>'+esc(line.form_number)+' · 요청 '+esc(line.requested ?? '미정')+' / 발주 '+esc(line.ordered)+' / 입고 '+esc(line.received)+' / 미확보 '+esc(line.remaining ?? '미정')+' '+esc(line.unit || '단위 미정')+'</p>'+(line.receipts || []).map(r=>'<p class="wf-muted">입고 #'+esc(r.receipt_id)+' · '+esc(r.quantity)+' '+esc(line.unit || '')+' · 단가 소계 '+(r.known_line_amount==null?'미확인':esc(r.known_line_amount)+' '+esc(r.currency || '(통화 확인 필요)'))+' · '+esc(finance[r.finance_status] || '재무 확인 필요')+'</p>').join('')+'<a href="/attendance-app/purchase-requests?request='+encodeURIComponent(line.request_id)+'">구매요청·입고 근거 보기</a></div>').join('')+'</details>').join(''):'<p class="wf-muted">연결할 구매요청이 없습니다.</p>');
+  }
+  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml,materialsHtml};
   if (typeof module !== 'undefined' && module.exports) module.exports=apiExports;
   if (!root.document) return;
   root.WorkFollowupUI=apiExports;
@@ -89,7 +94,7 @@
       const selected=result.site_id || site || sites[0]?.id;
       if(sites.some(item=>String(item.id)===String(selected)))$('wf-site').value=String(selected);
       $('wf-site').disabled=Boolean(config.roomId);
-      rows=Array.isArray(result.rows)?result.rows:[];room=result.room || null;render();renderRoom();message('wf-message',result.has_more?'일부 업무만 표시됩니다. 현장별로 확인하세요.':'');
+      rows=Array.isArray(result.rows)?result.rows:[];room=result.room || null;render();renderRoom();$('wf-materials').innerHTML=materialsHtml(result.materials);$('wf-materials').hidden=!result.materials?.available;message('wf-message',result.has_more?'일부 업무만 표시됩니다. 현장별로 확인하세요.':'');
     }catch(error){message('wf-message',error.message,true);}finally{loading=false;$('wf-refresh').disabled=false;}
   }
   $('wf-refresh').onclick=load;$('wf-site').onchange=()=>{config.siteId=$('wf-site').value;load();};$('wf-filter').onchange=render;

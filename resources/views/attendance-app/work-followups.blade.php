@@ -28,6 +28,7 @@
             <label><span class="wf-sr-only">업무 상태</span><select id="wf-filter"><option value="active">미완료</option><option value="attention">확인·결정 필요</option><option value="completed">완료·취소</option><option value="all">전체</option></select></label>
         </div>
         <div id="wf-list" aria-live="polite"></div>
+        <section class="field-card" id="wf-materials" aria-label="공정별 자재 연결" hidden></section>
         <details class="field-card wf-create">
             <summary>추적할 업무 직접 등록</summary>
             <p class="wf-muted">이미 있는 구매요청·장비 대여 기록을 연결하거나 별도 업무를 등록합니다.</p>

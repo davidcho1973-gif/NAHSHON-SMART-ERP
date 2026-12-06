@@ -262,9 +262,14 @@ final class WorkFollowupService
             $action = match ($stage) {
                 'awaiting_response' => '구매 담당자의 접수와 처리 예정 시각을 확인하세요.', 'awaiting_order' => '정확한 제품과 수량 확정·주문 진행을 확인하세요.', 'awaiting_delivery' => '배송 예정일과 실제 입고 수량·규격을 확인하세요.', 'remaining_items' => '미주문·미입고 잔량의 처리 일정을 확인하세요.', default => '구매 담당자와 미해결 사유 및 다음 행동을 확인하세요.'
             };
-            $done = $status === 'received';
+            $closure = app(PurchaseClosureEvidence::class)->inspect($source);
+            $done = $status === 'received' && $closure['complete'];
+            if ($status === 'received' && ! $done) {
+                $stage = $closure['stage'];
+                $action = $closure['action'];
+            }
             $cancelled = $status === 'cancelled';
-            $fingerprint = hash('sha256', json_encode([$status, $source->version, $source->eta, $source->need_by]));
+            $fingerprint = hash('sha256', json_encode([$status, $source->version, $source->eta, $source->need_by, $closure['fingerprint']]));
         } elseif ($row->source_type === 'equipment_rental') {
             $due = $source->equipment?->rent_end ? $this->dueDate($source->equipment->rent_end->toDateString(), Site::findOrFail($row->site_id)) : null;
             // Assignment return is not proof that the vendor stopped billing the rental.
@@ -289,7 +294,7 @@ final class WorkFollowupService
         if ($done || $cancelled) {
             $this->finish($row, $done ? 'completed' : 'cancelled', $done ? '연결된 ERP 원장의 완료 증거를 확인했습니다.' : '연결된 ERP 원장의 취소를 확인했습니다.', $at);
         } else {
-            $row->fill(['status' => $stage === 'rental_return_verification' ? 'verification' : 'waiting', 'stage' => $stage, 'next_action' => $action, 'last_progress_at' => $at, 'next_check_at' => $at->addHours(4), 'reminder_count' => 0, 'escalation_level' => 0]);
+            $row->fill(['status' => in_array($stage, ['rental_return_verification', 'allocation_required', 'finance_reconciliation', 'finance_review'], true) ? 'verification' : 'waiting', 'stage' => $stage, 'next_action' => $action, 'last_progress_at' => $at, 'next_check_at' => $at->addHours(4), 'reminder_count' => 0, 'escalation_level' => 0]);
             $row->due_at = $due;
             $this->boundNextCheck($row, $at);
             $row->save();

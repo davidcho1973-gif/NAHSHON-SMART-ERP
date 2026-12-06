@@ -9,6 +9,7 @@ use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\CommunicationService;
 use App\Services\WorkFollowup\WorkFollowupService;
+use App\Services\WorkFollowup\WorkMaterialSummary;
 use App\Support\AiInformationAccess;
 use App\Support\PersonalAppAccess;
 use Illuminate\Http\Request;
@@ -77,6 +78,7 @@ class WorkFollowupController extends Controller
         }
 
         return response()->json(['rows' => $siteId ? $service->listFor($actor, $siteId) : [],
+            'materials' => $siteId ? app(WorkMaterialSummary::class)->forSite($actor, $siteId) : null,
             'site_id' => $siteId, 'sites' => $sites->map(fn ($s) => ['id' => $s->id, 'name' => $s->name])->values(), 'room' => $roomData])->header('Cache-Control', 'private, no-store');
     }
 
