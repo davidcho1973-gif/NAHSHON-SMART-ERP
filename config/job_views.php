@@ -27,6 +27,7 @@ return [
     'housing' => 'office',
     'finance' => 'finance',
     'billing-admin' => 'contracts',
+    'site-cost' => 'contracts',
     'document-hub' => 'documents',
     'docs' => 'documents',
     'email-ai' => 'documents',

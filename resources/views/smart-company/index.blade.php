@@ -54,6 +54,7 @@
     <script src="{{ asset('js/admin-org.js') }}?v={{ filemtime(public_path('js/admin-org.js')) }}" defer></script>
     <script src="{{ asset('js/admin-messenger.js') }}?v={{ filemtime(public_path('js/admin-messenger.js')) }}" defer></script>
     <script src="{{ asset('js/admin-dailyreport.js') }}?v={{ filemtime(public_path('js/admin-dailyreport.js')) }}" defer></script>
+    <script src="{{ asset('js/admin-sitecost.js') }}?v={{ filemtime(public_path('js/admin-sitecost.js')) }}" defer></script>
     <script src="{{ asset('js/admin-equipment-checks.js') }}?v={{ filemtime(public_path('js/admin-equipment-checks.js')) }}" defer></script>
     <script src="{{ asset('js/admin-correspondence.js') }}?v={{ filemtime(public_path('js/admin-correspondence.js')) }}" defer></script>
     <script src="{{ asset('js/smart-language.js') }}?v={{ substr(hash_file('sha256', public_path('js/smart-language.js')), 0, 16) }}" defer></script>
@@ -280,6 +281,9 @@
               </li>
               <li class="nav-item" data-view="billing-admin" id="nav-billing-admin">
                 <i class="ph ph-hand-coins"></i><span>기성 청구 · 수금</span>
+              </li>
+              <li class="nav-item" data-view="site-cost" id="nav-site-cost">
+                <i class="ph ph-scales"></i><span>현장 손익</span>
               </li>
             </ul>
           </div>
