@@ -72,7 +72,7 @@
       }).join(''):'<p class="wf-muted">같은 입고와 대조할 기존 경비 후보가 없습니다. 제품·수량·금액이 일치하지 않으면 연결하지 마세요.</p>')+'</fieldset><label>확인 근거<textarea name="note" minlength="8" maxlength="2000" required placeholder="대조한 송장·제품·수량·금액·공정을 기록하세요."></textarea></label><label class="wf-finance-attest"><input type="checkbox" name="confirmed" required>원문에서 입고와 경비가 동일 거래이며 모두 USD임을 확인했습니다.</label><button type="submit" disabled>기존 승인 경비와 입고를 대조해 연결</button><p class="wf-finance-message" role="status"></p></form>';
     }).join('');
   }
-  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml,materialsHtml,financeHtml,financePayload};
+  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml,materialsHtml,financeHtml,financePayload,operationalChecksHtml};
   if (typeof module !== 'undefined' && module.exports) module.exports=apiExports;
   if (!root.document) return;
   root.WorkFollowupUI=apiExports;
@@ -125,9 +125,14 @@
     } catch(error){host.textContent=error.message;}
     finally {button.disabled=false;}
   }
+  function operationalChecksHtml(checks) {
+    const names={material_return:'자재 반품·정산',labor_allocation:'공정별 인건비',receipt_inbox:'영수증 접수·재무',receipt_inbox_health:'OneDrive 접수 연결'};
+    const entries=Object.entries(checks || {}).filter(([key])=>names[key]);
+    return entries.length?'<details><summary>연결 업무 점검 상태</summary>'+entries.map(([key,check])=>'<p class="'+(Number(check.failed)>0?'wf-error':'wf-muted')+'">'+esc(names[key])+' · '+esc(date(check.at))+' · 확인 '+esc(check.visited || 0)+'건'+(Number(check.failed)>0?' · 확인 필요 '+esc(check.failed)+'건':'')+(check.message?' · '+esc(check.message):'')+'</p>').join('')+'</details>':'';
+  }
   function renderRoom() {
     const host=$('wf-room');host.hidden=!room;if(!room)return;
-    host.innerHTML='<div class="wf-toolbar"><h2>'+esc(room.name || '이 대화방')+'</h2><span class="wf-badge">'+(room.enabled?'자동 추적 켜짐':'자동 추적 꺼짐')+'</span></div><p class="wf-muted">이 방의 구매요청과 활성화 이후 새 대화·문서의 후속 업무를 확인합니다. 전량 입고 후에도 공정 귀속·재무 확인까지 추적합니다. 이전 대화 전체를 소급 처리하지 않습니다.</p>'+(Number(room.failure_count ?? room.failures)>0?'<p class="wf-error">처리 실패 '+esc(room.failure_count ?? room.failures)+'건 · 확인이 필요합니다.</p>':'')+(room.last_error?'<p class="wf-error">'+esc(room.last_error)+'</p>':'')+(room.can_manage?'<button type="button" id="wf-room-toggle">'+(room.enabled?'이 방 자동 추적 끄기':'이 방 자동 추적 켜기')+'</button>':'');
+    host.innerHTML='<div class="wf-toolbar"><h2>'+esc(room.name || '이 대화방')+'</h2><span class="wf-badge">'+(room.enabled?'자동 추적 켜짐':'자동 추적 꺼짐')+'</span></div><p class="wf-muted">이 방의 구매요청과 활성화 이후 새 대화·문서의 후속 업무를 확인합니다. 전량 입고 후에도 공정 귀속·재무 확인까지 추적하며, 접근 가능한 현장의 반품 정산·인건비 미배분·영수증 확인도 점검합니다. 이전 대화 전체를 소급 처리하지 않습니다.</p>'+(Number(room.failure_count ?? room.failures)>0?'<p class="wf-error">처리 실패 '+esc(room.failure_count ?? room.failures)+'건 · 확인이 필요합니다.</p>':'')+(room.last_error?'<p class="wf-error">'+esc(room.last_error)+'</p>':'')+operationalChecksHtml(room.operational_checks)+(room.can_manage?'<button type="button" id="wf-room-toggle">'+(room.enabled?'이 방 자동 추적 끄기':'이 방 자동 추적 켜기')+'</button>':'');
     const button=$('wf-room-toggle');if(button)button.onclick=async()=>{button.disabled=true;try{await api('/rooms/'+encodeURIComponent(room.id),{enabled:!room.enabled});await load();message('wf-message','대화방 자동 추적 설정을 반영했습니다.');}catch(error){message('wf-message',error.message,true);button.disabled=false;}};
   }
   async function load() {

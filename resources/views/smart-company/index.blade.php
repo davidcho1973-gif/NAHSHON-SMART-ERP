@@ -550,6 +550,7 @@
       opsPhotoUrl: @json(route('ops.photo')),
     };
   </script>
+  <script src="{{ asset('js/wbs-cost-summary.js') }}?v={{ substr(hash_file('sha256', public_path('js/wbs-cost-summary.js')), 0, 16) }}"></script>
   <script src="{{ asset('js/erp-app.js') }}?v={{ substr(hash_file('sha256', public_path('js/erp-app.js')), 0, 16) }}"></script>
 
   <!-- Document Modal UI -->

@@ -75,6 +75,7 @@ class WorkFollowupController extends Controller
             abort_unless((int) $siteId === (int) $room->site_id, 422);
             $roomData = ['id' => $room->id, 'name' => $room->name, 'enabled' => (bool) data_get($room->payload, 'work_followup_enabled', false),
                 'started_at' => data_get($room->payload, 'work_followup_started_at'), 'can_manage' => $this->canManageRoom($actor, $room),
+                'operational_checks' => $this->canManageRoom($actor, $room) ? data_get($room->payload, 'operational_followup_checks', []) : [],
                 'failures' => AiJob::where('kind', 'work_followup')->where('params->room_id', $room->id)->where('status', 'failed')->count()];
         }
 

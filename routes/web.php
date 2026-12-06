@@ -84,10 +84,12 @@ use App\Http\Controllers\FieldClaimController;
 use App\Http\Controllers\JobApprovalController;
 use App\Http\Controllers\JobWorkspaceController;
 use App\Http\Controllers\MailIntakeController;
+use App\Http\Controllers\MaterialStockController;
 use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
 use App\Http\Controllers\SiteWorkspaceController;
+use App\Http\Controllers\WbsTimeAllocationController;
 use App\Http\Controllers\WorkFollowupController;
 use App\Http\Middleware\RequireActiveAccount;
 use App\Http\Middleware\RequireCadAiActor;
@@ -145,6 +147,21 @@ Route::middleware('auth')->prefix('field-claims')->group(function (): void {
 });
 
 Route::middleware('auth')->group(function (): void {
+    Route::get('/attendance-app/labor-allocations', [WbsTimeAllocationController::class, 'page'])->name('attendance-app.labor-allocations');
+    Route::prefix('labor-allocations')->controller(WbsTimeAllocationController::class)->middleware('throttle:60,1,labor-allocations')->group(function (): void {
+        Route::get('/', 'index');
+        Route::post('/{timesheet}/draft', 'draft')->whereNumber('timesheet');
+        Route::post('/{allocation}/approve', 'approve')->whereNumber('allocation');
+    });
+    Route::get('/attendance-app/material-stock', [MaterialStockController::class, 'page'])->name('attendance-app.material-stock');
+    Route::prefix('material-stock')->controller(MaterialStockController::class)->middleware('throttle:60,1,material-stock')->group(function (): void {
+        Route::get('/', 'index');
+        Route::post('/movements', 'store');
+        Route::post('/movements/{id}/credits', 'credit')->whereNumber('id');
+        Route::post('/credits/{id}/cancel', 'cancel')->whereNumber('id');
+        Route::post('/credits/{id}/review', 'review')->whereNumber('id');
+        Route::get('/credits/{id}/evidence', 'evidence')->whereNumber('id');
+    });
     Route::get('/attendance-app/work-followups', [WorkFollowupController::class, 'page'])->name('attendance-app.work-followups');
     Route::prefix('work-followups')->controller(WorkFollowupController::class)->middleware('throttle:60,1,work-followups')->group(function (): void {
         Route::get('/', 'index');
@@ -595,6 +612,14 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/attendance-app/sites/{site}', SiteWorkspaceController::class)->name('site-workspaces.show');
         Route::get('/attendance-app/sites/{site}/ai', ChatPersonalAssistantController::class)->name('communication.assistant.site');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
+        // Company receipt inboxes use only explicitly mapped shared folders and public site rooms.
+        Route::get('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'index'])->name('receipt-inboxes.index');
+        Route::get('/attendance-app/messages/receipt-inboxes/folders', [\App\Http\Controllers\ReceiptInboxController::class, 'folders'])->middleware('throttle:30,1')->name('receipt-inboxes.folders');
+        Route::post('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'store'])->middleware('throttle:10,1')->name('receipt-inboxes.store');
+        Route::post('/attendance-app/messages/receipt-inboxes/{inbox}', [\App\Http\Controllers\ReceiptInboxController::class, 'update'])->middleware('throttle:10,1')->name('receipt-inboxes.update');
+        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/retry', [\App\Http\Controllers\ReceiptInboxController::class, 'retry'])->middleware('throttle:10,1')->name('receipt-inboxes.retry');
+        Route::post('/attendance-app/messages/receipt-inbox-items/{item}/dismiss', [\App\Http\Controllers\ReceiptInboxController::class, 'dismiss'])->middleware('throttle:10,1')->name('receipt-inboxes.dismiss');
+        Route::get('/attendance-app/messages/receipt-inbox-items/{item}/original', [\App\Http\Controllers\ReceiptInboxController::class, 'original'])->name('receipt-inboxes.original');
         Route::get('/attendance-app/messages/drive', [ChatDriveController::class, 'index'])->name('communication.drive');
         Route::get('/attendance-app/messages/drive/folders', [ChatDriveController::class, 'folders'])->middleware('throttle:30,1')->name('communication.drive.folders');
         Route::post('/attendance-app/messages/drive', [ChatDriveController::class, 'store'])->middleware('throttle:10,1')->name('communication.drive.store');

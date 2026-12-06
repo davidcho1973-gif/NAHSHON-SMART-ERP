@@ -11,6 +11,7 @@
 <body class="field-app field-messages chat-messenger">
     <main class="drive-panel chat-card">
         <a href="{{ route('communication.index') }}">‹ {{ __('메신저') }}</a>
+        <p><a href="{{ route('receipt-inboxes.index') }}">{{ __('OneDrive 영수증 자동 접수 설정') }}</a></p>
         <h1>{{ __('OneDrive 보관') }}</h1>
         <p>{{ __('선택한 공용 폴더에 회사·현장 채팅의 새 첨부파일을 자동 보관합니다.') }}</p>
         <p>{{ __('개인 AI·1:1·비공개 그룹의 파일은 공용 폴더로 보내지 않습니다.') }}</p>

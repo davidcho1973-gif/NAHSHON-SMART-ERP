@@ -16,6 +16,15 @@
             @if(in_array('receiving', $workFeatures, true) && \App\Support\MaterialReceiptAccess::canManage($user))
                 <button type="button" data-work-screen="receiving"><b>배송송장 · 입고</b><small>주문 수량과 실물 확인</small></button>
             @endif
+            @if($room->site_id && \App\Support\MaterialReceiptAccess::canView($user))
+                <button type="button" data-work-screen="stock"><b>자재 사용 · 이동 · 반품</b><small>입고 원본부터 수량과 비용 대조</small></button>
+            @endif
+            @if($room->site_id && app(\App\Services\Wbs\WbsTimeAllocationService::class)->canAccess($user))
+                <button type="button" data-work-screen="labor"><b>공정별 인건비</b><small>승인 근태 · 급여 근거로 배분</small></button>
+            @endif
+            @if($room->site_id && \App\Support\AccessPolicy::canManageSystem($user))
+                <button type="button" data-work-screen="receipt-inbox"><b>OneDrive 영수증 접수</b><small>공용 폴더 · AI 분석 · 경비 초안</small></button>
+            @endif
             @if(in_array('report', $workFeatures, true))<button type="button" data-work-screen="report"><b>작업사진 · 오늘 보고</b><small>내 소속 현장에 기록 · 공정 반영</small></button>@endif
             @if(in_array('docs', $workFeatures, true))<button type="button" data-work-screen="docs"><b>도면 · 승인자료</b><small>권한에 맞는 자료 조회</small></button>@endif
         </div>
@@ -33,6 +42,9 @@
 @php
 $chatWorkConfig = [
     'receipt' => ['title' => '영수증 · 내 정산', 'url' => route('expense-app.index', [], false), 'context' => '본인과 정산 권한자용입니다. 이 대화방에는 사진과 금액을 게시하지 않습니다.'],
+    'stock' => ['title' => '자재 사용 · 이동 · 반품', 'url' => '/attendance-app/material-stock'.'?site_id='.$room->site_id, 'context' => '확정 입고를 기준으로 실제 수량을 기록하고, 반품 금액은 공급사 증빙으로 확인합니다.'],
+    'labor' => ['title' => '공정별 인건비', 'url' => '/attendance-app/labor-allocations'.'?site_id='.$room->site_id, 'context' => '승인 근태와 확정 급여를 배분합니다. 금액은 급여 권한자만 볼 수 있습니다.'],
+    'receipt-inbox' => ['title' => 'OneDrive 영수증 접수', 'url' => '/attendance-app/messages/receipt-inboxes', 'context' => '영수증 폴더와 현장을 연결합니다. 자동 등록된 초안은 담당자가 확인해 확정합니다.'],
     'receiving' => ['title' => '배송송장 · 입고', 'url' => route('attendance-app.material-receipts', ['site_id' => $room->site_id], false), 'context' => '입고 현장과 주문을 확인하고 수량을 확정하세요.'],
     'report' => ['title' => '작업사진 · 오늘 보고', 'url' => route('attendance-app.ops-room', [], false), 'context' => '내 소속 현장 기준입니다. 현재 대화방 현장과 일치하는지 확인하세요.'],
     'docs' => ['title' => '도면 · 승인자료', 'url' => route('attendance-app.docs', [], false), 'context' => '자료 열람 권한을 유지합니다. 도면의 개정번호와 승인 상태를 확인하세요.'],
