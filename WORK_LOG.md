@@ -3,6 +3,12 @@
 - Change: `boq_items.contract_boq_line_id`; `SiteCostLedger` gives (a) BOQ→contract-line links with name-similarity candidates (suggested, never auto-linked; same-site receivable contracts only) and (b) a per-contract-line report computed live from the ledgers: contract / earned / billed (claim evidence ledger), our estimate (sum of linked BOQ), actual material (receipt-backed `stored` records × invoice unit price, rejected excluded, one count per invoice line, unpriced lines flagged), actual labor (approved current WBS allocations split by linked BOQ amount per activity; unbacked labor reported as unassigned, hidden without payroll money permission). New «현장 손익» screen (`admin-sitecost.js`) with report and linking tabs; endpoints registered in `job_endpoints`.
 - Locked by `SiteCostLedgerTest`.
 
+## COWORK (Claude) — 2026-12-06 Offboarding asks for held equipment and vehicles back
+- Root cause: the offboarding cascade revoked "keys" (account, badge QR, devices, rooms, push) but left the person's open equipment and vehicle rentals untouched, so the ledger kept showing a former employee holding company assets and nobody was asked to recover them.
+- Change: when an employee becomes terminated/inactive and still has open equipment or vehicle rentals, raise one `offboarding_asset_recovery` alert listing them, and, when the acting user can see the site, open a rental work follow-up per equipment rental. Assets are never auto-returned: changing the ledger before the item is physically back would falsify location and cut rental cost early. The follow-up only closes on a real return record (existing `equipment_rental` rule).
+- Locked by `OffboardingAssetRecoveryTest` (one alert listing equipment+vehicle, no auto return, idempotent on repeat; follow-up opened for an authorized actor; no alert when nothing is held).
+- Correction to the 2026-12-05 integration plan: "equipment check fail → stop use + safety" is already implemented (`EquipmentChecklistService` blocks on critical failure, sets needs-inspection, removes from assignment and raises a SAFE alert).
+
 ## COWORK (Claude) — 2026-12-06 Automatic daily report send: hold missing reports, active sites only
 - Found during a read-only walkthrough of all 40 ERP menus on live erp.nahshonmep.com (no buttons pressed): 151 of the 362 unresolved critical alerts were "작업계획서/마감보고서 자동 발송 실패" whose only reason was "보고서가 아직 없습니다", including today's Sunday and sites no longer in operation.
 - Root cause: automatic send already treats "plan not submitted" and "closing not done" as a hold, but a missing report record and an empty plan returned a plain failure, so the scheduler raised a critical alert per day per kind. Unsubmitted reports are already covered by the separate "오늘 보고 미제출" reminder, so this was a second, louder alert for the same fact. In addition, a common (site-less) recipient made every site a target regardless of status.
@@ -747,6 +753,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-06 | COWORK | Offboarding asset recovery | Alert + rental follow-ups for equipment/vehicles still held by an offboarded employee; no automatic return | `cowork/offboarding-asset-recovery` | `OffboardingAssetRecoveryTest`; full CI on PR |
 | 2026-12-06 | COWORK | Daily report auto-send hold | Missing report/empty plan in automatic send is a hold, not a critical failure; automatic targets limited to active sites | `cowork/daily-report-auto-send-hold` | `DailyReportAutoSendHoldTest`; full CI on PR |
 | 2026-12-06 | COWORK | Site P&L + BOQ link | BOQ lines link to contract lines; per-line contract/earned/billed vs estimate/material/labor screen | `cowork/site-cost-ledger-link` | `SiteCostLedgerTest`; full CI on PR |
 | 2026-12-05 | CODEX | Work follow-up lifecycle | Opt-in chat discovery, canonical task adapters, next checks and evidence-based closure | `codex/work-followup-engine` implementation; release pending | PostgreSQL/UI regression; live Gemini sample after deployment |
