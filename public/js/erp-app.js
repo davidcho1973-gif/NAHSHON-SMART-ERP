@@ -583,6 +583,7 @@
         'attendance': { title: '출퇴근 현황', render: function () { window._pendingHrTab = 'attendance'; return renderHR(); } },
         'receipts': { title: '재무', render: renderFinance },
         'billing-admin': { title: '기성 청구 · 수금', render: function () { return window.AdminBilling.render(); } },
+        'site-cost': { title: '현장 손익', render: function () { return window.AdminSiteCost.render(); } },
         'claim-evidence-admin': { title: '기성 근거 대장', render: function () { return window.AdminClaimEvidence.render(); } },
         'messages': { title: '알림 센터', render: renderUnifiedAlerts },
         'schedule': { title: '공정 관리', render: renderWbs },

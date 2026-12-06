@@ -31,7 +31,7 @@ class ReceiptInboxSchedulingTest extends TestCase
 
     public function test_receipt_dispatch_and_consumers_start_before_foreground_housekeeping(): void
     {
-        $events = app(Schedule::class)->events();
+        $events = $this->scheduleFor(false);
         $this->assertStringEndsWith('receipts:scan-inboxes', $events[0]->command);
         $this->assertFalse($events[0]->withoutOverlapping);
         $this->assertSame('* * * * *', $events[0]->expression);
@@ -48,6 +48,36 @@ class ReceiptInboxSchedulingTest extends TestCase
             // scheduler mutex before the worker's maximum allowed lifetime.
             $this->assertGreaterThan($timeout + 55, $worker->expiresAt * 60);
         }
+    }
+
+    public function test_supervised_mode_keeps_dispatch_but_removes_only_receipt_scheduler_consumers(): void
+    {
+        $fallback = $this->scheduleFor(false);
+        $supervised = $this->scheduleFor(true);
+        $this->assertSame(count($fallback) - 2, count($supervised));
+        $this->assertStringEndsWith('receipts:scan-inboxes', $supervised[0]->command);
+        $this->assertFalse($supervised[0]->withoutOverlapping);
+        $this->assertSame('* * * * *', $supervised[0]->expression);
+
+        $commands = array_map(fn ($event) => $event->command, $supervised);
+        $expected = array_map(fn ($event) => $event->command,
+            array_values(array_filter($fallback, fn ($event) => ! str_contains((string) $event->command, '--queue=receipt-inbox'))));
+        $this->assertSame($expected, $commands);
+        foreach ($commands as $command) {
+            $this->assertStringNotContainsString('--queue=receipt-inbox', (string) $command);
+            $this->assertStringNotContainsString('--queue=documents', (string) $command);
+        }
+    }
+
+    private function scheduleFor(bool $supervised): array
+    {
+        config(['receipt-inbox.supervised_workers' => $supervised]);
+        $schedule = new Schedule(config('app.timezone'));
+        $this->app->instance(Schedule::class, $schedule);
+        \Illuminate\Support\Facades\Schedule::swap($schedule);
+        require base_path('routes/console.php');
+
+        return $schedule->events();
     }
 
     public function test_real_shared_cache_coalesces_queued_scans_and_releases_on_processing(): void
