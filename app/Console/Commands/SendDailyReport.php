@@ -156,11 +156,14 @@ class SendDailyReport extends Command
 
         $explicit = $recipients->pluck('site_id')->filter()->unique()->values()->all();
 
-        // 공통 수신처가 있으면 모든 현장이 대상이다.
+        // 공통 수신처가 있으면 <b>운영 중인</b> 모든 현장이 대상이다. 상태를 안 보면
+        // 끝난 현장까지 매일 발송 대상이 되어 보고서가 없다는 이유로 계속 걸린다.
+        // 운영 현장 판정은 SiteSchedule::sites 와 같은 기준(status=active)을 쓴다.
         if ($recipients->whereNull('site_id')->isNotEmpty()) {
-            return Site::query()->pluck('id')->all() ?: [null];
+            return Site::query()->where('status', 'active')->pluck('id')->all() ?: [null];
         }
 
-        return $explicit;
+        // 현장별 수신처도 같은 기준 — 끝난 현장에 수신처가 남아 있어도 자동 발송하지 않는다.
+        return Site::query()->whereIn('id', $explicit)->where('status', 'active')->pluck('id')->all();
     }
 }
