@@ -36,6 +36,7 @@
       '<div class="wf-meta"><span>'+esc(owner)+'</span><span>기한 '+esc(date(row.due_at))+'</span>'+(Number(row.escalation_level)>0?'<span>책임자 확인 단계 '+esc(row.escalation_level)+'</span>':'')+'</div>'+
       '<div class="wf-next"><strong>'+(done?'추적 결과':'다음 행동')+'</strong><p>'+esc(next)+'</p>'+(!done?'<time>다음 확인 · '+esc(date(row.next_check_at))+'</time>':'')+'</div>'+
       (url?'<a class="wf-source-link" href="'+esc(url)+'">연결된 업무 보기 ↗</a>':'')+
+      (row.source_type==='purchase_request' && row.stage==='finance_reconciliation' && row.can_reconcile_finance===true && !done?'<section class="wf-finance"><button type="button" class="wf-finance-open" data-work-id="'+esc(row.id)+'">기존 승인 경비 대조</button><div class="wf-finance-content" aria-live="polite"></div></section>':'')+
       '<details><summary>진행 이력 · 근거</summary>'+historyHtml(Array.isArray(row.events)?row.events:[])+'</details>'+
       (!done?'<details><summary>진행 내용 알려주기</summary><form class="wf-form wf-observation" data-work-id="'+esc(row.id)+'"><label>보고 종류<select name="kind"><option value="progress">진행 상황</option><option value="completion_claim">완료했다고 보고</option><option value="due_changed">기한 변경</option>'+(canConfirm?'<option value="confirm_completion">증거 확인 후 완료</option>':'')+'</select></label><label>내용<textarea name="text" required maxlength="2000" placeholder="예: 업체에 연락했고 내일 배송 여부를 회신받기로 했습니다."></textarea></label><label class="wf-observation-date" hidden>변경한 기한<input type="datetime-local" name="due_at"></label><label class="wf-observation-evidence" hidden>직접 확인한 완료 근거<input name="evidence" maxlength="470" placeholder="예: 12/8 반납증 R-123 및 임대료 종료 확인"><small>본인이 실제 확인한 기록을 적으세요. 장비는 ERP 반납 처리와 임대료 종료 확인이 필요합니다. 구매 주문 완료를 대신 처리하는 기능이 아닙니다.</small></label><p class="wf-muted">완료 보고만으로 구매·입고·반납을 확정하지 않습니다. 연결된 기록과 근거를 확인합니다.</p><button type="submit">내용 반영</button><p class="wf-form-message" role="status"></p></form></details>':'')+'</article>';
   }
@@ -49,7 +50,29 @@
     const finance={pending:'재무 검토 대기',approved:'재무 확정',paid:'지급 기록 확인',rejected:'재무 반려',reconciliation_required:'재무 연결·금액 대조 필요'};
     return '<h2>공정별 자재 · 입고 · 재무 연결</h2><p class="wf-muted">같은 구매·입고 원장을 읽습니다. 입고 수량은 시공 완료율이 아닙니다. 단가 소계는 세금·운송비를 포함한 최종 결제 금액과 다를 수 있습니다.</p>'+(data.has_more?'<p class="wf-error">표시 한도를 넘어 일부 구매요청만 보입니다. 전체 합계로 사용하지 마세요.</p>':'')+(data.groups?.length?data.groups.map(group=>'<details><summary>'+esc(group.label)+' · '+esc(group.lines.length)+'품목</summary>'+group.lines.map(line=>'<div class="wf-next"><strong>'+esc(line.name)+'</strong><p>'+esc(line.form_number)+' · 요청 '+esc(line.requested ?? '미정')+' / 발주 '+esc(line.ordered)+' / 입고 '+esc(line.received)+' / 미확보 '+esc(line.remaining ?? '미정')+' '+esc(line.unit || '단위 미정')+'</p>'+(line.receipts || []).map(r=>'<p class="wf-muted">입고 #'+esc(r.receipt_id)+' · '+esc(r.quantity)+' '+esc(line.unit || '')+' · 단가 소계 '+(r.known_line_amount==null?'미확인':esc(r.known_line_amount)+' '+esc(r.currency || '(통화 확인 필요)'))+' · '+esc(finance[r.finance_status] || '재무 확인 필요')+'</p>').join('')+'<a href="/attendance-app/purchase-requests?request='+encodeURIComponent(line.request_id)+'">구매요청·입고 근거 보기</a></div>').join('')+'</details>').join(''):'<p class="wf-muted">연결할 구매요청이 없습니다.</p>');
   }
-  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml,materialsHtml};
+  function financePayload(receipt,candidate,note,confirmed) {
+    if(!receipt || !candidate || candidate.eligible!==true || !Number.isInteger(Number(receipt.id)) || Number(receipt.id)<=0 || !Number.isInteger(Number(candidate.id)) || Number(candidate.id)<=0 || !/^[a-f0-9]{64}$/i.test(candidate.preview_token || '')) throw new Error('연결 가능한 최신 후보를 다시 불러오세요.');
+    const basis=String(note || '').trim();
+    if(confirmed!==true || basis.length<8 || basis.length>2000) throw new Error('입고·기존 경비의 근거를 직접 대조하고 확인 내용을 8자 이상 기록하세요.');
+    return {receipt_id:Number(receipt.id),expense_id:Number(candidate.id),preview_token:candidate.preview_token,note:basis};
+  }
+  function financeEvidence(record) {
+    const lines=Array.isArray(record.lines)?record.lines:[],url=safeLink(record.source_url);
+    return (lines.length?'<span class="wf-finance-lines">'+lines.map(line=>'<span>'+esc(line.name || '품명 미확인')+' · '+esc(line.quantity ?? '수량 미확인')+' '+esc(line.unit || '단위 미확인')+'</span>').join('')+'</span>':'<span class="wf-muted wf-finance-lines">품목·수량 근거를 원장에서 확인하세요.</span>')+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener">원본 근거 열기 ↗</a>':'');
+  }
+  function financeHtml(data) {
+    if(data.can_reconcile!==true) return '<p class="wf-muted">입고·경비 연결을 확인할 재무 권한이 없습니다.</p>';
+    const receipts=Array.isArray(data.receipts)?data.receipts:[];
+    if(!receipts.length)return '<p class="wf-muted">대조할 입고 기록이 없습니다.</p>';
+    return '<p class="wf-muted">입고와 기존 승인 경비의 제품·수량·금액·공정을 직접 대조하세요. 확인하면 입고에 기존 경비 참조를 연결합니다. 경비 금액·승인 상태를 바꾸거나 새 경비를 만들지 않습니다.</p>'+receipts.map((receipt,ri)=>{
+      const candidates=Array.isArray(receipt.candidates)?receipt.candidates:[];
+      return '<form class="wf-finance-form wf-form" data-receipt-index="'+ri+'"><h4>입고 #'+esc(receipt.id)+' · '+esc(receipt.received_on || '일자 미확인')+'</h4><p>'+esc(receipt.vendor || '거래처 미확인')+' · PO '+esc(receipt.po_no || '미확인')+'<br>입고 금액 '+esc(receipt.amount ?? '미확인')+' '+esc(receipt.currency || '(통화 미확인)')+' · '+esc(receipt.wbs_label || '공정 미확인')+'</p>'+financeEvidence(receipt)+'<fieldset><legend>직접 대조한 기존 경비를 선택하세요</legend>'+(candidates.length?candidates.map((candidate,ci)=>{
+        const enabled=candidate.eligible===true && /^[a-f0-9]{64}$/i.test(candidate.preview_token || '');
+        return '<label class="wf-finance-candidate"><input type="radio" name="candidate" value="'+ci+'" required'+(enabled?'':' disabled')+'><span><strong>경비 #'+esc(candidate.id)+' · '+esc(candidate.amount ?? '미확인')+' '+esc(receipt.currency || '(통화 미확인)')+'</strong><br>'+esc(candidate.status==='paid'?'지급 기록':candidate.status==='approved'?'승인 기록':candidate.status)+' · '+esc(candidate.project_name || '프로젝트 미확인')+' / '+esc(candidate.wbs_code || '공정 배분 확인')+'<br><small>근거 '+esc(candidate.source_ref || '미확인')+' · 승인 '+esc(candidate.reviewed_by || '담당자 미확인')+' · '+esc(date(candidate.reviewed_at))+'</small>'+financeEvidence(candidate)+(!enabled?'<br><span class="wf-error">연결 불가: '+esc(candidate.reason || '최신 근거 확인 필요')+'</span>':'')+'</span></label>';
+      }).join(''):'<p class="wf-muted">같은 입고와 대조할 기존 경비 후보가 없습니다. 제품·수량·금액이 일치하지 않으면 연결하지 마세요.</p>')+'</fieldset><label>확인 근거<textarea name="note" minlength="8" maxlength="2000" required placeholder="대조한 송장·제품·수량·금액·공정을 기록하세요."></textarea></label><label class="wf-finance-attest"><input type="checkbox" name="confirmed" required>선택한 경비가 이 입고의 동일 거래임을 근거로 확인했습니다.</label><button type="submit" disabled>기존 승인 경비와 입고를 대조해 연결</button><p class="wf-finance-message" role="status"></p></form>';
+    }).join('');
+  }
+  const apiExports={esc,safeLink,counts,filtered,cardHtml,demoHtml,materialsHtml,financeHtml,financePayload};
   if (typeof module !== 'undefined' && module.exports) module.exports=apiExports;
   if (!root.document) return;
   root.WorkFollowupUI=apiExports;
@@ -68,6 +91,7 @@
     $('wf-summary').innerHTML=[['미완료',c.active],['확인·결정 필요',c.attention],['완료·취소',c.completed]].map(([label,count])=>'<div class="wf-stat">'+label+'<strong>'+count+'</strong></div>').join('');
     const visible=filtered(rows,$('wf-filter').value);
     $('wf-list').innerHTML=visible.length?visible.map(cardHtml).join(''):'<p class="wf-empty">이 조건에 해당하는 업무가 없습니다.</p>';
+    $('wf-list').querySelectorAll('.wf-finance-open').forEach(button=>{button.addEventListener('click',()=>openFinance(button));});
     $('wf-list').querySelectorAll('.wf-observation').forEach(form=>{
       const kind=form.elements.namedItem('kind'),due=form.elements.namedItem('due_at');
       kind.addEventListener('change',()=>{const visible=kind.value==='due_changed';form.querySelector('.wf-observation-date').hidden=!visible;due.required=visible;const confirm=kind.value==='confirm_completion';form.querySelector('.wf-observation-evidence').hidden=!confirm;form.elements.namedItem('evidence').required=confirm;});
@@ -77,6 +101,29 @@
         catch(error){output.textContent=error.message;output.classList.add('wf-error');button.disabled=false;}
       });
     });
+  }
+  async function openFinance(button) {
+    const host=button.parentElement.querySelector('.wf-finance-content');
+    button.disabled=true;host.textContent='입고와 기존 경비 후보를 확인하고 있습니다.';
+    try {
+      const data=await api('/'+encodeURIComponent(button.dataset.workId)+'/finance-reconciliation');
+      host.innerHTML=financeHtml(data);
+      host.querySelectorAll('.wf-finance-form').forEach(form=>{
+        const receipt=data.receipts[Number(form.dataset.receiptIndex)],submit=form.querySelector('button[type=submit]'),output=form.querySelector('.wf-finance-message');
+        let stale=false;
+        function selection(){const selected=form.querySelector('input[name=candidate]:checked');return selected?receipt.candidates[Number(selected.value)]:null;}
+        function payload(){return financePayload(receipt,selection(),form.elements.namedItem('note').value,form.elements.namedItem('confirmed').checked);}
+        function validate(){if(stale){submit.disabled=true;return;}try{payload();submit.disabled=false;}catch(_){submit.disabled=true;}}
+        form.addEventListener('input',validate);form.addEventListener('change',validate);
+        form.addEventListener('submit',async event=>{
+          event.preventDefault();if(submit.disabled || stale)return;submit.disabled=true;
+          try {const body=payload();stale=true;button.disabled=true;const result=await api('/'+encodeURIComponent(button.dataset.workId)+'/finance-reconciliation',body);await load();message('wf-message',result.message || '기존 경비와 입고의 확인 연결을 반영했습니다.');}
+          catch(error){stale=true;submit.disabled=true;output.textContent=error.message+' 후보를 다시 불러와 현재 근거를 확인하세요.';output.classList.add('wf-error');button.disabled=false;button.textContent='기존 경비 후보 다시 불러오기';}
+        });
+      });
+      button.textContent='기존 경비 후보 다시 불러오기';
+    } catch(error){host.textContent=error.message;}
+    finally {button.disabled=false;}
   }
   function renderRoom() {
     const host=$('wf-room');host.hidden=!room;if(!room)return;

@@ -71,3 +71,44 @@ test('material quantities stay per product and receipt costs are not presented a
   assert.ok(html.includes('입고 수량은 시공 완료율이 아닙니다'));
   assert.ok(!html.includes('<img'));
 });
+
+test('finance reconciliation is exposed only for authorized purchase reconciliation cards',()=>{
+  const row={id:8,status:'verification',stage:'finance_reconciliation',source_type:'purchase_request',can_reconcile_finance:true};
+  assert.match(UI.cardHtml(row),/wf-finance-open/);
+  for(const change of [{can_reconcile_finance:false},{can_reconcile_finance:'true'},{source_type:'manual'},{stage:'finance_review'},{status:'completed'}]) assert.doesNotMatch(UI.cardHtml({...row,...change}),/wf-finance-open/);
+});
+
+test('finance candidates are not preselected and denied or mismatched evidence cannot be submitted',()=>{
+  const receipt={id:3,amount:30,currency:'USD',candidates:[{id:7,eligible:false,reason:'금액 불일치',preview_token:'a'.repeat(64)}]};
+  const html=UI.financeHtml({can_reconcile:true,receipts:[receipt]});
+  assert.match(html,/금액 불일치/);
+  assert.match(html,/required disabled/);
+  assert.match(html,/type="submit" disabled/);
+  assert.doesNotMatch(html,/ checked/);
+  assert.throws(()=>UI.financePayload(receipt,receipt.candidates[0],'송장 수량과 금액 대조',true));
+  assert.doesNotMatch(UI.financeHtml({can_reconcile:false,receipts:[receipt]}),/경비 #7/);
+});
+
+test('finance confirmation requires a current preview token, explicit attestation and concrete note',()=>{
+  const receipt={id:3},candidate={id:7,eligible:true,preview_token:'a'.repeat(64)};
+  assert.throws(()=>UI.financePayload(receipt,candidate,'송장 수량과 금액 대조',false));
+  assert.throws(()=>UI.financePayload(receipt,candidate,'확인',true));
+  assert.throws(()=>UI.financePayload(receipt,{...candidate,preview_token:''},'송장 수량과 금액 대조',true));
+  assert.equal(JSON.stringify(UI.financePayload(receipt,candidate,' 송장 A-1, 리듀서 6개 및 $30 대조 ',true)),JSON.stringify({receipt_id:3,expense_id:7,preview_token:'a'.repeat(64),note:'송장 A-1, 리듀서 6개 및 $30 대조'}));
+});
+
+test('finance receipt and candidate evidence is escaped and unknown currency is explicit',()=>{
+  const html=UI.financeHtml({can_reconcile:true,receipts:[{id:3,vendor:'<img src=x onerror=alert(1)>',amount:null,currency:null,candidates:[{id:7,eligible:false,project_name:'<script>x</script>',reason:'<b>unsafe</b>'}]}]});
+  assert.doesNotMatch(html,/<img|<script|<b>unsafe/);
+  assert.match(html,/통화 미확인/);
+  assert.match(html,/&lt;img/);
+  assert.match(UI.financeHtml({can_reconcile:true,receipts:[{id:3}]}),/후보가 없습니다/);
+});
+
+test('finance comparison shows actual item quantities and only safe internal evidence links',()=>{
+  const html=UI.financeHtml({can_reconcile:true,receipts:[{id:3,lines:[{name:'Reducer <1>',quantity:6,unit:'EA'}],source_url:'/receipts/3',candidates:[{id:7,eligible:false,source_url:'javascript:alert(1)',lines:[{name:'Reducer',quantity:4,unit:'EA'}]}]}]});
+  assert.match(html,/Reducer &lt;1&gt; · 6 EA/);
+  assert.match(html,/Reducer · 4 EA/);
+  assert.match(html,/href="\/receipts\/3"/);
+  assert.doesNotMatch(html,/href="javascript/);
+});
