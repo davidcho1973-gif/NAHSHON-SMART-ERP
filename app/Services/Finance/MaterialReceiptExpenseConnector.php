@@ -102,7 +102,7 @@ class MaterialReceiptExpenseConnector
             $attributes['description'] .= ' · [단가 미확인 '.$unpriced->count().'건 / 확인된 소계]';
         }
         if ($wbs['warning']) {
-            $attributes['description'] .= ' · [WBS 귀속 확인 필요]';
+            $attributes['description'] .= $wbs['complete'] ? ' · [공정별 원가 확인 필요]' : ' · [WBS 귀속 확인 필요]';
         }
 
         if ($existing === null) {

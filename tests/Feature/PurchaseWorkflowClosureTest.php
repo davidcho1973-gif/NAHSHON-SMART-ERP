@@ -13,6 +13,7 @@ use App\Models\WbsItem;
 use App\Models\WorkFollowup;
 use App\Services\Finance\ExpenseReviewService;
 use App\Services\Inventory\MaterialReceiptService;
+use App\Services\Wbs\WbsService;
 use App\Services\WorkFollowup\PurchaseClosureEvidence;
 use App\Services\WorkFollowup\WorkFollowupService;
 use App\Services\WorkFollowup\WorkMaterialSummary;
@@ -122,6 +123,7 @@ class PurchaseWorkflowClosureTest extends TestCase
         $this->deliver(10, null);
         $row = app(WorkFollowupService::class)->syncSource($this->followup);
         $this->assertSame('verification', $row->status);
+        $this->assertSame('finance_reconciliation', $row->stage);
         $this->assertNull($row->completed_at);
         $this->assertDatabaseCount('mobile_expenses', 0);
         PurchaseRequest::findOrFail($this->request['id'])->lines()->update(['wbs_item_id' => null]);
@@ -170,5 +172,45 @@ class PurchaseWorkflowClosureTest extends TestCase
         $this->assertSame('finance_reconciliation', $inspect()['stage']);
         $expense->update(['ocr_data' => $original, 'reviewed_at' => null]);
         $this->assertSame('finance_review', $inspect()['stage']);
+    }
+
+    public function test_two_explicit_wbs_lines_share_one_invoice_and_one_project_cost_without_progress(): void
+    {
+        $other = WbsItem::create(['site_id' => $this->site->id, 'project_code' => $this->wbs->project_code, 'wbs_code' => 'PIPE-02', 'name' => 'Other pipe', 'level' => WbsItem::LEVEL_SUBTASK, 'progress' => 0]);
+        $row = $this->actingAsPurchaseUser($this->requester)->postJson('/purchase-requests', ['site_id' => $this->site->id, 'request_key' => (string) Str::uuid(), 'lines' => [
+            ['name' => 'Reducer A', 'quantity' => 6, 'unit' => 'EA', 'wbs_item_id' => $this->wbs->id],
+            ['name' => 'Reducer B', 'quantity' => 4, 'unit' => 'EA', 'wbs_item_id' => $other->id],
+        ]])->assertOk()->json('request');
+        $row = $this->actingAsPurchaseUser($this->buyer)->postJson('/purchase-requests/'.$row['id'].'/attachments', ['purpose' => 'order', 'file' => UploadedFile::fake()->createWithContent('mixed.pdf', "%PDF-1.4\nsynthetic order")])->assertOk()->json('request');
+        $row = $this->postJson('/purchase-requests/'.$row['id'].'/action', ['action' => 'order', 'version' => $row['version'], 'request_key' => (string) Str::uuid(), 'vendor' => 'Synthetic supplier', 'order_number' => 'PO-MIXED', 'amount' => 50, 'currency' => 'USD'])->assertOk()->json('request');
+        $receiving = app(MaterialReceiptService::class);
+        $saved = $receiving->save(['site_id' => $this->site->id, 'received_on' => '2026-12-05', 'vendor' => 'Synthetic supplier', 'lines' => [
+            ['name' => 'Reducer A', 'quantity' => 6, 'unit' => 'EA', 'unit_price' => 5],
+            ['name' => 'Reducer B', 'quantity' => 4, 'unit' => 'EA', 'unit_price' => 5],
+        ]]);
+        $this->assertTrue($receiving->confirm($saved['id'])['success']);
+        $receipt = MaterialReceipt::with('lines')->findOrFail($saved['id']);
+        $this->postJson('/purchase-requests/'.$row['id'].'/action', ['action' => 'receive', 'version' => $row['version'], 'receipt_id' => $receipt->id, 'allocations' => [
+            ['request_line_id' => $row['lines'][0]['id'], 'receipt_line_id' => $receipt->lines[0]->id, 'quantity' => 6],
+            ['request_line_id' => $row['lines'][1]['id'], 'receipt_line_id' => $receipt->lines[1]->id, 'quantity' => 4],
+        ]])->assertOk()->assertJsonPath('request.status', 'received');
+        $this->assertDatabaseCount('mobile_expenses', 1);
+        $expense = MobileExpense::firstOrFail();
+        $this->assertSame(50.0, (float) $expense->amount);
+        $this->assertNull($expense->wbs_code);
+        $this->assertNotNull($expense->project_id);
+        $targets = $expense->ocr_data['wbs_attribution']['targets'];
+        $this->assertSame([30.0, 20.0], array_map(fn ($t) => (float) $t['amount'], $targets));
+        $this->assertSame(50.0, app(WbsService::class)->progressSummary($this->wbs->project_code)['cost']['pending']);
+        $this->approveAll();
+        $request = PurchaseRequest::findOrFail($row['id']);
+        $this->assertTrue(app(PurchaseClosureEvidence::class)->inspect($request)['complete']);
+        $this->assertSame(50.0, app(WbsService::class)->progressSummary($this->wbs->project_code)['cost']['actual']);
+        $this->assertSame(0, $this->wbs->fresh()->progress);
+        $this->assertSame(0, $other->fresh()->progress);
+        $metadata = $expense->fresh()->ocr_data;
+        $metadata['wbs_attribution']['targets'][0]['amount'] = 29;
+        $expense->update(['ocr_data' => $metadata]);
+        $this->assertFalse(app(PurchaseClosureEvidence::class)->inspect($request->fresh())['complete']);
     }
 }

@@ -94,7 +94,7 @@ class MaterialCostSourceIntegrityTest extends TestCase
         $this->assertSame($line->id, $expense->ocr_data['unpriced_lines'][0]['id']);
     }
 
-    public function test_partial_or_mixed_wbs_allocations_are_not_guessed_for_the_whole_receipt(): void
+    public function test_complete_same_project_wbs_split_is_attributed_but_partial_and_cross_project_are_not(): void
     {
         $receipt = $this->receipt();
         $receipt->lines()->first()->update(['quantity' => 6, 'unit_price' => 5]);
@@ -106,13 +106,24 @@ class MaterialCostSourceIntegrityTest extends TestCase
             $line = $request->lines()->create(['name' => 'Reducer', 'quantity' => 3, 'unit' => 'EA', 'wbs_item_id' => $wbs->id]);
             PurchaseReceiptAllocation::create(['purchase_request_line_id' => $line->id, 'material_receipt_line_id' => $receipt->lines()->first()->id, 'quantity' => 3, 'allocated_by_id' => $user->id]);
             $result = app(MaterialReceiptExpenseConnector::class)->sync($receipt);
-            $this->assertStringContainsString('WBS 귀속 확인 필요', $result['note']);
             $expense = MobileExpense::firstOrFail();
-            $this->assertNull($expense->project_id);
+            if ($code === 'W-A') {
+                $this->assertStringContainsString('WBS 귀속 확인 필요', $result['note']);
+                $this->assertNull($expense->project_id);
+            } else {
+                $this->assertNull($result['note']);
+                $this->assertSame($project->id, $expense->project_id);
+                $this->assertSame([15.0, 15.0], array_map(fn ($t) => (float) $t['amount'], $expense->ocr_data['wbs_attribution']['targets']));
+            }
             $this->assertNull($expense->wbs_code);
             $this->assertSame(30.0, (float) $expense->amount);
         }
         $this->assertDatabaseCount('mobile_expenses', 1);
+        $other = Project::create(['site_id' => $receipt->site_id, 'company_id' => $receipt->company_id, 'project_code' => 'OTHER-MIXED', 'name' => 'Other project', 'construction_type' => 'mechanical']);
+        $wbs->update(['project_code' => $other->project_code]);
+        $result = app(MaterialReceiptExpenseConnector::class)->sync($receipt);
+        $this->assertStringContainsString('여러 프로젝트', $result['note']);
+        $this->assertNull(MobileExpense::firstOrFail()->project_id);
     }
 
     public function test_foreign_procurement_amount_is_not_posted_as_dollars_or_overwritten(): void

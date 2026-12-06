@@ -24,15 +24,17 @@ final class PurchaseClosureEvidence
             $expense = MobileExpense::where('site_id', $request->site_id)->where('company_id', $request->company_id)
                 ->where('source_ref', 'material-receipt:'.$receipt->id)->first();
             $snapshot = data_get($expense?->ocr_data, 'wbs_attribution', []);
-            $mappingMatches = $allocation['complete'] && $expense
-                && (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code']
+            $mappingMatches = $allocation['complete'] && (! $expense || (
+                (int) $expense->project_id === (int) $allocation['project_id'] && $expense->wbs_code === $allocation['wbs_code']
                 && is_array($snapshot) && ($snapshot['complete'] ?? null) === true
                 && (int) ($snapshot['project_id'] ?? 0) === (int) $allocation['project_id']
                 && ($snapshot['wbs_code'] ?? null) === $allocation['wbs_code']
-                && $this->allocationKey($snapshot['allocations'] ?? []) === $this->allocationKey($allocation['allocations']);
+                && $this->allocationKey($snapshot['allocations'] ?? []) === $this->allocationKey($allocation['allocations'])
+                && $this->targetKey($snapshot['targets'] ?? []) === $this->targetKey($allocation['targets'])));
             $mapped = $mapped && $mappingMatches;
             $amount = $receipt->lines->sum(fn ($line) => $line->amount() ?? 0);
             $pricingMatches = $expense && data_get($expense->ocr_data, 'pricing_complete') === true
+                && $allocation['cost_total_matches'] === true && ($snapshot['cost_total_matches'] ?? null) === true
                 && $receipt->lines->every(fn ($line) => $line->amount() !== null)
                 && abs((float) $expense->amount - $amount) < 0.01;
             $priced = $priced && $pricingMatches;
@@ -57,5 +59,14 @@ final class PurchaseClosureEvidence
         return json_encode(collect(is_array($allocations) ? $allocations : [])->filter(fn ($a) => is_array($a))
             ->map(fn ($a) => [(int) ($a['id'] ?? 0), (int) ($a['receipt_line_id'] ?? 0), (int) ($a['request_line_id'] ?? 0), (int) ($a['wbs_item_id'] ?? 0), round((float) ($a['quantity'] ?? 0), 3)])
             ->sortBy(fn ($a) => $a[0])->values()->all());
+    }
+
+    private function targetKey(mixed $targets): string
+    {
+        return json_encode(collect(is_array($targets) ? $targets : [])->filter(fn ($t) => is_array($t))
+            ->map(fn ($t) => [(int) ($t['wbs_item_id'] ?? 0), (int) ($t['project_id'] ?? 0), $t['wbs_code'] ?? null,
+                isset($t['amount']) ? round((float) $t['amount'], 2) : null,
+                collect($t['allocation_ids'] ?? [])->map(fn ($id) => (int) $id)->sort()->values()->all()])
+            ->sortBy(fn ($t) => $t[0])->values()->all());
     }
 }
