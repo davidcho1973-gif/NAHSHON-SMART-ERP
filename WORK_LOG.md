@@ -1437,3 +1437,9 @@ User reported generic file/role questions returning the same private-ask notice.
 - Reproduced an authorized nested attachment failing before the first assertion: Windows realpath produced backslashes rejected by the stored-path validator.
 - Normalize native separators only on the already resolved in-root regular file. Untrusted stored paths still reject backslashes, traversal, secret names and absolute paths.
 - ErpMcpReadTest: 7 tests, 6 passed / 2485 assertions; 1 dedicated symlink test skipped because this Windows account cannot create symlinks. Linux CI must run both symlink escape/forbidden-name checks. Normal file, company scope, size/MIME and path checks pass locally.
+## 2026-12-05 — Expense review company/site boundary
+
+- Reproduced an actual approval bypass: legacy site-scoped administrators could approve another site's expense through the finance API; explicit managed finance reviewers could do the same when the canonical service ran without ambient HTTP authentication. Managed HTTP lookup was already blocked by JobDataScope and remains blocked.
+- ExpenseReviewService now reloads the current reviewer and persisted expense, requires active money authority, checks canonical company/site grants, and binds JobDataScope to the explicit reviewer for managed assignments. Null-site records cannot bypass a site grant; mismatched company/site and forged in-memory scope are denied. Both receipt HTTP and finance API retain the same service rule.
+- Positive legacy test now declares the actual permitted site/company instead of implicitly granting an unassigned admin every site. No role or permission was broadened.
+- Validation: boundary tests failed before the fix; finance/mobile/managed/claim regression passed 83 tests / 406 assertions. Final boundary plus finance tests passed 16 / 43 including revoked reviewer stale-instance protection. Synthetic isolated PostgreSQL only, no real approvals/payments/messages.
