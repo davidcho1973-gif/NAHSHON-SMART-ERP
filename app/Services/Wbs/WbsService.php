@@ -77,7 +77,7 @@ class WbsService
             ];
         })->values()->all();
 
-        return [
+        $summary = [
             'success' => true,
             'projectId' => $projectCode,
             'progress' => $this->weightedProgress($subtasks),
@@ -92,6 +92,13 @@ class WbsService
             'inProgressCount' => $subtasks->where('status', WbsItem::STATUS_IN_PROGRESS)->count(),
             'stages' => $stageProgress,
         ];
+        $project = Project::where('project_code', $projectCode)->first();
+        $labor = $project ? app(WbsLaborProjectSummary::class)->forProject(auth()->user(), $project) : null;
+        if ($labor !== null) {
+            $summary['labor_attribution'] = $labor;
+        }
+
+        return $summary;
     }
 
     /**
@@ -948,7 +955,9 @@ class WbsService
             $actual = round((float) ($byStatus['actual'] ?? 0), 2);
             $pending = round((float) ($byStatus['pending'] ?? 0), 2);
 
-            return ($planned > 0 || $actual > 0 || $pending > 0)
+            // Keep signed and zero-net ledger rows visible. Payroll attribution is a
+            // separate breakdown of the same wages, never an additional expense.
+            return ($planned != 0.0 || $byStatus->isNotEmpty())
                 ? ['planned' => $planned, 'actual' => $actual, 'pending' => $pending]
                 : null;
         } catch (\Throwable $e) {

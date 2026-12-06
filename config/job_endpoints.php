@@ -342,6 +342,7 @@ return [
         'MobileOpsRoomController' => ['_module' => 'reports'],
         'MobileDocumentController' => ['_module' => 'documents'],
         'MaterialReceiptController' => ['_module' => 'materials', 'confirmMobile' => ['materials', 'edit']],
+        'MaterialStockController' => ['_module' => 'materials', 'credit' => ['finance', 'edit'], 'cancel' => ['finance', 'edit'], 'review' => ['finance', 'approve'], 'evidence' => ['finance', 'view']],
         'IntegratedDocumentController' => ['_module' => 'documents', 'show' => ['documents', 'export']],
         'DocumentIntelligenceController' => ['_module' => 'documents', 'extractSubmittals' => ['progress', 'edit']],
         'DocumentEvidenceBatchController' => ['_module' => 'documents'],

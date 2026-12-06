@@ -6,6 +6,7 @@ use App\Models\AiJob;
 use App\Models\CommunicationRoom;
 use App\Models\PurchaseRequest;
 use App\Models\User;
+use App\Services\WorkFollowup\OperationalFollowupDiscovery;
 use App\Services\WorkFollowup\WorkFollowupService;
 use App\Services\WorkIntake\WorkFollowupIntake;
 use Illuminate\Console\Command;
@@ -50,9 +51,10 @@ class WorkFollowupTick extends Command
                 }
             });
         $discovery = $intake->runDue();
+        $operations = app(OperationalFollowupDiscovery::class)->run();
         $result = $service->runDue();
         Cache::put('work_followup:last_tick', ['at' => now()->toIso8601String(), 'source_errors' => $errors], now()->addDays(2));
-        $this->line(json_encode(['sources_checked' => $sources, 'source_errors' => $errors, 'discovery' => $discovery, 'followup' => $result], JSON_UNESCAPED_UNICODE));
+        $this->line(json_encode(['sources_checked' => $sources, 'source_errors' => $errors, 'discovery' => $discovery, 'operations' => $operations, 'followup' => $result], JSON_UNESCAPED_UNICODE));
 
         return self::SUCCESS;
     }

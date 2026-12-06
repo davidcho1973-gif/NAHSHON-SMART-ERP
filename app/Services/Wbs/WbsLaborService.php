@@ -8,6 +8,8 @@ use App\Models\Payslip;
 use App\Models\SafetyWorkItem;
 use App\Models\SafetyWorkSignature;
 use App\Models\WbsItem;
+use App\Models\WbsLaborAllocation;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * 공정 ↔ 인원 ↔ 급여를 잇는 지점.
@@ -82,7 +84,36 @@ class WbsLaborService
             ->orderBy('work_date')
             ->get();
 
-        $days = $cards->map(fn (SafetyWorkItem $card) => $this->dayLabor($card))->all();
+        $explicit = Schema::hasTable('wbs_labor_allocations') ? WbsLaborAllocation::with(['timesheet.employee', 'lines'])
+            ->whereIn('status', ['approved', 'draft'])->whereHas('lines', fn ($q) => $q->where('wbs_item_id', $item->id))->get() : collect();
+        // Any explicit attribution replaces signature inference for that employee/day, including zero allocation to this task.
+        $explicitSheets = Schema::hasTable('wbs_labor_allocations') ? WbsLaborAllocation::with('timesheet')
+            ->whereIn('status', ['approved', 'draft'])
+            ->whereHas('timesheet', fn ($q) => $q->whereIn('employee_id', $cards->flatMap(fn ($c) => $c->signatures->pluck('employee_id'))->filter()->unique())
+                ->whereIn('work_date', $cards->map(fn ($c) => $c->work_date?->toDateString())->filter()->unique()))
+            ->get()->pluck('timesheet')->filter() : collect();
+        $ignored = $explicitSheets->map(fn ($s) => $s->employee_id.'|'.$s->work_date->toDateString())->all();
+        $days = $cards->map(fn (SafetyWorkItem $card) => $this->dayLabor($card, $ignored))->all();
+        foreach ($explicit->groupBy('payroll_timesheet_id') as $allocations) {
+            $allocation = $allocations->firstWhere('status', 'approved') ?? $allocations->sortByDesc('revision')->first();
+            // A draft targeting this WBS must not replace an approved revision targeting another WBS.
+            if ($allocation->status === 'draft' && WbsLaborAllocation::where('payroll_timesheet_id', $allocation->payroll_timesheet_id)->where('status', 'approved')->exists()) {
+                continue;
+            }
+            $sheet = $allocation->timesheet;
+            $line = $allocation->lines->firstWhere('wbs_item_id', $item->id);
+            $valid = app(WbsTimeAllocationService::class)->isCurrent($allocation);
+            $hours = $valid ? round(($line->regular_minutes + $line->overtime_minutes) / 60, 2) : null;
+            $cost = $valid ? (float) $line->amount : null;
+            $person = ['employeeId' => $sheet->employee_id, 'name' => $sheet->employee?->name, 'role' => '', 'hours' => $hours,
+                'timesheetStatus' => $sheet->status, 'allocationStatus' => $valid ? 'allocated' : 'unallocated',
+                'allocationReason' => $valid ? null : '공수 배분 승인 또는 급여 정정 재검토 필요',
+                'dailyPayableHours' => round($sheet->payable_minutes / 60, 2), 'cost' => $cost,
+                'costReason' => $valid ? null : '확정 배분 근거 확인 필요', 'allocationId' => $allocation->id];
+            $days[] = ['date' => $sheet->work_date->toDateString(), 'workCode' => '배분 #'.$allocation->id,
+                'tbmCleared' => false, 'signedCount' => 0, 'slotCount' => 0, 'people' => [$person],
+                'knownHours' => $hours ?? 0, 'hours' => $hours, 'cost' => $cost];
+        }
 
         $hoursComplete = ! collect($days)->contains(fn ($day) => $day['hours'] === null);
         $knownHours = array_sum(array_column($days, 'knownHours'));
@@ -137,13 +168,14 @@ class WbsLaborService
      *
      * @return array<string, mixed>
      */
-    private function dayLabor(SafetyWorkItem $card): array
+    private function dayLabor(SafetyWorkItem $card, array $ignored = []): array
     {
         $date = $card->work_date?->toDateString();
 
         // A signature proves participation, not how the employee's day was split.
         // Reusing a whole-day timesheet on every signed card inflated both hours and cost.
-        $signed = $card->signatures->filter(fn (SafetyWorkSignature $s) => $s->signed && $s->employee_id !== null)->unique('employee_id');
+        $signed = $card->signatures->filter(fn (SafetyWorkSignature $s) => $s->signed && $s->employee_id !== null
+            && ! in_array($s->employee_id.'|'.$date, $ignored, true))->unique('employee_id');
         $timesheets = PayrollTimesheet::whereIn('employee_id', $signed->pluck('employee_id'))->whereDate('work_date', $date)->get()->groupBy('employee_id');
         $assignments = SafetyWorkSignature::query()->where('signed', true)->whereIn('employee_id', $signed->pluck('employee_id'))
             ->whereHas('workItem', fn ($q) => $q->whereDate('work_date', $date))->get()->groupBy('employee_id');

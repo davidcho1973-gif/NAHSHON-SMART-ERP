@@ -7,6 +7,7 @@ use App\Models\Scopes\JobDataScope;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Communication\DecisionReplyConnector;
+use App\Services\Inventory\MaterialReturnFinanceService;
 use App\Support\AccessPolicy;
 use App\Support\AiInformationAccess;
 use App\Support\JobAccess;
@@ -67,6 +68,8 @@ class ExpenseReviewService
             return ['success' => false, 'message' => '담당 범위 밖의 경비입니다.'];
         }
         $expense = $current;
+
+        app(MaterialReturnFinanceService::class)->assertReviewable($expense, $decision);
 
         if ($expense->status === $decision) {
             return ['success' => true, 'message' => '이미 처리한 결정입니다.', 'status' => $decision];

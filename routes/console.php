@@ -183,3 +183,8 @@ Schedule::command('work:follow-up')->everyFiveMinutes()->withoutOverlapping(15)
 Schedule::command('queue:work document-analysis --queue=work-followup --stop-when-empty --max-time=50 --tries=1 --timeout=600')
     ->everyMinute()->withoutOverlapping(15)->runInBackground()
     ->when(fn (): bool => (bool) config('work_followup.enabled', false));
+
+// Dedicated opt-in inbox worker: never consumes the paused general documents queue.
+Schedule::command('receipts:scan-inboxes')->everyMinute()->withoutOverlapping(5);
+Schedule::command('queue:work document-analysis --queue=receipt-inbox --stop-when-empty --max-time=50 --tries=3 --timeout=720')
+    ->everyMinute()->withoutOverlapping(15)->runInBackground();

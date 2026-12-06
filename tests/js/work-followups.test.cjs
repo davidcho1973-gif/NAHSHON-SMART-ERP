@@ -121,3 +121,18 @@ test('USD attestation is explicit while receipt currency stays unknown and candi
   assert.match(html,/동일 거래이며 모두 USD임/);
   assert.match(html,/원본 &lt;송장&gt; 확인/);
 });
+
+test('operational check failures are visible and untrusted detail is escaped',()=>{
+  const html=UI.operationalChecksHtml({material_return:{at:'2026-12-05T14:00:00Z',visited:2,failed:1,message:'<img src=x onerror=alert(1)>'},unknown:{message:'secret'}});
+  assert.match(html,/자재 반품·정산/);
+  assert.match(html,/확인 필요 1건/);
+  assert.match(html,/&lt;img/);
+  assert.doesNotMatch(html,/<img|secret/);
+});
+
+test('canonical operational records never offer manual completion override',()=>{
+  sandbox.workFollowupConfig={userId:1};
+  for (const source_type of ['material_return','labor_allocation','receipt_inbox']) {
+    assert.doesNotMatch(UI.cardHtml({id:1,owner_id:1,status:'verification',source_type,events:[]}),/value="confirm_completion"/);
+  }
+});
