@@ -5,7 +5,7 @@ namespace App\Services\Admin;
 use App\Models\BoqItem;
 use App\Models\Project;
 use App\Models\User;
-use App\Support\CurrentCompany;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -40,9 +40,7 @@ class BoqSheetService
     /** 사람이 반드시 채워야 하는 칸. 나머지는 비어도 된다. */
     private const REQUIRED = ['품명(국문)', '단위'];
 
-    public function __construct(private readonly ProjectRegisterService $registers)
-    {
-    }
+    public function __construct(private readonly ProjectRegisterService $registers) {}
 
     public function canManage(?User $actor = null): bool
     {
@@ -254,7 +252,7 @@ class BoqSheetService
 
     // ── CSV ─────────────────────────────────────────────────────────────
 
-    /** @param \Illuminate\Support\Collection<int, BoqItem> $rows */
+    /** @param Collection<int, BoqItem> $rows */
     private function toCsv($rows): string
     {
         $out = fopen('php://memory', 'r+');
@@ -414,54 +412,27 @@ class BoqSheetService
 
     // ── 도우미 ──────────────────────────────────────────────────────────
 
-    /** @return \Illuminate\Support\Collection<int, BoqItem> */
+    /** @return Collection<int, BoqItem> */
     private function rowsFor(Project $project)
     {
         return $this->visible()->where('project_id', $project->id)->orderBy('seq')->get();
     }
 
-    /** 내 권한으로 볼 수 있는 물량만. 남의 회사 대장을 지우면 안 된다. */
+    /** Use the same scope for file operations and individual register edits. */
     private function visible()
     {
         $query = BoqItem::query();
-        $user = auth()->user();
+        $this->registers->applyRegisterScope($query);
 
-        if (! $user) {
-            return $query->whereRaw('1 = 0');
-        }
-        if (in_array($user->access_role, ['super_admin', 'admin'], true) || $user->access_scope === 'all_sites') {
-            return $query;
-        }
-
-        $companyId = CurrentCompany::id() ?? ($user->allowed_company_id ?: $user->employee?->company_id);
-
-        return $companyId
-            ? $query->where(fn ($q) => $q->where('company_id', $companyId)->orWhereNull('company_id'))
-            : $query->whereRaw('1 = 0');
+        return $query;
     }
 
     private function project(mixed $projectId): ?Project
     {
-        $id = (int) $projectId;
-        if ($id <= 0) {
-            return null;
-        }
+        $query = Project::query();
+        $this->registers->applyRegisterScope($query);
 
-        $project = Project::query()->find($id);
-        if (! $project) {
-            return null;
-        }
-
-        $user = auth()->user();
-        if ($user && ! in_array($user->access_role, ['super_admin', 'admin'], true)
-            && $user->access_scope !== 'all_sites') {
-            $companyId = CurrentCompany::id() ?? ($user->allowed_company_id ?: $user->employee?->company_id);
-            if ($companyId && $project->company_id && (int) $project->company_id !== (int) $companyId) {
-                return null;
-            }
-        }
-
-        return $project;
+        return $query->find((int) $projectId);
     }
 
     private function fileName(Project $project, string $suffix = ''): string
