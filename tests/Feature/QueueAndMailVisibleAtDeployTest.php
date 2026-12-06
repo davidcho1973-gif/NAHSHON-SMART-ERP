@@ -184,6 +184,18 @@ class QueueAndMailVisibleAtDeployTest extends TestCase
         $this->assertFalse($snapshot['working']);
     }
 
+    public function test_receipt_intake_backlog_is_monitored_without_consuming_paused_documents(): void
+    {
+        $this->queueJob('receipt-inbox', minutesAgo: 20);
+        $this->queueJob('documents', minutesAgo: 100);
+        $snapshot = QueueHealth::snapshot();
+        $this->assertSame(['documents', 'receipt-inbox'], $snapshot['served']['queues']);
+        $this->assertSame([], $snapshot['unserved']['queues']);
+        $this->assertFalse($snapshot['working']);
+        $this->assertSame(2, $snapshot['served']['pending']);
+        $this->assertDatabaseCount('jobs', 2);
+    }
+
     public function test_the_deploy_log_line_carries_both(): void
     {
         // 요약은 접혀 있을 수 있다. 한 줄 로그에 남아야 나중에 되짚을 수 있다.
