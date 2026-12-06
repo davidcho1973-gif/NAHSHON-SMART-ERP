@@ -1,3 +1,8 @@
+## COWORK (Claude) — 2026-12-06 Bulk and automated mail is preserved but not auto-analyzed
+- Root cause: every message from a connected mailbox became a business document and was queued for flagship-GPT analysis, so newsletters, account notices and Slack confirmations were analyzed at cost and left analysis-failure alerts (seen on live 2026-12-06).
+- Change: `EmailMessageIngestor` detects bulk/automated mail only from standard headers — `Precedence: bulk|list|junk`, `List-Unsubscribe`/`List-Id`, `Auto-Submitted` other than `no` — and then keeps the original, message record and document but sets `ai_status=uploaded` with `ai_payload.auto_analysis_skipped` instead of dispatching analysis. Attachments of such mail are still analyzed (invoices from billing systems). Business platform domains in `MAIL_ALWAYS_ANALYZE_DOMAINS` (default `procore.com,autodesk.com`) are always analyzed. The inbox explains skipped threads and the existing [분석] request still works (`uploaded → queued`).
+- Locked by `MailBulkAutoAnalysisSkipTest` (header cases incl. folded headers, human mail unchanged, platform allow-list, attachments analyzed, on-request analysis).
+
 ## COWORK (Claude) — 2026-12-06 Offboarding asks for held equipment and vehicles back
 - Root cause: the offboarding cascade revoked "keys" (account, badge QR, devices, rooms, push) but left the person's open equipment and vehicle rentals untouched, so the ledger kept showing a former employee holding company assets and nobody was asked to recover them.
 - Change: when an employee becomes terminated/inactive and still has open equipment or vehicle rentals, raise one `offboarding_asset_recovery` alert listing them, and, when the acting user can see the site, open a rental work follow-up per equipment rental. Assets are never auto-returned: changing the ledger before the item is physically back would falsify location and cut rental cost early. The follow-up only closes on a real return record (existing `equipment_rental` rule).
@@ -748,6 +753,7 @@ Owner requested removal of pay viewing from the worker app. Removed the pay tab,
 
 | Date | Worker | Area | Summary | Commit / Status | Verification |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-06 | COWORK | Mail bulk auto-analysis skip | Bulk/automated mail (standard headers) is preserved but not auto-analyzed; attachments and platform domains still analyzed | `cowork/mail-bulk-auto-analysis-skip` | `MailBulkAutoAnalysisSkipTest`; full CI on PR |
 | 2026-12-06 | COWORK | Offboarding asset recovery | Alert + rental follow-ups for equipment/vehicles still held by an offboarded employee; no automatic return | `cowork/offboarding-asset-recovery` | `OffboardingAssetRecoveryTest`; full CI on PR |
 | 2026-12-06 | COWORK | Daily report auto-send hold | Missing report/empty plan in automatic send is a hold, not a critical failure; automatic targets limited to active sites | `cowork/daily-report-auto-send-hold` | `DailyReportAutoSendHoldTest`; full CI on PR |
 | 2026-12-05 | CODEX | Work follow-up lifecycle | Opt-in chat discovery, canonical task adapters, next checks and evidence-based closure | `codex/work-followup-engine` implementation; release pending | PostgreSQL/UI regression; live Gemini sample after deployment |
