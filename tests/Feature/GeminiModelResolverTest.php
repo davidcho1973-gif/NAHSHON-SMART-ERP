@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Services\Ocr\GeminiOcrEngine;
 use App\Support\GeminiModelResolver;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -13,6 +15,24 @@ use Tests\TestCase;
  */
 class GeminiModelResolverTest extends TestCase
 {
+    public function test_engine_preserves_typed_transient_provider_failure_for_bounded_queue_retry(): void
+    {
+        Http::fake(function ($request) {
+            if (str_contains($request->url(), ':generateContent')) {
+                return Http::response(['error' => ['message' => 'Synthetic unavailable']], 503);
+            }
+
+            return Http::response(['models' => [['name' => 'models/gemini-2.5-flash', 'supportedGenerationMethods' => ['generateContent']]]]);
+        });
+        try {
+            app(GeminiOcrEngine::class)->analyze([], 'Synthetic', ['type' => 'OBJECT']);
+            $this->fail('Provider failure must not produce a success result.');
+        } catch (\RuntimeException $e) {
+            $this->assertInstanceOf(RequestException::class, $e->getPrevious());
+            $this->assertSame(503, $e->getPrevious()->response->status());
+        }
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
