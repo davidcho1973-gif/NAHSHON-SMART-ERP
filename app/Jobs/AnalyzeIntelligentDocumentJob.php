@@ -79,15 +79,21 @@ class AnalyzeIntelligentDocumentJob implements ShouldQueue
         });
     }
 
+    /** Single source of truth for which durable queue handles a document. */
+    public static function queueFor(IntelligentDocument $document): string
+    {
+        return $document->isChatIntake() ? 'chat-analysis' : match ($document->source) {
+            'email', 'email_attachment' => 'mail-intake',
+            'chat' => 'chat-analysis',
+            default => 'documents',
+        };
+    }
+
     /** Collection, manual retry and recovery must use the same durable worker. */
     public static function dispatchDocument(IntelligentDocument $document): void
     {
         static::dispatch($document->id)->onConnection('document-analysis')
-            ->onQueue($document->isChatIntake() ? 'chat-analysis' : match ($document->source) {
-                'email', 'email_attachment' => 'mail-intake',
-                'chat' => 'chat-analysis',
-                default => 'documents',
-            })
+            ->onQueue(static::queueFor($document))
             ->afterCommit();
     }
 
