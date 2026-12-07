@@ -71,6 +71,56 @@ class DailyHeadcountService
     }
 
     /**
+     * 금일 및 누적 공수(Man-Hours) — attendance_logs 정본에서 동일 규칙으로 합산한다.
+     *
+     * 미마감 출근(clock_out 없음)은 추측으로 더하지 않고 닫힌 근무 구간만 센다.
+     *
+     * @return array{todayHours: float, cumulativeHours: float, workDays: int}
+     */
+    public function manHoursSummary(?int $siteId, string $throughDate): array
+    {
+        $logs = AttendanceLog::query()
+            ->whereDate('attendance_date', '<=', $throughDate)
+            ->where('status', '!=', 'rejected')
+            ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+            ->orderBy('employee_id')
+            ->orderBy('attendance_date')
+            ->orderBy('event_at')
+            ->orderBy('id')
+            ->get(['employee_id', 'attendance_date', 'event_type', 'event_at']);
+
+        $openByKey = [];
+        $todaySeconds = 0;
+        $totalSeconds = 0;
+        $workDates = [];
+
+        foreach ($logs as $log) {
+            $day = $log->attendance_date instanceof Carbon
+                ? $log->attendance_date->toDateString()
+                : substr((string) $log->attendance_date, 0, 10);
+            $key = ((int) $log->employee_id).'|'.$day;
+
+            if ($log->event_type === 'clock_in') {
+                $workDates[$day] = true;
+                $openByKey[$key] ??= $log->event_at;
+            } elseif ($log->event_type === 'clock_out' && isset($openByKey[$key])) {
+                $seconds = max(0, $openByKey[$key]->diffInSeconds($log->event_at));
+                $totalSeconds += $seconds;
+                if ($day === $throughDate) {
+                    $todaySeconds += $seconds;
+                }
+                unset($openByKey[$key]);
+            }
+        }
+
+        return [
+            'todayHours' => round($todaySeconds / 3600, 1),
+            'cumulativeHours' => round($totalSeconds / 3600, 1),
+            'workDays' => count($workDates),
+        ];
+    }
+
+    /**
      * @return array{
      *   date: string, siteId: ?int, siteName: ?string,
      *   direct: array{count: int, workedHours: float, avgHours: float, open: int},

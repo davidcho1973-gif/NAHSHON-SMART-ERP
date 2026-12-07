@@ -260,3 +260,74 @@ test('auto-polling stops cleanly if the user navigates away from the daily repor
   assert.equal(pollCount, 1, 'must not call API after page unmount');
   assert.equal(h.activeTimerCount(), 0);
 });
+
+test('completed closing view renders man-hours, schedule, trade reports, materials, ledgers, and escapes HTML', async () => {
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return { success: true, date: '2026-12-06', status: 'submitted', plan: { workScope: '3층 배관', crews: [{ headcount: 6 }] }, suggested: {} };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [{ id: 20, date: '2026-12-06', status: 'done' }] };
+    }
+    if (method === 'api_getDailyClosing') {
+      return {
+        success: true,
+        id: 20,
+        date: '2026-12-06',
+        status: 'done',
+        narrative: { headline: '정상 마감' },
+        metrics: {
+          labor: { final: 6, reported: 6, actualQr: 6, gap: 0, todayHours: 48.0, cumulativeHours: 320.5 },
+          schedule: { rate: 58, tasks: 12, done: 7 },
+          tradeReports: {
+            total: 2, submitted: 1, missing: 1, missingTrades: ['전기'],
+            rows: [
+              { trade: '배관', submitted: true, submittedAt: '17:10', headcount: 6, submittedBy: '이반장', highlights: ['3층 입상 완료'] },
+              { trade: '전기', submitted: false, headcount: 3, submittedBy: null, highlights: [] },
+            ],
+          },
+          materials: {
+            hasActivity: true,
+            receipts: [{ vendor: '<img src=x onerror=alert(1)>Ferguson', poNo: 'PO-1', deliveryNo: 'D-1', items: ['동관 40 EA'], statusLabel: '입고 확정' }],
+            movements: [{ kindLabel: '사용', itemName: '동관', quantity: '12', unit: 'EA', wbsCode: 'M-101', note: '3층' }],
+            requests: [{ code: 'PR-000001', summary: '밸브 세트', statusLabel: '구매완료' }],
+            orders: [{ orderNumber: 'ORD-88', vendor: 'Valve Co', amount: 1250, currency: 'USD' }],
+          },
+          office: { total: 1, items: [{ label: '제출물', summary: '후드 도면 발송', target: '23 05 00', state: '반영' }] },
+          ledgers: {
+            hasActivity: true,
+            submittals: [{ csi: '23 05 00', title: '주방 후드 샵드로잉', gate: true, status: '작성중', overdue: true, plannedOn: '2026-12-05' }],
+            claims: [{ contractTitle: '703K 본계약', revision: 1, status: 'sent', reference: 'CLM-1' }],
+            followups: [{ title: '리프트 반납 확인', status: 'attention', overdue: true, nextAction: '증빙 확인', dueAt: '2026-12-05' }],
+          },
+        },
+      };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-06';
+  h.app.render();
+  await settle();
+  await settle();
+
+  const full = h.getFullHtml();
+  assert.match(full, /48\.0h/);
+  assert.match(full, /320\.5h/);
+  assert.match(full, /58% \(7\/12\)/);
+  assert.match(full, /공종 · 부서별 보고 \(1\/2 제출\)/);
+  assert.match(full, /미제출: 전기/);
+  assert.match(full, /자재 · 구매 · 입고 · 수불/);
+  assert.match(full, /시공 완료를 뜻하지 않습니다/);
+  assert.match(full, /ORD-88/);
+  assert.match(full, /사무 · 공식 원장 현황/);
+  assert.match(full, /\[필수\] 주방 후드 샵드로잉/);
+  assert.match(full, /703K 본계약/);
+  assert.match(full, /리프트 반납 확인/);
+  assert.doesNotMatch(full, /<img src=x/);
+  assert.match(full, /&lt;img src=x/);
+});
+
