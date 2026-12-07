@@ -65,6 +65,23 @@ class Company extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        // 자사가 되는 순간 기본 부서(경영지원·공무·안전·현장운영)가 생긴다.
+        // 부서가 없으면 직원 등록에서 고를 것이 없어 조직이 다시 «팀» 하나로 돌아간다.
+        static::saved(function (Company $company): void {
+            if ($company->company_type === self::TYPE_OWN
+                && ($company->wasRecentlyCreated || $company->wasChanged('company_type'))) {
+                Department::ensureDefaults($company);
+            }
+        });
+    }
+
+    public function departments(): HasMany
+    {
+        return $this->hasMany(Department::class)->orderBy('sort');
+    }
+
     public function sites(): BelongsToMany
     {
         return $this->belongsToMany(Site::class, 'company_site');
