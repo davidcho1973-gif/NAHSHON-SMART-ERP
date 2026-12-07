@@ -214,8 +214,13 @@ class OpsLaborAndClosingTest extends TestCase
 
         $res->assertStatus(200)->assertJson(['success' => true, 'status' => 'writing']);
 
-        // 요청 안에서 AI 를 부르지 않는다 — 마감도 응답 후에 작성된다.
-        Bus::assertDispatchedAfterResponse(WriteDailyClosingReportJob::class);
+        // 요청 안에서 AI 를 부르지 않고, PHP-FPM 에 묶이는 afterResponse 대신 전용 DB 큐로 보낸다.
+        Bus::assertDispatched(WriteDailyClosingReportJob::class, function (WriteDailyClosingReportJob $job) use ($res): bool {
+            return $job->reportId === (int) $res->json('reportId')
+                && $job->connection === WriteDailyClosingReportJob::CONNECTION
+                && $job->queue === WriteDailyClosingReportJob::QUEUE;
+        });
+        Bus::assertNotDispatchedAfterResponse(WriteDailyClosingReportJob::class);
 
         $report = DailyClosingReport::find($res->json('reportId'));
         $this->assertSame('writing', $report->status);

@@ -206,6 +206,11 @@ Schedule::command('queue:work document-analysis --queue=purchase-notifications,p
     ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'purchase-notifications,purchases,claim-evidence'))
     ->everyMinute()->withoutOverlapping(15)->runInBackground();
 
+// Durable daily closing report generation: never depend on afterResponse, which PHP-FPM can kill mid-AI call.
+Schedule::command('queue:work document-analysis --queue=daily-closing --stop-when-empty --max-time=50 --tries=1 --timeout=600')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'daily-closing'))
+    ->everyMinute()->name('daily-closing-worker')->withoutOverlapping(15)->runInBackground();
+
 // Reuse the existing bounded worker; enabled contracts retain the authorizing manager.
 Schedule::command('claims:sync-evidence')->everyTenMinutes()->withoutOverlapping(15);
 

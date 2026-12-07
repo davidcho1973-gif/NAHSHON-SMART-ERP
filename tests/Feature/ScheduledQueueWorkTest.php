@@ -39,7 +39,7 @@ class ScheduledQueueWorkTest extends TestCase
         $this->app->instance(Schedule::class, $schedule);
         require base_path('routes/console.php');
         $workers = array_values(array_filter($schedule->events(), fn ($event) => str_contains((string) $event->command, 'queue:work ') && str_contains($event->command, '--stop-when-empty')));
-        $this->assertCount(6, $workers);
+        $this->assertCount(7, $workers);
         $paused = $this->insert('documents', now()->timestamp - 100);
         foreach ($workers as $worker) {
             $this->assertFalse($worker->filtersPass($this->app), $worker->command);

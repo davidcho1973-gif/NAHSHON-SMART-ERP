@@ -68,6 +68,7 @@ class StuckAnalysisReaper
         }
 
         app(DocumentEvidenceBatchService::class)->recoverStartedBatches();
+        app(\App\Services\Ops\DailyClosingService::class)->reapStuck($minutes);
 
         return ['total' => $requeued + $failed, 'requeued' => $requeued, 'failed' => $failed];
     }
