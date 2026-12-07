@@ -72,9 +72,12 @@ class DailyPlanService
 
         // ── 오늘 작업: 안전 작업카드가 가장 정확하다. 이미 공정(WBS)에 매달려 있고
         //    작업 위치·인원·물량까지 들어 있어 계획서가 요구하는 것과 모양이 같다.
+        //    대화방 «내일 할 일» 로 AI 가 만든 안전 초안 카드(NextDayPlanner)는 빼고 본다 — 그 출처는
+        //    대화 계획 자체이고, 그 카드만 보면 위험 작업이 아닌 팀의 인원이 계획서에서 사라진다.
         $cards = SafetyWorkItem::query()
             ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
             ->whereDate('work_date', $date)
+            ->where('work_code', 'not like', NextDayPlanner::CARD_PREFIX.'%')
             ->with('company:id,name')
             ->orderBy('id')
             ->get();
@@ -105,6 +108,26 @@ class DailyPlanService
                     'location' => '',
                     'work' => (string) ($r->note ?? ''),
                     'source' => '대화방 보고',
+                ])->values()->all();
+        }
+
+        // 아직 오늘 출역 보고가 없으면 <b>어제 저녁 «내일 할 일»</b> 의 계획 인원(crew_size)을 쓴다.
+        if ($crews === []) {
+            $crews = OpsIntakeItem::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->where('category', 'plan')
+                ->whereDate('occurred_on', $date)
+                ->where('status', '!=', 'dismissed')
+                ->orderBy('id')
+                ->get()
+                ->filter(fn (OpsIntakeItem $i): bool => (int) (($i->proposed ?? [])['crew_size'] ?? 0) > 0)
+                ->map(fn (OpsIntakeItem $i): array => [
+                    'company' => (string) (($i->proposed ?? [])['company'] ?? ''),
+                    'trade' => (string) (($i->proposed ?? [])['trade'] ?? ''),
+                    'headcount' => (int) $i->proposed['crew_size'],
+                    'location' => (string) (($i->proposed ?? [])['location'] ?? ''),
+                    'work' => (string) $i->summary,
+                    'source' => '«내일 할 일» 계획',
                 ])->values()->all();
         }
 
@@ -202,9 +225,12 @@ class DailyPlanService
 
         $carryOver = array_values(array_filter(array_unique($carryOver)));
 
+        // 날씨·기온: 현장 위치(위도·경도)의 그날 예보. 위치가 없거나 예보를 못 받으면 비워 둔다.
+        $forecast = $siteId ? app(SiteWeather::class)->forecast(Site::find($siteId), $date) : null;
+
         return [
-            'weather' => '',
-            'temperature' => '',
+            'weather' => $forecast['weather'] ?? '',
+            'temperature' => $forecast['temperature'] ?? '',
             'tbmTime' => '07:00',
             'tbmLeader' => '',
             'tbmHeadcount' => array_sum(array_column($crews, 'headcount')),

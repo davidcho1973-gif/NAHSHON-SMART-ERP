@@ -133,6 +133,10 @@ Schedule::command('ops:remind-trade-report')->everyTenMinutes();
 // 상황실(site_ops)은 글마다 바로 읽으므로 여기서 빠진다(RoomConversationReader).
 Schedule::command('ops:read-rooms')->everyTenMinutes()->withoutOverlapping(30)->runInBackground();
 
+// 다음 날 준비 — 대화방 «내일 할 일» 의 위험 작업(크레인·전기·고소 등)마다 AI 안전계획 초안(검토중),
+// 저녁 6시에 내일 계획이 없거나 아침 7시 30분에 오늘 보고가 없으면 현장 방에 한 번 묻는다(NextDayPlanner).
+Schedule::command('ops:prepare-next-day')->everyFifteenMinutes()->withoutOverlapping(30)->runInBackground();
+
 // 현장 상황실 하루 요약 — 일과 종료 무렵.
 foreach (SiteSchedule::timezones() as $timezone) {
     Schedule::command('ops:digest --timezone='.$timezone)->dailyAt(Org::time('schedule.ops_digest_at', '18:00'))->timezone($timezone)->withoutOverlapping(30);
