@@ -183,6 +183,10 @@ Schedule::command('wbs:recompute-cpm')->dailyAt(Org::time('schedule.cpm_recomput
 // "AI 분석 중"에서 멈춘 문서 되살리기 — 작업 프로세스가 죽으면 상태를 되돌릴 사람이 없다.
 // 한 번은 자동 재시도, 그래도 멈추면 실패로 표시해 사용자가 알 수 있게 한다.
 Schedule::command('docs:reap-stuck')->everyTenMinutes();
+// 큐 위생 관리: 옛 큐 고아 SyncMailboxJob·완료 문서 무의미 작업·오배정 이메일/채팅 분석 작업과
+// 보관기간(7일) 경과 또는 이미 해소된 failed_jobs 이력을 10분 주기로 안전 정리한다(일반 documents 보류 작업 보존).
+Schedule::command('ops:hygiene-queues --apply')->everyTenMinutes()->withoutOverlapping(10);
+Schedule::command('queue:prune-failed --hours=168')->dailyAt('04:15')->withoutOverlapping(10);
 Schedule::command('cad-ai:prune')->everyMinute()->withoutOverlapping();
 
 // Connected Outlook inboxes: incremental cursors make this cheap when nothing changed.
