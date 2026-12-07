@@ -156,6 +156,31 @@ class ChatProductionSafetyTest extends TestCase
         $this->assertSame([], $realDisk->allFiles());
     }
 
+    public function test_four_photos_share_one_message_and_retry_does_not_duplicate_the_album(): void
+    {
+        $clientId = (string) Str::uuid();
+        $payload = fn () => [
+            'client_message_id' => $clientId,
+            'body' => 'Four site photos',
+            'files' => array_map(fn ($number) => UploadedFile::fake()->image("site-{$number}.jpg", 120, 90), range(1, 4)),
+        ];
+        $first = $this->actingAsPersonalAppUser($this->owner)
+            ->postJson(route('communication.store', $this->room), $payload())->assertOk();
+        $messageId = $first->json('id');
+        $this->postJson(route('communication.store', $this->room), $payload())
+            ->assertOk()->assertJsonPath('id', $messageId);
+
+        $this->assertDatabaseCount('communication_messages', 1);
+        $this->assertDatabaseCount('communication_message_files', 4);
+        $files = CommunicationMessageFile::all();
+        $this->assertSame([$messageId], $files->pluck('communication_message_id')->unique()->values()->all());
+        $this->assertCount(4, Storage::disk('local')->allFiles());
+        foreach ($files as $file) {
+            Storage::disk($file->disk)->assertExists($file->path);
+            $this->assertTrue($file->isImage());
+        }
+    }
+
     public function test_owner_can_rename_remove_a_member_and_archive_without_erasing_history(): void
     {
         $memberUser = $this->person('Member');

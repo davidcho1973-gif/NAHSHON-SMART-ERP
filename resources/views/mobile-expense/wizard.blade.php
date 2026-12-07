@@ -612,7 +612,7 @@
     </form>
   </div>
 
-  <script src="{{ asset('js/receipt-photo.js') }}"></script>
+  <script src="{{ asset('js/receipt-photo.js') }}?v={{ hash_file('sha256', public_path('js/receipt-photo.js')) }}"></script>
   <script src="{{ asset('js/document-photos.js') }}?v={{ filemtime(public_path('js/document-photos.js')) }}"></script>
 <script>
     let currentStep = 1;
