@@ -22,7 +22,7 @@ class QueueHygieneTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_hygiene_reproduces_and_resolves_nahshon_backlog_while_preserving_paused_documents_and_active_failures(): void
+    public function test_hygiene_reproduces_and_resolves_legacy_backlog_while_preserving_paused_documents_and_active_failures(): void
     {
         $userA = User::factory()->create();
         $userB = User::factory()->create();
@@ -31,7 +31,7 @@ class QueueHygieneTest extends TestCase
             'user_id' => $userA->id,
             'provider' => 'microsoft',
             'provider_user_id' => 'ms-active-1',
-            'email' => 'ops@nahshon.test',
+            'email' => 'ops@example.test',
             'access_token' => 'tok',
             'status' => 'active',
             'last_synced_at' => now()->subMinutes(5),
@@ -41,7 +41,7 @@ class QueueHygieneTest extends TestCase
             'user_id' => $userB->id,
             'provider' => 'microsoft',
             'provider_user_id' => 'ms-err-2',
-            'email' => 'broken@nahshon.test',
+            'email' => 'broken@example.test',
             'access_token' => 'tok',
             'status' => 'error',
             'last_synced_at' => now()->subDays(3),
@@ -53,7 +53,7 @@ class QueueHygieneTest extends TestCase
         $pausedUploadDoc = $this->makeDocument('dropzone', 'queued');
         $stillFailedDoc = $this->makeDocument('email_attachment', 'failed');
 
-        // 1) 옛 documents/default 큐에 갇힌 고아 SyncMailboxJob (나손 148건 재현)
+        // 1) 옛 documents/default 큐에 갇힌 고아 SyncMailboxJob (148건 적체 재현)
         $orphan1 = $this->insertJob('documents', new SyncMailboxJob($activeConn->id), minutesAgo: 7558);
         $orphan2 = $this->insertJob('documents', new SyncMailboxJob($activeConn->id), minutesAgo: 7500);
         $orphanDefault = $this->insertJob('default', new SyncMailboxJob($activeConn->id), minutesAgo: 7400);
@@ -143,7 +143,7 @@ class QueueHygieneTest extends TestCase
             'user_id' => $user->id,
             'provider' => 'microsoft',
             'provider_user_id' => 'ms-health-1',
-            'email' => 'health@nahshon.test',
+            'email' => 'health@example.test',
             'access_token' => 'tok',
             'status' => 'active',
             'last_synced_at' => now()->subMinutes(2),
@@ -173,7 +173,7 @@ class QueueHygieneTest extends TestCase
             'user_id' => $user->id,
             'provider' => 'microsoft',
             'provider_user_id' => 'ms-dedup-1',
-            'email' => 'dedup@nahshon.test',
+            'email' => 'dedup@example.test',
             'access_token' => 'tok',
             'status' => 'active',
         ]);
@@ -201,7 +201,7 @@ class QueueHygieneTest extends TestCase
             'user_id' => $user->id,
             'provider' => 'microsoft',
             'provider_user_id' => 'ms-reserved-1',
-            'email' => 'reserved@nahshon.test',
+            'email' => 'reserved@example.test',
             'access_token' => 'tok',
             'status' => 'active',
         ]);

@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\DB;
  * 큐 적체·실패 이력 위생 관리의 단일 기준점.
  *
  * ── 왜 필요한가 ────────────────────────────────────────────────────────
- * 2026-12 나손 운영에서 documents 큐에 151건(최장 7558분), failed_jobs에 221건이
+ * 운영 환경에서 documents 큐에 151건(최장 7558분), failed_jobs에 221건이
  * 계속 경고를 띄웠다. 실측 분류 결과:
  *   1) 옛 큐(documents)에 갇힌 SyncMailboxJob 148건 — 현행은 mail-intake 전용이며
  *      mailboxes:sync 에 중복 방지가 없어 5분마다 누적된 고아 작업.
