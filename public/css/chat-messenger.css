@@ -82,4 +82,13 @@
 .chat-purchase-card p{overflow-wrap:anywhere}.purchase-origin{font-size:12px}
 @media(min-width:1400px){.chat-messenger #thread{padding-left:4%;padding-right:4%}}
 
+/* One message, one photo album. Documents keep a full-width row and evidence
+   status/retry controls remain attached to the individual original file. */
+.chat-messenger .files.photo-album{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;width:min(360px,62vw);padding:4px;border:1px solid #dce3ef;border-radius:16px;background:#fff;box-sizing:border-box}
+.chat-messenger .files.photo-album>div{min-width:0;overflow-wrap:anywhere}
+.chat-messenger .files.photo-album>div:not(.photo-album-item){grid-column:1/-1}
+.chat-messenger .photo-album .photo-album-image{display:block;aspect-ratio:1;overflow:hidden;border-radius:10px;background:#eef2f7}
+.chat-messenger .files.photo-album .photo-album-image img{width:100%;max-width:none;height:100%;object-fit:cover;border-radius:0}
+.chat-messenger .photo-album-image:focus-visible{outline:3px solid #3548e8;outline-offset:2px}
+
 @media(max-width:820px){.chat-room-header-actions{flex-wrap:wrap;justify-content:flex-end}.chat-messenger .top{gap:8px}.chat-room-header-actions .peo{font-size:12px;white-space:nowrap}}

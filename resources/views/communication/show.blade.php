@@ -507,7 +507,10 @@
 
     function filesHtml(files) {
         if (!files || !files.length) return '';
-        return '<div class="files">' + files.map(function (f) {
+        // Group only photos belonging to this send; keep each original and ERP status.
+        var photoCount = files.filter(function (f) { return f.isImage && f.url; }).length;
+        var album = photoCount > 1;
+        return '<div class="files' + (album ? ' photo-album' : '') + '"' + (album ? ' role="group" aria-label="' + esc(t('사진 묶음')) + ' (' + photoCount + ')"' : '') + '>' + files.map(function (f) {
             var labels = {verified:'OneDrive 저장됨', queued:'OneDrive 보관 대기', saving:'OneDrive 저장 중', failed:'OneDrive 저장 재시도 필요', paused:'OneDrive 보관 중지'};
             var cloud = f.archiveStatus ? '<span class="file-cloud" role="status" title="' + esc(t(labels[f.archiveStatus] || 'OneDrive 보관 대기')) + '">' + (f.archiveStatus === 'verified' ? '☁ ✓' : f.archiveStatus === 'failed' ? '☁ !' : '☁ …') + '</span>' : '';
             if (f.receipt) {
@@ -520,7 +523,7 @@
             var retry = typeof f.retryUrl === 'string' && /^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(f.retryUrl)
                 ? '<button type="button" class="file-retry" data-file-retry="' + esc(f.retryUrl) + '">' + esc(t('다시 시도')) + '</button>' : '';
             if (f.isImage && f.url) {
-                return '<div><a href="' + esc(f.url) + '" target="_blank" rel="noopener"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '" loading="lazy"></a>' + cloud + retry + '</div>';
+                return '<div class="photo-album-item"><a class="photo-album-image" href="' + esc(f.url) + '" target="_blank" rel="noopener"><img src="' + esc(f.url) + '" alt="' + esc(f.name) + '" loading="lazy"></a>' + cloud + retry + '</div>';
             }
             var open = f.url ? '<a class="filecard" href="' + esc(f.url) + '" target="_blank" rel="noopener">' : '<a class="filecard">';
             return '<div>' + open + '<span>📎</span><span><span class="nm">' + esc(f.name) + '</span><br><span class="sz">' + esc(f.size) + '</span></span></a>' + cloud + retry + '</div>';

@@ -40,6 +40,19 @@ test('original mode and decoding failure retain exact source files', async () =>
   assert.equal(a.files[0],original);assert.equal(calls,0);
   const b=new Payload([original]);await s.uploads.preparePayload(b,false);assert.equal(b.files[0],original);
 });
+
+test('four selected photos are sent in one request with one stable message identity', async () => {
+  const s=setup(async file=>file);
+  const files=Array.from({length:4},(_,i)=>({name:`photo-${i}.jpg`,size:100}));
+  const payload=new Payload(files);
+  const pending=s.uploads.send({action:'/messages/25'},payload,'csrf',{});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(s.requests.length,1);
+  assert.equal(s.requests[0].payload.files.length,4);
+  assert.equal(s.requests[0].payload.clientId,'stable-retry-id');
+  s.requests[0].status=200;s.requests[0].responseText='{"success":true,"id":90}';s.requests[0].onload();
+  assert.equal((await pending).id,90);
+});
 test('decoding multiple large photos is bounded to one at a time', async () => {
   let running=0,peak=0;
   const s=setup(async file=>{running++;peak=Math.max(peak,running);await new Promise(r=>setImmediate(r));running--;return file;});
