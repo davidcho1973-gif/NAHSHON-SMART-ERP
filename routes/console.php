@@ -201,6 +201,11 @@ Schedule::command('queue:work meeting-analysis --queue=meetings --stop-when-empt
 // (매시간인 이유: 배포 후 첫 축적을 사람이 콘솔 없이 한 시간 안에 받게 하려고.)
 Schedule::command('erp:harvest-knowledge')->hourly();
 
+// 인사 빈칸 점검 — 여권·비자·I-94·항공권에서 읽은 값으로 직원 정보를 다시 채운다.
+// 문서 분석 직후에도 흐르지만, 그때 직원이 없었거나 이 기능 이전에 분석된 서류를
+// 놓치지 않으려고 매시간 다시 본다. 남은 빈칸은 회사별 알림 하나로 남는다.
+Schedule::command('hr:autofill-sweep')->hourly()->withoutOverlapping(30);
+
 // Durable purchase analysis and notifications survive closing the personal app.
 Schedule::command('queue:work document-analysis --queue=purchase-notifications,purchases,claim-evidence --stop-when-empty --max-time=50 --tries=1 --timeout=600')
     ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'purchase-notifications,purchases,claim-evidence'))

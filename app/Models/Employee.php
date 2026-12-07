@@ -169,6 +169,12 @@ class Employee extends Model
         'employment_status',
         'employment_type',
         'visa_expires_on',
+        'visa_type',
+        'arrived_on',
+        'departure_planned_on',
+        'arrival_flight',
+        'departure_flight',
+        'department_id',
         'safety_training_expires_on',
         'attendance_app_role',
         'attendance_app_scope',
@@ -200,6 +206,8 @@ class Employee extends Model
             'badge_analysis_payload' => 'array',
             'start_date' => 'date',
             'visa_expires_on' => 'date',
+            'arrived_on' => 'date',
+            'departure_planned_on' => 'date',
             'safety_training_expires_on' => 'date',
             'payload' => 'array',
         ];
@@ -244,6 +252,9 @@ class Employee extends Model
             'badge_company_name',
             'nationality',
             'role',
+            'visa_type',
+            'arrival_flight',
+            'departure_flight',
             'attendance_app_role',
             'attendance_app_scope',
         ] as $field) {
@@ -282,6 +293,12 @@ class Employee extends Model
     public function team(): BelongsTo
     {
         return $this->belongsTo(Team::class);
+    }
+
+    /** 본사 부서 — 회사에 붙는다. 현장 작업반(team)과 다른 단위다. */
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
     }
 
     /**

@@ -12,6 +12,7 @@ use App\Services\Communication\ChatDocumentReplyConnector;
 use App\Services\Equipment\DocumentEquipmentConnector;
 use App\Services\Finance\BillingInflowConnector;
 use App\Services\Finance\DocumentExpenseConnector;
+use App\Services\Hr\PersonnelAutofill;
 use App\Services\ReceiptInbox\ReceiptInboxAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -173,6 +174,17 @@ class DocumentIntelligenceService
                 }
 
                 return $document->fresh(['company', 'site', 'project', 'actionItems']);
+            }
+
+            // 여권·비자·I-94·항공권 → 직원 정보의 빈칸. 비공개 문서·검토 대기 문서도 거둔다 —
+            // 인사 사실은 문서를 공개하는 일이 아니고, 넣는 규칙(빈칸만·사람 값은 안 덮음)이 따로 지킨다.
+            // 중복 원본은 이미 거둔 원본이 있으니 건너뛴다.
+            if (empty($document->ai_payload['duplicate_document_id'])) {
+                try {
+                    DB::transaction(fn () => app(PersonnelAutofill::class)->harvest($document));
+                } catch (\Throwable $e) {
+                    report($e);
+                }
             }
 
             // Preserve both originals and existing links. A duplicate/uncertain scope must

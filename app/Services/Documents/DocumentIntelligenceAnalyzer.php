@@ -276,6 +276,18 @@ class DocumentIntelligenceAnalyzer
     money의 인쇄 총액을 수기 값으로 덮어쓰지 않는다. 없는 값은 만들어내지 않는다.
 17. evidence.process_hints는 자료에 실제 보이는 공종·품목·규격·작업 위치의 짧은 검색어다.
     공정 번호나 계약·현장 연결을 추측하거나 기성 승인·청구금액을 확정하지 않는다.
+18. 이 문서가 <b>사람의 체류·이동 서류</b>(여권, 비자, I-94 입국기록, 항공권·e-ticket·여정표,
+    취업허가)이면 people 에 그 사람마다 한 줄을 넣는다. 아니면 people 은 빈 배열이다.
+    - document_kind 는 passport/visa/i94/flight_itinerary/work_permit 중 하나.
+    - surname·given_names 는 서류의 영문 표기 그대로(예: KIM / CHULSOO). native_name 은 한글 등 본국 표기가
+      인쇄돼 있을 때만. full_name 은 서류에 적힌 전체 이름.
+    - nationality 는 국적을 영어 국가명으로(예: Korea, Mexico).
+    - visa_type 은 비자 종류(예: E-2, L-1, B-1, H-2B, ESTA). visa_expires_on 은 비자 만료일 또는
+      I-94 의 Admit Until Date. 날짜는 모두 YYYY-MM-DD 이며 서류에 없으면 빈 문자열.
+    - 항공권이면 미국 도착편의 날짜를 arrival_date, 편명을 arrival_flight 에, 미국에서 떠나는 편의 날짜를
+      departure_date, 편명을 departure_flight 에 넣는다. I-94 의 최근 입국일도 arrival_date 다.
+    - 여권번호·생년월일·주소는 넣지 않는다. confidence 는 그 사람 값 전체에 대한 0~100 이다.
+    - 이 문서에는 사람 정보가 담겨 있으므로 confidentiality 는 restricted, category 는 hr 로 둔다.
 
 direction은 incoming/outgoing/internal, confidentiality는 public/internal/confidential/restricted 중 하나다.
 severity는 critical/high/warning/normal 중 하나다. confidence는 0~100 숫자다.
@@ -377,6 +389,27 @@ PROMPT
                         'items' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'properties' => [
                             'description' => ['type' => 'STRING'], 'quantity' => ['type' => 'NUMBER'], 'amount' => ['type' => 'NUMBER'],
                         ]]],
+                    ],
+                ],
+                'people' => [
+                    'type' => 'ARRAY',
+                    'items' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'document_kind' => ['type' => 'STRING'],
+                            'full_name' => ['type' => 'STRING'],
+                            'surname' => ['type' => 'STRING'],
+                            'given_names' => ['type' => 'STRING'],
+                            'native_name' => ['type' => 'STRING'],
+                            'nationality' => ['type' => 'STRING'],
+                            'visa_type' => ['type' => 'STRING'],
+                            'visa_expires_on' => ['type' => 'STRING'],
+                            'arrival_date' => ['type' => 'STRING'],
+                            'arrival_flight' => ['type' => 'STRING'],
+                            'departure_date' => ['type' => 'STRING'],
+                            'departure_flight' => ['type' => 'STRING'],
+                            'confidence' => ['type' => 'NUMBER'],
+                        ],
                     ],
                 ],
                 'action_items' => [

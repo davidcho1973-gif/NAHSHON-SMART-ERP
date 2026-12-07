@@ -4,6 +4,7 @@ namespace App\Services\Admin;
 
 use App\Models\AuthEvent;
 use App\Models\Company;
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\PushSubscription;
 use App\Models\Site;
@@ -12,10 +13,13 @@ use App\Models\UnifiedAlert;
 use App\Models\User;
 use App\Models\WorkerEnrollment;
 use App\Services\Attendance\DailyHeadcountService;
+use App\Services\Hr\CrewTeamResolver;
+use App\Services\Hr\PersonnelAutofill;
 use App\Services\Push\WebPushSender;
 use App\Support\AccessPolicy;
 use App\Support\CurrentCompany;
 use App\Support\JobAccess;
+use App\Support\TradeCatalog;
 use App\Support\WorkerLang;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -122,7 +126,7 @@ class EmployeeAdminService
         }
 
         $query = Employee::query()
-            ->with(['company:id,name', 'site:id,code', 'team:id,name', 'user:id,employee_id,email,access_role,account_status',
+            ->with(['company:id,name', 'site:id,code', 'team:id,name', 'department:id,name', 'user:id,employee_id,email,access_role,account_status',
                 'memberRegistration',
                 'w9Form:id,employee_id,tin_last4,certified_at'])
             ->orderBy('name');
@@ -197,8 +201,11 @@ class EmployeeAdminService
                 'siteQrUrl' => $canManage && $e->site_id ? route('gate.qr', $e->site_id) : null,
                 'teamId' => $e->team_id,
                 'team' => $e->team?->name,
+                'departmentId' => $e->department_id,
+                'department' => $e->department?->name,
                 'todayAttendance' => $attendance->get($e->id),
                 'role' => $e->role,
+                'roleLabel' => TradeCatalog::label($e->role),
                 'startDate' => $e->start_date?->toDateString(),
                 'status' => $e->employment_status,
                 'statusLabel' => self::STATUSES[$e->employment_status] ?? (string) $e->employment_status,
@@ -222,6 +229,13 @@ class EmployeeAdminService
                 'accountRole' => $e->user?->access_role,
                 'accountStatus' => $e->user?->account_status,
                 'visaExpiresOn' => $e->visa_expires_on?->toDateString(),
+                'visaType' => $e->visa_type,
+                'arrivedOn' => $e->arrived_on?->toDateString(),
+                'departurePlannedOn' => $e->departure_planned_on?->toDateString(),
+                'arrivalFlight' => $e->arrival_flight,
+                'departureFlight' => $e->departure_flight,
+                // 서류에서 AI 가 채운 칸과 그 출처 — 화면이 «서류에서 읽음» 을 표시한다.
+                'autofilled' => (object) (is_array(data_get($e->payload, 'autofill')) ? data_get($e->payload, 'autofill') : []),
                 'safetyExpiresOn' => $e->safety_training_expires_on?->toDateString(),
                 'expiring' => $expiring,
                 // W-9 제출 여부 — 1099 지급 전제조건. TIN 은 뒤 4자리만 내려간다.
@@ -288,10 +302,13 @@ class EmployeeAdminService
                     'employmentType' => $c->employmentType(),
                     'typeLabel' => $c->companyTypeLabel(),
                 ])->all(),
-            // 이 회사들이 실제로 쓰는 공정 이름 — 확인 줄에서 고르게 한다. 자유 입력만
-            // 두면 'Piping' 과 'piping' 이 다른 공정이 되어 공종별 인원이 갈린다.
-            'trades' => Employee::query()->whereNotNull('role')->where('role', '!=', '')
-                ->distinct()->orderBy('role')->pluck('role')->all(),
+            // 직종은 고르는 값이다. 자유 입력만 두면 'Piping' 과 'piping' 이 다른 공정이 되어
+            // 공종별 인원·작업반·일일보고가 갈린다. 기존 표기는 목록 뒤에 남긴다.
+            'trades' => TradeCatalog::options(),
+            'departments' => Department::query()->where('status', 'active')->orderBy('company_id')->orderBy('sort')
+                ->get(['id', 'company_id', 'name', 'code'])
+                ->map(fn (Department $d): array => ['value' => (string) $d->id, 'label' => $d->name,
+                    'companyId' => $d->company_id, 'code' => $d->code])->all(),
             'sites' => Site::query()->orderBy('code')->get(['id', 'code', 'name'])
                 ->map(fn (Site $s): array => ['value' => (string) $s->id, 'label' => $s->code.' — '.$s->name])->all(),
             'teams' => Team::query()->orderBy('name')->get(['id', 'name', 'company_id', 'site_id', 'status'])
@@ -378,7 +395,9 @@ class EmployeeAdminService
             'companyId' => $company->id,
             'employmentType' => $type,
             'siteId' => $employee->site_id,
-            'teamId' => $this->intOrNull($input['teamId'] ?? null),
+            // 팀을 넘기지 않으면 현장·회사·직종에서 작업반이 따라 나온다.
+            ...(array_key_exists('teamId', $input) ? ['teamId' => $this->intOrNull($input['teamId'])] : []),
+            ...(array_key_exists('departmentId', $input) ? ['departmentId' => $this->intOrNull($input['departmentId'])] : []),
             'role' => trim((string) ($input['role'] ?? $employee->role ?? '')),
             'startDate' => $employee->start_date?->toDateString(),
             'status' => $employee->employment_status,
@@ -554,15 +573,34 @@ class EmployeeAdminService
         }
 
         $siteId = $this->intOrNull($input['siteId'] ?? null);
-        $teamId = $this->intOrNull($input['teamId'] ?? null);
-        $sameAssignment = $row && $row->company_id == $companyId && $row->site_id == $siteId && $row->team_id == $teamId;
-        if ($teamId && ! $sameAssignment) {
+        $trade = trim((string) ($input['role'] ?? '')) ?: null;
+
+        // 작업반(팀)은 사람이 고르지 않는다 — 현장·회사·직종에서 따라 나온다(CrewTeamResolver).
+        // 팀을 직접 넘기는 호출(회사·팀 등록 화면, 예전 API)은 그 값을 그대로 존중한다.
+        $explicitTeam = array_key_exists('teamId', $input);
+        $newCrewNeeded = false;
+        if ($explicitTeam) {
+            $teamId = $this->intOrNull($input['teamId']);
+        } elseif ($row && $row->company_id == $companyId && $row->site_id == $siteId && (string) $row->role === (string) $trade
+            && ($row->team_id || ! $trade)) {
+            // 소속이 그대로면 지금 팀을 지킨다(반장이 손으로 옮긴 팀일 수 있다).
+            $teamId = $row->team_id;
+        } else {
+            $crew = $companyId && $siteId && $trade
+                ? Team::query()->where('company_id', $companyId)->where('site_id', $siteId)
+                    ->where('trade_type', $trade)->where('status', 'active')->orderBy('id')->first()
+                : null;
+            $teamId = $crew?->id;
+            $newCrewNeeded = ! $crew && $companyId && $siteId && $trade;
+        }
+        $sameAssignment = $row && $row->company_id == $companyId && $row->site_id == $siteId && $row->team_id == $teamId && ! $newCrewNeeded;
+        if ($explicitTeam && $teamId && ! $sameAssignment) {
             $team = Team::find($teamId);
             if (! $team || $team->company_id != $companyId || $team->site_id != $siteId || $team->status !== 'active') {
                 $errors['teamId'] = '소속 회사·현장에 맞는 활성 팀을 선택하세요.';
             }
         }
-        if ($row && ($row->company_id != $companyId || $row->site_id != $siteId || $row->team_id != $teamId)) {
+        if ($row && ! $sameAssignment) {
             if (Team::where('foreman_employee_id', $row->id)->exists()) {
                 $errors['teamId'] = '회사·팀 등록에서 담당 반장 지정부터 변경하세요.';
             }
@@ -574,8 +612,23 @@ class EmployeeAdminService
             $errors['siteId'] = '담당하지 않는 현장에는 배정할 수 없습니다.';
         }
 
+        // 부서 — 고르지 않았으면 새 직원은 직책에서 따라 나온다(사무→경영지원, 기사→공무 …).
+        $departmentId = $row?->department_id;
+        if (array_key_exists('departmentId', $input) || ! $row) {
+            $departmentId = $this->intOrNull($input['departmentId'] ?? null);
+            if ($departmentId) {
+                $department = Department::find($departmentId);
+                if (! $department || (int) $department->company_id !== (int) $companyId) {
+                    $errors['departmentId'] = '소속 회사의 부서를 선택하세요.';
+                }
+            } elseif (! $row) {
+                $departmentId = Department::defaultFor($companyId, null)?->id;
+            }
+        }
+
         foreach (['startDate' => 'start_date', 'badgeIssuedOn' => 'badge_issued_on',
-            'visaExpiresOn' => 'visa_expires_on', 'safetyExpiresOn' => 'safety_training_expires_on'] as $in => $col) {
+            'visaExpiresOn' => 'visa_expires_on', 'safetyExpiresOn' => 'safety_training_expires_on',
+            'arrivedOn' => 'arrived_on', 'departurePlannedOn' => 'departure_planned_on'] as $in => $col) {
             $v = trim((string) ($input[$in] ?? ''));
             if ($v !== '') {
                 try {
@@ -605,8 +658,9 @@ class EmployeeAdminService
             'preferred_language' => WorkerLang::resolve($input['language'] ?? null),
             'company_id' => $companyId,
             'site_id' => $siteId,
-            'team_id' => $this->intOrNull($input['teamId'] ?? null),
-            'role' => trim((string) ($input['role'] ?? '')) ?: null,
+            'department_id' => $departmentId,
+            'team_id' => $teamId,
+            'role' => $trade,
             'employment_type' => $type,
             'employment_status' => $status,
             'start_date' => $date('startDate'),
@@ -621,6 +675,27 @@ class EmployeeAdminService
             'safety_training_expires_on' => $date('safetyExpiresOn'),
         ];
 
+        // 입출국·비자 종류 — 화면이 보낸 칸만 바꾼다. 이 칸을 모르는 호출(예: QR 등록 확인)이
+        // 서류에서 채워 둔 값을 빈 값으로 지우면 안 된다.
+        foreach (['visaType' => 'visa_type', 'arrivalFlight' => 'arrival_flight', 'departureFlight' => 'departure_flight'] as $in => $col) {
+            if (array_key_exists($in, $input)) {
+                $data[$col] = mb_substr(trim((string) $input[$in]), 0, 60) ?: null;
+            }
+        }
+        foreach (['arrivedOn' => 'arrived_on', 'departurePlannedOn' => 'departure_planned_on'] as $in => $col) {
+            if (array_key_exists($in, $input)) {
+                $data[$col] = $date($in);
+            }
+        }
+
+        // 여기까지 왔으면 검증이 끝났다 — 이제야 새 작업반을 만든다(검증 실패로 빈 팀이 남지 않게).
+        if ($newCrewNeeded) {
+            $data['team_id'] = app(CrewTeamResolver::class)->resolve($companyId, $siteId, $trade)?->id;
+        }
+        $autofill = app(PersonnelAutofill::class);
+        $prefilled = array_values(array_filter((array) ($input['prefilledFromDocuments'] ?? []), 'is_string'));
+        $prefillSources = array_values(array_filter((array) ($input['prefillSourceDocumentIds'] ?? []), 'is_numeric'));
+
         if ($row && data_get($row->payload, 'self_registered_pending_hr', false)) {
             $data['payload'] = array_merge($row->payload ?? [], [
                 'self_registered_pending_hr' => false,
@@ -634,7 +709,12 @@ class EmployeeAdminService
                 return ['success' => false, 'error' => $error];
             }
 
+            $before = $autofill->snapshot($row);
             $row->update($data);
+            // 사람이 고친 칸은 이제 사람 값이다 — AI 가 다음 서류로 덮지 않는다.
+            $autofill->forgetChangedByHuman($row, $before);
+            $autofill->markPrefilled($row, $prefilled, $prefillSources);
+            $autofill->apply($row);
 
             $account = $this->syncAccountEmail($row, $email, $input);
             if (isset($account['errors'])) {
@@ -645,9 +725,38 @@ class EmployeeAdminService
         }
 
         $created = Employee::create($data);
+        // 화면이 서류 값으로 미리 채운 칸은 출처를 남기고, 아직 빈칸은 서류에서 마저 채운다.
+        $autofill->markPrefilled($created, $prefilled, $prefillSources);
+        $autofill->apply($created);
 
         // 사번은 모델이 자동 발급하므로 새로 만든 뒤에야 알 수 있다 — 화면에 알려준다.
         return ['success' => true, 'id' => $created->id, 'employeeNumber' => $created->employee_number];
+    }
+
+    /**
+     * 직원 등록 화면에서 이름을 치면 — 서류(여권·비자·I-94·항공권)에서 읽어 둔 값을 돌려준다.
+     *
+     * 화면은 빈칸만 채우고, 사람이 이미 친 값은 건드리지 않는다.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function lookupPersonnelFacts(array $input): array
+    {
+        if (! $this->canManage()) {
+            return ['success' => false, 'error' => '직원 등록 권한이 없습니다.'];
+        }
+        $name = trim((string) ($input['name'] ?? ''));
+        if (mb_strlen($name) < 2 && blank($input['firstName'] ?? null)) {
+            return ['success' => true, 'found' => false, 'values' => [], 'sources' => []];
+        }
+
+        return ['success' => true] + app(PersonnelAutofill::class)->lookup(
+            $name,
+            $this->intOrNull($input['companyId'] ?? null),
+            trim((string) ($input['firstName'] ?? '')) ?: null,
+            trim((string) ($input['lastName'] ?? '')) ?: null,
+        );
     }
 
     /**
