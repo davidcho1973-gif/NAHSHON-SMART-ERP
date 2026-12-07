@@ -234,6 +234,7 @@ return [
         'api_linkDoc' => ['documents', 'edit'],
         'api_linkReceiptLine' => ['finance', 'edit'],
         'api_listGcClaims' => ['contracts', 'view'],
+        'api_lookupPersonnelFacts' => ['people', 'edit'],
         'api_markWbsStatus' => ['progress', 'edit'],
         'api_nfcAssignHousing' => ['office', 'edit'],
         'api_nfcAssignVehicle' => ['office', 'edit'],

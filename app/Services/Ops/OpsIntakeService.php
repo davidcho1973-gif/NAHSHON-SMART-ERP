@@ -4,6 +4,7 @@ namespace App\Services\Ops;
 
 use App\Http\Controllers\OpsPhotoController;
 use App\Jobs\AnalyzeOpsIntakeJob;
+use App\Models\CommunicationMessageFile;
 use App\Models\FieldDrawing;
 use App\Models\IntelligentDocument;
 use App\Models\OpsIntakeBatch;
@@ -13,6 +14,7 @@ use App\Models\Site;
 use App\Models\Submittal;
 use App\Models\User;
 use App\Models\WbsItem;
+use App\Models\WbsPhoto;
 use App\Services\Admin\ProjectRegisterService;
 use App\Services\Communication\DecisionReplyConnector;
 use App\Services\Finance\ClaimEvidenceService;
@@ -65,16 +67,30 @@ class OpsIntakeService
     ) {}
 
     /**
-     * 자유 형식 텍스트(카톡 붙여넣기 포함)를 판독해 제안을 저장한다.
+     * 자유 형식 텍스트(카톡 붙여넣기·현장 상황실 대화방 포함)를 판독해 제안을 저장하고
+     * 즉시 반영 대상(인원·지시·승인·할 일)을 공식 모듈로 보낸다.
      *
      * @param  array<int, array{data: string, mime_type: string}>  $images
+     * @param  array<int, CommunicationMessageFile>  $chatPhotoFiles  대화방 첨부 이미지 원본
      * @return array<string, mixed>
      */
-    public function ingest(string $text, ?Site $site, ?int $userId = null, array $images = [], string $source = 'paste', ?int $messageId = null): array
-    {
+    public function ingest(
+        string $text,
+        ?Site $site,
+        ?int $userId = null,
+        array $images = [],
+        string $source = 'paste',
+        ?int $messageId = null,
+        array $chatPhotoFiles = [],
+    ): array {
         $text = trim($text);
         $images = ImageParts::sanitize($images, ImageParts::MAX_IMAGES);
-        if ($text === '' && $images === []) {
+        $chatPhotoFiles = array_values(array_slice(array_filter(
+            $chatPhotoFiles,
+            fn ($f): bool => $f instanceof CommunicationMessageFile && $f->kind === CommunicationMessageFile::KIND_IMAGE,
+        ), 0, ImageParts::MAX_IMAGES));
+
+        if ($text === '' && $images === [] && $chatPhotoFiles === []) {
             return ['success' => false, 'error' => '판독할 내용이 없습니다.'];
         }
 
@@ -86,17 +102,23 @@ class OpsIntakeService
         $submittals = $this->submittalContext($site);
         $today = Carbon::today()->toDateString();
 
-        try {
-            // 지금까지 축적된 현장 용어·오판 사례를 함께 넘긴다 — 쓸수록 정확해진다.
-            $learned = $this->learning->promptBlock($site?->id);
-            $raw = $this->analyzer->read($text, $activities->all(), $purchases->all(), $today, $images, $learned, [], $this->specContext($site)->all(), $inspections->all(), $submittals->all());
-        } catch (\Throwable $e) {
-            return ['success' => false, 'error' => 'AI 판독에 실패했습니다: '.$e->getMessage()];
+        $raw = [];
+        if ($text !== '' || $images !== []) {
+            try {
+                // 지금까지 축적된 현장 용어·오판 사례를 함께 넘긴다 — 쓸수록 정확해진다.
+                $learned = $this->learning->promptBlock($site?->id);
+                $raw = $this->analyzer->read($text, $activities->all(), $purchases->all(), $today, $images, $learned, [], $this->specContext($site)->all(), $inspections->all(), $submittals->all());
+            } catch (\Throwable $e) {
+                return ['success' => false, 'error' => 'AI 판독에 실패했습니다: '.$e->getMessage()];
+            }
         }
 
         $validCodes = $activities->pluck('code')->filter()->all();
         $validPos = $purchases->pluck('po')->filter()->all();
         $validSeqs = $this->validSeqs($inspections, $submittals);
+
+        [$photoDisk, $photoPaths, $originalPhotos] = $this->stageChatPhotos($chatPhotoFiles);
+        $imageCount = max(count($images), count($photoPaths));
 
         // 붙여넣은 원문 전체를 근거로 보관한다 — 나중에 "왜 이렇게 반영됐지?"를 되짚을 수 있게.
         $batch = OpsIntakeBatch::create([
@@ -105,7 +127,11 @@ class OpsIntakeService
             'source' => $source,
             'communication_message_id' => $messageId,
             'raw_text' => $text,
-            'image_count' => count($images),
+            'image_count' => $imageCount,
+            'photo_disk' => $photoDisk,
+            'photo_paths' => $photoPaths ?: null,
+            'original_photos' => $originalPhotos ?: null,
+            'status' => 'analyzing',
         ]);
 
         // 그날 그 공종의 보고에 묶는다 — 반장에게 "어느 보고에 넣을까요" 를 묻지
@@ -113,11 +139,20 @@ class OpsIntakeService
         $this->tradeReports->attach($batch);
 
         $saved = [];
+        $autoLabor = 0;
+        $autoAction = 0;
         foreach ($raw as $r) {
             $item = $this->persist($r, $site, $userId, $source, $messageId, $validCodes, $validPos, $text, $batch->id, $validSeqs);
-            if ($item !== null) {
-                $saved[] = $item;
+            if ($item === null) {
+                continue;
             }
+            // 원인 수정: ingest() 경로(site_ops 대화방)가 autoRoute() 를 건너뛰어
+            // 인원 보고(OpsLaborReport)·지시/승인(OpsActionItem)이 0건으로 유실되고
+            // 명확한 문장까지 ❓ 확인 필요로 고착되던 단절을 analyze() 와 한 길로 합친다.
+            $routed = $this->modules->autoRoute($batch, $item);
+            $autoLabor += $routed['labor'];
+            $autoAction += $routed['action'];
+            $saved[] = $item->refresh();
         }
 
         $items = collect($saved);
@@ -125,10 +160,15 @@ class OpsIntakeService
             'parsed_count' => $items->count(),
             'actionable_count' => $items->where('category', '!=', 'noise')->count(),
             'noise_count' => $items->where('category', 'noise')->count(),
+            'status' => 'done',
+            'error' => null,
+            'analyzed_at' => now(),
+            'auto_applied' => $autoLabor + $autoAction,
         ]);
 
         $board = $this->reflectWeekBoard($batch);
         $claims = $this->reflectClaims($batch);
+        $this->reflectIfSubmitted($batch);
 
         return [
             'success' => true,
@@ -137,6 +177,9 @@ class OpsIntakeService
             'actionable' => $items->where('category', '!=', 'noise')->count(),
             'noise' => $items->where('category', 'noise')->count(),
             'needsInput' => $items->where('status', 'needs_input')->count(),
+            'autoApplied' => $autoLabor + $autoAction,
+            'imageCount' => $imageCount,
+            'photoOnly' => $text === '' && $imageCount > 0,
             'items' => $items->map(fn (OpsIntakeItem $i) => $this->row($i))->all(),
             'weekBoard' => $board,
             'installations' => $claims,
@@ -232,12 +275,16 @@ class OpsIntakeService
      * 붙여넣기·현장앱과 <b>같은 길</b>(queue 의 기록 + analyze)을 탄다. 그래서 인원 즉시 반영,
      * 액션 아이템, 작업판, 설치 기성까지 똑같이 일어난다. 이미 백그라운드라 afterResponse 로
      * 미룰 응답이 없으므로 바로 analyze 를 부른다.
+     *
+     * @param  array<int, CommunicationMessageFile>  $chatPhotoFiles
      */
-    public function analyzeNow(string $text, ?Site $site, ?int $userId, string $source, ?int $messageId, bool $inferSite = true): OpsIntakeBatch
+    public function analyzeNow(string $text, ?Site $site, ?int $userId, string $source, ?int $messageId, bool $inferSite = true, array $chatPhotoFiles = []): OpsIntakeBatch
     {
         $text = trim($text);
         // 대화방 판독은 글쓴이 소속 현장을 이미 정해서 넘긴다 — 본문 속 현장 이름으로 바꾸지 않는다.
         $site = $inferSite ? $this->resolveSite($site, $text) : $site;
+
+        [$photoDisk, $photoPaths, $originalPhotos] = $this->stageChatPhotos($chatPhotoFiles);
 
         $batch = OpsIntakeBatch::create([
             'site_id' => $site?->id,
@@ -245,7 +292,10 @@ class OpsIntakeService
             'source' => $source,
             'communication_message_id' => $messageId,
             'raw_text' => $text,
-            'image_count' => 0,
+            'image_count' => count($photoPaths),
+            'photo_disk' => $photoDisk,
+            'photo_paths' => $photoPaths ?: null,
+            'original_photos' => $originalPhotos ?: null,
             'status' => 'analyzing',
         ]);
 
@@ -253,6 +303,61 @@ class OpsIntakeService
         $this->analyze($batch->id);
 
         return $batch->refresh();
+    }
+
+    /**
+     * 대화방 첨부 이미지(CommunicationMessageFile)를 상황실 사진 저장소로 연결(복사·해시 보존)한다.
+     *
+     * @param  array<int, CommunicationMessageFile>  $chatPhotoFiles
+     * @return array{0: ?string, 1: array<int, string>, 2: array<int, array{path: string, sha256: string, provenance: string}>}
+     */
+    private function stageChatPhotos(array $chatPhotoFiles): array
+    {
+        $chatPhotoFiles = array_values(array_slice(array_filter(
+            $chatPhotoFiles,
+            fn ($f): bool => $f instanceof CommunicationMessageFile && $f->kind === CommunicationMessageFile::KIND_IMAGE,
+        ), 0, ImageParts::MAX_IMAGES));
+
+        if ($chatPhotoFiles === []) {
+            return [null, [], []];
+        }
+
+        $targetDiskName = OpsPhotoController::disk();
+        $targetDisk = Storage::disk($targetDiskName);
+        $paths = [];
+        $originals = [];
+
+        foreach ($chatPhotoFiles as $file) {
+            try {
+                $srcDisk = Storage::disk((string) ($file->disk ?: 'local'));
+                if (! $file->path || ! $srcDisk->exists($file->path)) {
+                    continue;
+                }
+                $bytes = (string) $srcDisk->get($file->path);
+                if ($bytes === '') {
+                    continue;
+                }
+                $ext = strtolower((string) ($file->extension ?: pathinfo((string) $file->original_name, PATHINFO_EXTENSION) ?: 'jpg'));
+                $ext = preg_replace('/[^a-z0-9]/', '', $ext) ?: 'jpg';
+                $dest = sprintf('ops-photos/chat/%s/%d-%s.%s', now()->format('Y-m-d'), $file->id, substr(hash('sha256', $bytes), 0, 12), $ext);
+                $origDest = $dest.'.original';
+
+                $targetDisk->put($origDest, $bytes, 'private');
+                $targetDisk->put($dest, $bytes, 'private');
+
+                $idx = count($paths);
+                $paths[] = $dest;
+                $originals[$idx] = [
+                    'path' => $origDest,
+                    'sha256' => hash('sha256', $bytes),
+                    'provenance' => 'chat_attachment',
+                ];
+            } catch (\Throwable $e) {
+                Log::warning('대화방 첨부 사진 상황실 연결 실패(file '.$file->id.'): '.$e->getMessage());
+            }
+        }
+
+        return [$paths !== [] ? $targetDiskName : null, $paths, $originals];
     }
 
     /**
@@ -1054,6 +1159,10 @@ class OpsIntakeService
             'result_note' => mb_substr($note, 0, 300),
         ]);
 
+        // 대화방·현장앱에서 함께 올라온 시공 사진을 공정 사진(wbs_photos)에도 연결한다.
+        // 연결이 빠져 있으면 일일 마감 보고서의 작업 사진이 0장으로 남는다.
+        $this->archiveBatchPhotosToWbs($item, $wbs, $userId);
+
         // 보고가 올라온 그 메시지에 결과를 붙인다 — "반영됐나요?"를 묻지 않게.
         // 소통 회로가 막혀도 반영은 이미 끝났다 — 여기서 터지면 반영이 실패한 것처럼 보인다.
         try {
@@ -1064,6 +1173,87 @@ class OpsIntakeService
         }
 
         return ['success' => true, 'target' => $item->target_code, 'applied' => $clean, 'cpm' => $cpm];
+    }
+
+    /**
+     * 상황실 뭉치에 붙은 시공 사진을 공정 사진 원장(wbs_photos)에 멱등 연결한다.
+     * 영수증·납품서·도면·출역명부는 문서함 증빙이므로 시공 사진 원장에서 제외한다.
+     */
+    private function archiveBatchPhotosToWbs(OpsIntakeItem $item, WbsItem $wbs, ?int $userId): void
+    {
+        if (! $item->ops_intake_batch_id) {
+            return;
+        }
+
+        try {
+            $batch = OpsIntakeBatch::find($item->ops_intake_batch_id);
+            $paths = is_array($batch?->photo_paths) ? array_values($batch->photo_paths) : [];
+            if (! $batch || $paths === []) {
+                return;
+            }
+
+            $diskName = (string) ($batch->photo_disk ?: OpsPhotoController::disk());
+            $disk = Storage::disk($diskName);
+            $photoKinds = is_array($batch->photo_kinds) ? $batch->photo_kinds : [];
+            $originals = is_array($batch->original_photos) ? $batch->original_photos : [];
+            $photoDate = $item->occurred_on
+                ? Carbon::parse($item->occurred_on)->toDateString()
+                : Carbon::parse($batch->created_at ?? now())->toDateString();
+            $siteId = $wbs->site_id ?: $item->site_id ?: $batch->site_id;
+            $caption = mb_substr(trim((string) ($item->summary ?: $wbs->name)), 0, 200);
+
+            $linked = 0;
+            foreach ($paths as $i => $path) {
+                if ($linked >= 4 || ! is_string($path) || ! $disk->exists($path)) {
+                    continue;
+                }
+                $kind = (string) ($photoKinds[$i]['kind'] ?? '');
+                if (in_array($kind, ['receipt', 'delivery', 'drawing', 'roster'], true)) {
+                    continue;
+                }
+
+                $bytes = (string) $disk->get($path);
+                if ($bytes === '') {
+                    continue;
+                }
+
+                $origPath = (string) ($originals[$i]['path'] ?? '');
+                $sha256 = (string) ($originals[$i]['sha256'] ?? hash('sha256', $bytes));
+
+                $exists = WbsPhoto::query()
+                    ->where('wbs_code', $wbs->wbs_code)
+                    ->whereDate('photo_date', $photoDate)
+                    ->where('original_sha256', $sha256)
+                    ->exists();
+                if ($exists) {
+                    continue;
+                }
+
+                $info = @getimagesizefromstring($bytes);
+                WbsPhoto::create([
+                    'wbs_code' => (string) $wbs->wbs_code,
+                    'project_code' => (string) ($wbs->project_code ?: ''),
+                    'site_id' => $siteId,
+                    'photo_date' => $photoDate,
+                    'caption' => $caption ?: (string) $wbs->wbs_code,
+                    'disk' => $diskName,
+                    'path' => $path,
+                    'thumb_path' => $path,
+                    'mime' => is_array($info) && isset($info['mime']) ? (string) $info['mime'] : 'image/jpeg',
+                    'width' => is_array($info) ? (int) ($info[0] ?? 0) : 0,
+                    'height' => is_array($info) ? (int) ($info[1] ?? 0) : 0,
+                    'bytes' => strlen($bytes),
+                    'original_bytes' => strlen($bytes),
+                    'original_name' => basename($path),
+                    'uploaded_by_id' => $batch->created_by_id ?: $userId,
+                    'original_path' => $origPath !== '' && $disk->exists($origPath) ? $origPath : null,
+                    'original_sha256' => $sha256,
+                ]);
+                $linked++;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('상황실 시공 사진 → WbsPhoto 연결 실패(item '.$item->id.'): '.$e->getMessage());
+        }
     }
 
     /**

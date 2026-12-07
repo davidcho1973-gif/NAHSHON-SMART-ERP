@@ -328,6 +328,8 @@ class SmartCompanyData
             ),
             'api_getEmployeeAdminOptions' => app(EmployeeAdminService::class)->options(),
             'api_saveEmployeeAdmin' => app(EmployeeAdminService::class)->save(is_array($args[0] ?? null) ? $args[0] : []),
+            // 이름을 치면 서류에서 읽어 둔 국적·비자·입출국을 미리 채운다.
+            'api_lookupPersonnelFacts' => app(EmployeeAdminService::class)->lookupPersonnelFacts(is_array($args[0] ?? null) ? $args[0] : []),
             // 현장 QR 등록자 «확인» — 회사·팀·(자사일 때) 시급 셋만 정하면 끝난다.
             'api_confirmSelfRegistration' => app(EmployeeAdminService::class)->confirmSelfRegistration(
                 (int) ($args[0] ?? 0),

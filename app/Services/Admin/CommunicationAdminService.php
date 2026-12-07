@@ -238,6 +238,10 @@ class CommunicationAdminService
             return ['success' => false, 'error' => '주제방은 어느 회사의 방인지 정해져야 찾을 수 있습니다. 현장을 골라 주세요.'];
         }
 
+        if (! $room->exists && in_array($room->type, \App\Services\Ops\RoomConversationReader::BULK_TYPES, true)) {
+            $room->payload = array_merge((array) ($room->payload ?? []), [\App\Services\Ops\RoomConversationReader::CURSOR => 0]);
+        }
+
         $room->save();
 
         return ['success' => true, 'id' => $room->id];

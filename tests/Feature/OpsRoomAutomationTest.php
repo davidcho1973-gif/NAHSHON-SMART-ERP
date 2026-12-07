@@ -86,7 +86,7 @@ class OpsRoomAutomationTest extends TestCase
 
     // ── 3단계: 방 자동 판독 ────────────────────────────────
 
-    /** 상황실 글쓰기가 판독 잡을 예약하는지(배선). 실제 판독은 응답 후에 돌아간다. */
+    /** 상황실 글쓰기가 전용 DB 큐(ops-intake)로 판독 잡을 예약하는지(배선). */
     public function test_posting_in_ops_room_schedules_the_reader(): void
     {
         Bus::fake();
@@ -94,7 +94,10 @@ class OpsRoomAutomationTest extends TestCase
 
         app(CommunicationService::class)->postMessage($this->user, $room, '천장 배관 12개 했습니다');
 
-        Bus::assertDispatchedAfterResponse(ReadOpsRoomMessageJob::class);
+        Bus::assertDispatched(ReadOpsRoomMessageJob::class, function (ReadOpsRoomMessageJob $job): bool {
+            return $job->connection === ReadOpsRoomMessageJob::CONNECTION
+                && $job->queue === ReadOpsRoomMessageJob::QUEUE;
+        });
     }
 
     public function test_other_rooms_do_not_schedule_the_reader(): void
@@ -106,7 +109,7 @@ class OpsRoomAutomationTest extends TestCase
 
         app(CommunicationService::class)->postMessage($this->user, $chat, '천장 배관 12개 했습니다');
 
-        Bus::assertNotDispatchedAfterResponse(ReadOpsRoomMessageJob::class);
+        Bus::assertNotDispatched(ReadOpsRoomMessageJob::class);
     }
 
     public function test_reader_parses_the_message_and_replies(): void

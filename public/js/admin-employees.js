@@ -106,7 +106,7 @@
         },
         { key: 'company', label: '회사', width: '130px' },
         { key: 'site', label: '현장', width: '100px' },
-        { key: 'role', label: '직종', width: '110px' },
+        { key: 'role', label: '직종', width: '110px', render: function (r) { return u.esc(r.roleLabel || r.role || ''); } },
         {
           key: 'employmentTypeLabel', label: '고용 형태', width: '130px',
           render: function (r) {
@@ -114,7 +114,8 @@
             return u.badge(r.employmentTypeLabel, kind);
           },
         },
-        { key: 'team', label: '팀', width: '110px' },
+        // 팀(작업반)은 현장 + 직종에서 따라 나온다 — 목록에는 사람이 정하는 부서를 보인다.
+        { key: 'department', label: '부서', width: '110px' },
         { key: 'todayAttendance', label: '오늘 출퇴근', width: '150px', render: function(r) {
           var a = r.todayAttendance;
           return a ? u.badge(a.open ? '근무 중' : '퇴근', a.open ? 'ok' : 'muted') + '<div>' + u.esc(a.in || '') + ' → ' + u.esc(a.out || '—') + '</div>' : u.badge('기록 없음', 'muted');
@@ -238,63 +239,127 @@
       + '저장할 때 계정도 옮길지 물어봅니다.';
   }
 
+  /** 서류에서 AI 가 채운 칸이면 «서류에서 읽음» 을 알려 준다 — 근거가 보여야 사람이 믿는다. */
+  function autofillHint(r, column, base) {
+    var m = r && r.autofilled && r.autofilled[column];
+    if (!m) return base || '';
+    var src = m.kind === 'prefill' ? '등록할 때 서류에서 미리 채움' : '서류에서 읽음' + (m.file ? ' — ' + m.file : '');
+    return (base ? base + ' · ' : '') + '🤖 ' + src;
+  }
+
+  // 서류 값 ↔ 폼 칸 — 서버 PersonnelAutofill::FIELDS 와 같은 칸이다.
+  var FACT_FIELDS = {
+    nationality: 'nationality', last_name: 'lastName', first_name: 'firstName', visa_type: 'visaType',
+    visa_expires_on: 'visaExpiresOn', arrived_on: 'arrivedOn', departure_planned_on: 'departurePlannedOn',
+    arrival_flight: 'arrivalFlight', departure_flight: 'departureFlight',
+  };
+
   function openForm(id) {
     var u = ui();
     var r = id ? state.rows.filter(function (x) { return x.id === id; })[0] : null;
+    // 이름을 쳐서 서류 값으로 채운 칸 — 저장할 때 사람이 안 건드렸으면 출처를 남긴다.
+    var prefilled = {};
+    var prefillSources = [];
 
     loadOptions().then(function (o) {
+      var trades = o.trades || [];
+      if (r && r.role && !trades.some(function (t) { return t.value === r.role; })) {
+        trades = trades.concat([{ value: r.role, label: r.role + ' (기존 표기)' }]);
+      }
       u.formModal({
         title: r ? '직원 수정 — ' + r.name : '직원 등록',
         onReady: function (form) {
           var company = form.querySelector('[name="companyId"]');
-          var site = form.querySelector('[name="siteId"]');
-          var team = form.querySelector('[name="teamId"]');
-          function refreshTeams() {
-            var selected = team.value;
-            team.innerHTML = '<option value="">— 선택 안 함 —</option>' + o.teams.filter(function (t) {
-              var existing = r && String(t.value) === String(r.teamId) && String(r.companyId || '') === company.value && String(r.siteId || '') === site.value;
-              return existing || (String(t.companyId) === company.value && String(t.siteId) === site.value && t.status === 'active');
-            }).map(function (t) {
-              return '<option value="' + u.esc(t.value) + '"' + (String(t.value) === selected ? ' selected' : '') + '>' + u.esc(t.label) + '</option>';
-            }).join('');
+          var dept = form.querySelector('[name="departmentId"]');
+          function refreshDepartments() {
+            var selected = dept.value;
+            var list = (o.departments || []).filter(function (d) { return String(d.companyId) === company.value; });
+            // 새 직원은 현장운영부가 기본 — 사무·안전·공무는 사람이 고른다.
+            if (!selected && !r) {
+              var ops = list.filter(function (d) { return d.code === 'OPERATIONS'; })[0];
+              selected = ops ? String(ops.value) : '';
+            }
+            dept.innerHTML = '<option value="">' + (list.length ? '— 부서 없음 (대표 직속) —' : '— 이 회사는 부서 없음 —') + '</option>' +
+              list.map(function (d) {
+                return '<option value="' + u.esc(d.value) + '"' + (String(d.value) === String(selected) ? ' selected' : '') + '>' + u.esc(d.label) + '</option>';
+              }).join('');
           }
-          company.addEventListener('change', refreshTeams);
-          site.addEventListener('change', refreshTeams);
-          refreshTeams();
+          company.addEventListener('change', refreshDepartments);
+          refreshDepartments();
+
+          // 이름을 치면 이미 들어온 여권·비자·I-94·항공권에서 읽은 값을 찾아 빈칸만 채운다.
+          var note = document.createElement('div');
+          note.style.cssText = 'display:none;margin:10px 0 0;padding:10px 12px;border-radius:8px;font-size:12px;line-height:1.6;' +
+            'background:var(--bg-surface);border:1px solid var(--border-default);color:var(--text-secondary)';
+          var nameEl = form.querySelector('[name="name"]');
+          if (nameEl && nameEl.parentNode) nameEl.parentNode.appendChild(note);
+          var timer = null;
+          function lookup() {
+            var g = function (n) { var el = form.querySelector('[name="' + n + '"]'); return el ? el.value : ''; };
+            call('api_lookupPersonnelFacts', [{ name: g('name'), firstName: g('firstName'), lastName: g('lastName'), companyId: g('companyId') }])
+              .then(function (res) {
+                if (!res || res.success === false || !res.found) return;
+                var filledLabels = [];
+                Object.keys(res.values || {}).forEach(function (col) {
+                  var field = FACT_FIELDS[col];
+                  var el = field && form.querySelector('[name="' + field + '"]');
+                  if (!el || String(el.value || '').trim() !== '') return;
+                  el.value = res.values[col];
+                  prefilled[field] = res.values[col];
+                  filledLabels.push(el.closest('div').querySelector('label').textContent.replace('*', '').trim());
+                });
+                prefillSources = (res.sources || []).map(function (s) { return s.documentId; });
+                if (!filledLabels.length) return;
+                note.innerHTML = '🤖 <b>서류에서 채웠습니다</b> — ' + u.esc(filledLabels.join(', ')) + '<br>근거: ' +
+                  u.esc((res.sources || []).map(function (s) { return s.kind + (s.file ? ' (' + s.file + ')' : ''); }).join(', ')) +
+                  (res.ambiguous ? '<br><span style="color:var(--status-warning)">⚠ 서류 속 이름이 둘 이상과 맞습니다. 값을 확인해 주세요.</span>' : '');
+                note.style.display = 'block';
+              }).catch(function () { /* 미리 채우기는 거들 뿐 — 실패해도 등록은 된다. */ });
+          }
+          ['name', 'firstName', 'lastName'].forEach(function (n) {
+            var el = form.querySelector('[name="' + n + '"]');
+            if (el) el.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(lookup, 600); });
+          });
+          if (!r) setTimeout(lookup, 0);
         },
         subtitle: r
           ? '사번 ' + (r.employeeNumber || '') + (r.hasBadgePhoto ? ' · 배지 사진 있음' : '')
-          : '이름과 소속 회사만 있으면 등록됩니다. 사번은 자동으로 발급됩니다.',
+          : '이름과 소속 회사만 있으면 등록됩니다. 이름을 치면 이미 들어온 여권·비자·항공권에서 나머지를 채웁니다.',
         saveLabel: r ? '수정' : '등록',
         fields: [
           // 1. 누구인가 — 사람을 등록하는데 배지부터 묻지 않는다.
           { name: 'name', label: '이름', required: true, group: '① 누구인가', value: r ? r.name : '', colSpan: 2,
-            hint: '여권·신분증 표기와 맞추면 나중에 서류 대조가 편합니다.' },
-          { name: 'firstName', label: '영문 이름 (First)', group: '① 누구인가', value: r ? r.firstName : '' },
-          { name: 'lastName', label: '영문 성 (Last)', group: '① 누구인가', value: r ? r.lastName : '' },
+            hint: '여권·신분증 표기와 맞추면 서류에서 비자·입출국을 자동으로 찾아 채웁니다.' },
+          { name: 'firstName', label: '영문 이름 (First)', group: '① 누구인가', value: r ? r.firstName : '',
+            hint: autofillHint(r, 'first_name') },
+          { name: 'lastName', label: '영문 성 (Last)', group: '① 누구인가', value: r ? r.lastName : '',
+            hint: autofillHint(r, 'last_name') },
           { name: 'email', label: '이메일', type: 'email', group: '① 누구인가', value: r ? r.email : '',
             // 로그인 계정은 이 칸과 다른 값이다. 다르면 여기서 말해 주지 않는 한
             // 아무도 모른다 — 보내기 화면은 계정 쪽을, 이 폼은 직원 쪽을 보여 준다.
             hint: loginHint(r) },
           // 앱 링크를 문자·왓츠앱으로 바로 보낼 때 쓴다. 간편등록은 이미 받고 있다.
           { name: 'phone', label: '전화번호', type: 'tel', group: '① 누구인가', value: r ? r.phone : '', placeholder: '480-555-0100' },
-          { name: 'nationality', label: '국적', group: '① 누구인가', value: r ? r.nationality : '' },
+          { name: 'nationality', label: '국적', group: '① 누구인가', value: r ? r.nationality : '',
+            hint: autofillHint(r, 'nationality') },
           { name: 'language', label: '사용 언어', type: 'select', group: '① 누구인가',
             options: o.languages, value: r ? r.language : 'ko', colSpan: 2,
             hint: '출퇴근 화면과 안내문이 이 언어로 나옵니다.' },
 
-          // 2. 어디 소속인가
+          // 2. 어디 소속인가 — 팀은 고르지 않는다. 현장 + 직종에서 작업반이 따라 나온다.
           { name: 'companyId', label: '소속 회사', type: 'select', required: true, group: '② 어디 소속인가',
             options: o.companies, value: r ? r.companyId : (o.defaultCompanyId || '') },
           { name: 'employmentType', label: '고용 형태', type: 'select', required: true, group: '② 어디 소속인가',
             options: o.employmentTypes, value: r ? r.employmentType : 'direct',
             hint: '직접고용은 시급 정산, 간접고용은 출역 인원으로 집계됩니다.' },
+          { name: 'departmentId', label: '부서', type: 'select', group: '② 어디 소속인가',
+            options: [], value: r ? r.departmentId : '',
+            hint: '경영지원 · 공무 · 안전 · 현장운영. 현장에 배치돼도 부서는 그대로입니다.' },
+          { name: 'role', label: '직종', type: 'select', group: '② 어디 소속인가',
+            options: trades, value: r ? r.role : '',
+            hint: '현장 + 직종으로 작업반이 자동으로 정해집니다.' + (r && r.team ? ' 지금 작업반: ' + r.team : '') },
           { name: 'siteId', label: '현장', type: 'select', group: '② 어디 소속인가',
             options: o.sites, value: r ? r.siteId : '' },
-          { name: 'teamId', label: '팀', type: 'select', group: '② 어디 소속인가',
-            options: o.teams, value: r ? r.teamId : '' },
-          { name: 'role', label: '직종', group: '② 어디 소속인가', value: r ? r.role : '',
-            hint: '전기 · 배관 · 용접 처럼' },
           { name: 'startDate', label: '입사일', type: 'date', group: '② 어디 소속인가', value: r ? r.startDate : '' },
           { name: 'status', label: '재직 상태', type: 'select', required: true, group: '② 어디 소속인가',
             options: o.statuses, value: r ? r.status : 'active', colSpan: 2 },
@@ -317,15 +382,31 @@
             options: o.qrScopes, value: r ? r.qrScope : 'self',
             hint: '작업자 역할은 본인만 찍을 수 있습니다.' },
 
-          // 5. 자격 만료 — 끊기면 현장에 못 들어간다.
-          { name: 'visaExpiresOn', label: '비자 만료일', type: 'date', group: '⑤ 자격 만료',
-            value: r ? r.visaExpiresOn : '' },
-          { name: 'safetyExpiresOn', label: '안전교육 만료일', type: 'date', group: '⑤ 자격 만료',
-            value: r ? r.safetyExpiresOn : '',
+          // 5. 비자 · 입출국 — 공무부가 여권·비자·I-94·항공권을 채팅방·OneDrive 에 올리면 AI 가 채운다.
+          { name: 'visaType', label: '비자 종류', group: '⑤ 비자 · 입출국', value: r ? r.visaType : '',
+            placeholder: 'E-2 · L-1 · B-1 · ESTA', hint: autofillHint(r, 'visa_type') },
+          { name: 'visaExpiresOn', label: '비자 만료일', type: 'date', group: '⑤ 비자 · 입출국',
+            value: r ? r.visaExpiresOn : '', hint: autofillHint(r, 'visa_expires_on', 'I-94 Admit Until 날짜도 여기에') },
+          { name: 'arrivedOn', label: '입국일', type: 'date', group: '⑤ 비자 · 입출국',
+            value: r ? r.arrivedOn : '', hint: autofillHint(r, 'arrived_on') },
+          { name: 'departurePlannedOn', label: '출국 예정일', type: 'date', group: '⑤ 비자 · 입출국',
+            value: r ? r.departurePlannedOn : '', hint: autofillHint(r, 'departure_planned_on') },
+          { name: 'arrivalFlight', label: '입국 항공편', group: '⑤ 비자 · 입출국',
+            value: r ? r.arrivalFlight : '', placeholder: 'KE035', hint: autofillHint(r, 'arrival_flight') },
+          { name: 'departureFlight', label: '출국 항공편', group: '⑤ 비자 · 입출국',
+            value: r ? r.departureFlight : '', placeholder: 'KE036', hint: autofillHint(r, 'departure_flight') },
+
+          // 6. 안전교육 — 끊기면 현장에 못 들어간다.
+          { name: 'safetyExpiresOn', label: '안전교육 만료일', type: 'date', group: '⑥ 안전교육',
+            value: r ? r.safetyExpiresOn : '', colSpan: 2,
             hint: '만료 30일 전부터 목록에 표시됩니다.' },
         ],
         onSave: function (v) {
           v.id = id || 0;
+          // 서류 값으로 채운 뒤 사람이 손대지 않은 칸만 «서류 출처» 로 남긴다.
+          v.prefilledFromDocuments = Object.keys(prefilled).filter(function (k) { return String(v[k] || '') === String(prefilled[k]); })
+            .map(function (k) { return Object.keys(FACT_FIELDS).filter(function (c) { return FACT_FIELDS[c] === k; })[0]; });
+          v.prefillSourceDocumentIds = prefillSources;
           // 로그인 주소를 바꾸는 것은 "이 사람이 누구인가" 를 바꾸는 일이다. 잘못
           // 바꾸면 그 사람은 앱에 못 들어온다. 그래서 조용히 옮기지 않고 물어본다.
           // 다만 묻지 않으면 두 값이 계속 어긋난 채로 남으므로, 물어보기는 한다.
@@ -365,27 +446,16 @@
     if (!r) return;
 
     loadOptions().then(function (o) {
-      var teamsFor = function (companyId) {
-        return o.teams.filter(function (t) {
-          return String(t.companyId) === String(companyId) && String(t.siteId) === String(r.siteId || '') && t.status === 'active';
-        }).map(function (t) { return { value: String(t.id !== undefined ? t.id : t.value), label: t.label }; });
-      };
-
       u.formModal({
         title: '확인 — ' + r.name,
         saveLabel: '확인',
-        subtitle: '현장 QR 로 스스로 등록한 사람입니다. 소속 회사를 고르면 고용 형태가 따라 정해집니다. '
-          + '확인 전까지 이 사람은 인원으로만 집계되고 급여 계산에는 들어가지 않습니다.',
+        subtitle: '현장 QR 로 스스로 등록한 사람입니다. 소속 회사를 고르면 고용 형태가 따라 정해지고, '
+          + '현장 + 직종으로 작업반이 자동으로 정해집니다. 확인 전까지 이 사람은 인원으로만 집계됩니다.',
         onReady: function (form) {
           var company = form.querySelector('[name="companyId"]');
-          var team = form.querySelector('[name="teamId"]');
           var rateBox = form.querySelector('[name="baseRate"]');
           function refresh() {
             var picked = (o.companies || []).filter(function (c) { return String(c.value) === String(company.value); })[0];
-            var list = teamsFor(company.value);
-            team.innerHTML = '<option value="">— 팀 없음 —</option>' + list.map(function (t) {
-              return '<option value="' + t.value + '">' + t.label + '</option>';
-            }).join('');
             // 시급은 자사 직영일 때만 뜻이 있다 — 협력사 인원의 임금은 그 회사가 준다.
             var direct = picked && picked.employmentType === 'direct';
             if (rateBox) {
@@ -399,10 +469,10 @@
           { name: 'companyId', label: '소속 회사', type: 'select', required: true,
             options: o.companies, value: r.companyId || '',
             hint: '이 한 가지가 급여 방식을 정합니다. 자사면 시급 정산, 협력사면 출역 인원 집계입니다.' },
-          { name: 'teamId', label: '팀', type: 'select', options: [], value: r.teamId || '',
-            hint: '이 현장·이 회사의 활성 팀만 나옵니다.' },
-          { name: 'role', label: '공정', value: r.role || '',
-            hint: '이미 쓰는 이름으로 적어 주세요. 표기가 갈리면 공종별 인원이 나뉩니다.' },
+          { name: 'role', label: '직종', type: 'select', value: r.role || '',
+            options: (o.trades || []).concat(r.role && !(o.trades || []).some(function (t) { return t.value === r.role; })
+              ? [{ value: r.role, label: r.role + ' (본인이 적은 표기)' }] : []),
+            hint: '목록에서 고르면 표기가 갈리지 않아 공종별 인원·작업반이 하나로 모입니다.' },
           { name: 'baseRate', label: '시급 ($)', type: 'number',
             hint: '자사 직영만 해당합니다. 비워 두면 임금 프로필에서 나중에 넣을 수 있습니다.' },
         ],

@@ -249,7 +249,9 @@ class DailyReportComposer
                 (string) ($t['trade'] ?? ''),
                 ($t['submitted'] ?? false)
                     ? '제출 '.trim((string) ($t['submittedAt'] ?? ''))
-                    : '미제출 NOT SUBMITTED',
+                    : (((int) ($t['entries'] ?? 0)) > 0
+                        ? '제출 대기 ('.(int) $t['entries'].'건 접수)'
+                        : '미제출 NOT SUBMITTED'),
                 ((int) ($t['headcount'] ?? 0)).'명',
                 (string) ($t['submittedBy'] ?? ''),
                 implode("\n", array_slice((array) ($t['highlights'] ?? []), 0, 4)),
@@ -407,16 +409,13 @@ class DailyReportComposer
             }
         }
 
-        // ── 오늘 한 일: 현장이 쓴 것이 먼저, AI 가 집계에서 찾아낸 것이 뒤.
-        $done = [];
-        if (filled($f['workToday'] ?? null)) {
-            $done[] = (string) $f['workToday'];
-        }
-        foreach (($n['done'] ?? []) as $d) {
-            if (is_string($d) && trim($d) !== '') {
-                $done[] = $d;
-            }
-        }
+        // ── 오늘 한 일: 현장이 쓴 것이 먼저, AI 가 집계에서 찾아낸 것이 뒤(중복 제거).
+        $actions = $m['actions'] ?? [];
+        $done = $this->uniqueLines(array_merge(
+            filled($f['workToday'] ?? null) ? [(string) $f['workToday']] : [],
+            (array) ($n['done'] ?? []),
+            (! empty($n['aiFailed']) ? array_map(fn (array $a): string => trim('['.($a['kind'] ?? '조치').'] '.($a['title'] ?? '')), (array) ($actions['doneToday'] ?? [])) : []),
+        ));
         if ($done !== []) {
             $body .= $this->section('금일 작업 실적', 'Work Performed');
             $body .= $this->bullets($done);
@@ -425,6 +424,21 @@ class DailyReportComposer
         if (filled($n['progressNote'] ?? null)) {
             $body .= $this->section('공정 진행', 'Progress');
             $body .= $this->paragraph((string) $n['progressNote']);
+        }
+
+        // ── 지출 · 영수증: DB 집계에 지출 항목이 있으면 AI 서술과 별개로 정본 표를 남긴다.
+        $expenses = (array) ($m['expenses'] ?? []);
+        if ($expenses !== []) {
+            $body .= $this->section('지출 · 영수증', 'Expenses');
+            $body .= $this->table(
+                ['내용 Description', '금액 Amount', '상태 Status'],
+                array_map(fn (array $ex): array => [
+                    (string) ($ex['summary'] ?? ''),
+                    ((float) ($ex['amount'] ?? 0)) > 0 ? '$'.number_format((float) $ex['amount'], 2) : '—',
+                    ($ex['status'] ?? '') === 'applied' ? '재무 반영' : '확인 대기',
+                ], $expenses),
+                [null, '110px', '90px'],
+            );
         }
 
         // ── 장비·안전은 집계에 새로 들어온 블록이라 없을 수도 있다(예전 보고서).
@@ -463,15 +477,35 @@ class DailyReportComposer
             }
         }
 
+        // AI 가 실패했더라도 DB 정본 막힘·기한초과·익일 액션은 보고서에서 사라지지 않게 보강한다.
+        $dbAttention = [];
+        foreach (array_merge((array) ($actions['blockers'] ?? []), (array) ($actions['overdue'] ?? [])) as $a) {
+            $t = trim((string) ($a['title'] ?? ''));
+            if ($t !== '') {
+                $dbAttention[] = sprintf('[%s] %s%s', ! empty($a['isBlocker']) ? '막힘' : '지연', $t, ! empty($a['dueOn']) ? ' (기한 '.$a['dueOn'].')' : '');
+            }
+        }
+        $dbTomorrow = array_map(
+            fn (array $a): string => trim('['.($a['kind'] ?? '예정').'] '.($a['title'] ?? '')),
+            array_merge((array) ($actions['tomorrow'] ?? []), (array) ($actions['undated'] ?? [])),
+        );
+
         foreach ([
             ['issues', '이슈 · 지연 요인', 'Issues & Delays'],
             ['attention', '금일 확인 필요', 'Requires Attention'],
             ['tomorrow', '익일 작업 계획', 'Next Day Plan'],
         ] as [$key, $kr, $en]) {
-            $list = array_values(array_filter((array) ($n[$key] ?? []), fn ($v): bool => is_string($v) && trim($v) !== ''));
+            $rawList = (array) ($n[$key] ?? []);
             if ($key === 'tomorrow' && filled($f['workTomorrow'] ?? null)) {
-                array_unshift($list, (string) $f['workTomorrow']);
+                array_unshift($rawList, (string) $f['workTomorrow']);
             }
+            if ($key === 'attention' && $dbAttention !== [] && ($rawList === [] || ! empty($n['aiFailed']))) {
+                $rawList = array_merge($dbAttention, $rawList);
+            }
+            if ($key === 'tomorrow' && $dbTomorrow !== [] && ! empty($n['aiFailed'])) {
+                $rawList = array_merge($rawList, $dbTomorrow);
+            }
+            $list = $this->uniqueLines($rawList);
             if ($list !== []) {
                 $body .= $this->section($kr, $en);
                 $body .= $this->bullets($list);
@@ -505,8 +539,37 @@ class DailyReportComposer
         return [
             'subject' => $subject,
             'html' => $this->wrap('일일 작업보고서', 'DAILY CONSTRUCTION REPORT', $siteName, $date, $body, $report, 'DCR'),
-            'text' => $this->plainClosing($n, $f, $labor, $siteName, $date, $trades, $schedule, $m['office'] ?? [], $materials, $ledgers, $weatherText),
+            'text' => $this->plainClosing($n, $f, $labor, $siteName, $date, $trades, $schedule, $m['office'] ?? [], $materials, $ledgers, $weatherText, $actions, $expenses),
         ];
+    }
+
+    /**
+     * 공백을 정규화해 중복 문장을 제거한다 — 현장앱 workToday 와 AI done[0] 이중 출력 방지.
+     *
+     * @param  array<int, mixed>  $items
+     * @return list<string>
+     */
+    private function uniqueLines(array $items): array
+    {
+        $out = [];
+        $seen = [];
+        foreach ($items as $item) {
+            if (! is_string($item)) {
+                continue;
+            }
+            $trimmed = trim($item);
+            if ($trimmed === '') {
+                continue;
+            }
+            $key = mb_strtolower(preg_replace('/\s+/u', ' ', $trimmed) ?? $trimmed);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = $trimmed;
+        }
+
+        return $out;
     }
 
     // ── 조립 부품 ────────────────────────────────────────────────────────
@@ -670,6 +733,8 @@ class DailyReportComposer
      * @param  array<string, mixed>  $office
      * @param  array<string, mixed>  $materials
      * @param  array<string, mixed>  $ledgers
+     * @param  array<string, mixed>  $actions
+     * @param  array<int, array<string, mixed>>  $expenses
      */
     private function plainClosing(
         array $n,
@@ -683,6 +748,8 @@ class DailyReportComposer
         array $materials = [],
         array $ledgers = [],
         string $weatherText = '',
+        array $actions = [],
+        array $expenses = [],
     ): string {
         $out = ["[{$siteName}] 일일 작업보고서 — {$date}", ''];
 
@@ -714,9 +781,12 @@ class DailyReportComposer
             $out[] = sprintf('■ 공종별 보고 (%d/%d 제출)',
                 (int) ($trades['submitted'] ?? 0), (int) ($trades['total'] ?? 0));
             foreach ($trades['rows'] as $t) {
+                $statusWord = ($t['submitted'] ?? false)
+                    ? '제출'
+                    : (((int) ($t['entries'] ?? 0)) > 0 ? '제출 대기 ('.(int) $t['entries'].'건 접수)' : '미제출');
                 $out[] = sprintf('- %s: %s%s%s',
                     (string) ($t['trade'] ?? ''),
-                    ($t['submitted'] ?? false) ? '제출' : '미제출',
+                    $statusWord,
                     ($t['submittedBy'] ?? '') ? ' ('.$t['submittedBy'].')' : '',
                     ((array) ($t['highlights'] ?? [])) !== [] ? ' — '.implode('; ', array_slice((array) $t['highlights'], 0, 3)) : '',
                 );
@@ -799,8 +869,37 @@ class DailyReportComposer
             $out[] = '';
         }
 
-        foreach ([['done', '금일 작업 실적'], ['issues', '이슈'], ['tomorrow', '익일 계획']] as [$k, $label]) {
-            $list = array_filter((array) ($n[$k] ?? []), fn ($v): bool => is_string($v) && trim($v) !== '');
+        if ($expenses !== []) {
+            $out[] = '■ 지출 · 영수증';
+            foreach ($expenses as $ex) {
+                $amt = ((float) ($ex['amount'] ?? 0)) > 0 ? ' ($'.number_format((float) $ex['amount'], 2).')' : '';
+                $out[] = sprintf('- %s%s [%s]', (string) ($ex['summary'] ?? ''), $amt, ($ex['status'] ?? '') === 'applied' ? '재무 반영' : '확인 대기');
+            }
+            $out[] = '';
+        }
+
+        $dbAttention = [];
+        foreach (array_merge((array) ($actions['blockers'] ?? []), (array) ($actions['overdue'] ?? [])) as $a) {
+            $t = trim((string) ($a['title'] ?? ''));
+            if ($t !== '') {
+                $dbAttention[] = sprintf('[%s] %s', ! empty($a['isBlocker']) ? '막힘' : '지연', $t);
+            }
+        }
+        $dbDone = ! empty($n['aiFailed'])
+            ? array_map(fn (array $a): string => trim('['.($a['kind'] ?? '조치').'] '.($a['title'] ?? '')), (array) ($actions['doneToday'] ?? []))
+            : [];
+        $dbTomorrow = ! empty($n['aiFailed'])
+            ? array_map(fn (array $a): string => trim('['.($a['kind'] ?? '예정').'] '.($a['title'] ?? '')), array_merge((array) ($actions['tomorrow'] ?? []), (array) ($actions['undated'] ?? [])))
+            : [];
+
+        $plainSections = [
+            ['done', '금일 작업 실적', array_merge(filled($f['workToday'] ?? null) ? [(string) $f['workToday']] : [], (array) ($n['done'] ?? []), $dbDone)],
+            ['issues', '이슈', (array) ($n['issues'] ?? [])],
+            ['attention', '금일 확인 필요', array_merge((empty($n['attention']) || ! empty($n['aiFailed'])) ? $dbAttention : [], (array) ($n['attention'] ?? []))],
+            ['tomorrow', '익일 계획', array_merge(filled($f['workTomorrow'] ?? null) ? [(string) $f['workTomorrow']] : [], (array) ($n['tomorrow'] ?? []), $dbTomorrow)],
+        ];
+        foreach ($plainSections as [$k, $label, $rawList]) {
+            $list = $this->uniqueLines($rawList);
             if ($list !== []) {
                 $out[] = '■ '.$label;
                 foreach ($list as $l) {

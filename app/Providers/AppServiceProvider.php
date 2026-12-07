@@ -138,6 +138,16 @@ class AppServiceProvider extends ServiceProvider
         // 출퇴근 기록만이 아니라 고용형태까지, 자기 입력 전부를 따라야 한다.
         Employee::observe(EmployeeTimesheetPolicyObserver::class);
 
+        // 어느 길(관리 화면·현장 QR·지원서 활성화)로 등록되든, 이미 들어와 있던 여권·비자·
+        // 항공권에서 빈칸을 채운다. 실패해도 등록은 살아야 하므로 삼킨다 — 매시간 점검이 다시 본다.
+        Employee::created(function (Employee $employee): void {
+            try {
+                app(\App\Services\Hr\PersonnelAutofill::class)->apply($employee);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        });
+
         // 신규 직원 → 회사방·팀방 자동 가입. 함수는 있었는데 부르는 곳이 0곳이라
         // 새 직원은 아무 방에도 없이 시작했다(연계 점검 ⑮).
         Employee::created(function (Employee $employee): void {
@@ -229,7 +239,9 @@ class AppServiceProvider extends ServiceProvider
             if ($room?->type !== CommunicationRoom::TYPE_SITE_OPS) {
                 return;
             }
-            ReadOpsRoomMessageJob::dispatch($m->id)->afterResponse();
+            // 트랜잭션 커밋 뒤 전용 DB 큐(ops-intake)로 넘긴다 — 같은 요청에서 저장되는
+            // 첨부 사진(CommunicationMessageFile)을 놓치지 않고, PHP-FPM 종료에도 살아남는다.
+            ReadOpsRoomMessageJob::dispatch($m->id)->afterCommit();
         });
     }
 }

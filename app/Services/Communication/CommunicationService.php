@@ -15,6 +15,7 @@ use App\Models\Site;
 use App\Models\Team;
 use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
+use App\Services\Ops\RoomConversationReader;
 use App\Services\Push\ChatPushNotifier;
 use App\Support\AccessPolicy;
 use App\Support\AiAssistantBudget;
@@ -53,6 +54,8 @@ class CommunicationService
                     'description' => '같은 현장 직원끼리 소통하는 내부 채팅방입니다.',
                     'status' => 'active',
                     'is_read_only' => false,
+                    // 새로 만든 방은 첫 메시지부터 누락 없이 읽히도록 커서를 0 으로 초기화한다.
+                    'payload' => [RoomConversationReader::CURSOR => 0],
                 ],
             );
 
@@ -68,6 +71,7 @@ class CommunicationService
                     'description' => '관리자와 현장관리자가 주요 공지를 등록하는 알림방입니다.',
                     'status' => 'active',
                     'is_read_only' => true,
+                    'payload' => [RoomConversationReader::CURSOR => 0],
                 ],
             );
 
@@ -138,6 +142,7 @@ class CommunicationService
                 'description' => '같은 회사 소속 직원 전체가 소통하는 채팅방입니다.',
                 'status' => 'active',
                 'is_read_only' => false,
+                'payload' => [RoomConversationReader::CURSOR => 0],
             ],
         );
 
@@ -167,6 +172,7 @@ class CommunicationService
                 'description' => '같은 팀(크루) 직원끼리 소통하는 채팅방입니다.',
                 'status' => 'active',
                 'is_read_only' => false,
+                'payload' => [RoomConversationReader::CURSOR => 0],
             ],
         );
 
