@@ -209,6 +209,9 @@ class OpsIntakeAnalyzer
 - 상태:   {"status": "진행중"} 또는 {"status": "완료"}
 - 일정:   {"planned_start": "2026-07-28", "planned_end": "2026-07-30"}
 - 인원:   {"crew_size": 3}
+- 작업 계획(plan): 글에 있으면 {"crew_size": 6, "trade": "배관", "location": "3층", "company": "한빛전기"}
+  ("내일 3층 슬리브 배관 6명" → 날짜는 occurred_on 에 실제 날짜로, 인원·공종·위치는 여기에.
+   크레인·리프트 같은 장비가 나오면 {"equipment": "크레인"} 도 함께. 없는 값은 넣지 마세요.)
 - 출역 보고: {"headcount": 5, "company": "한빛전기", "trade": "전기"}
   ("한빛전기 5명 나왔습니다" 처럼 **실제 출역 인원 보고**일 때. 계획 투입 인원은 crew_size 를 쓰세요.)
 - 지출:   {"amount": 340.50, "vendor": "Home Depot", "spent_on": "2026-07-28"}

@@ -72,9 +72,12 @@ class DailyPlanService
 
         // ── 오늘 작업: 안전 작업카드가 가장 정확하다. 이미 공정(WBS)에 매달려 있고
         //    작업 위치·인원·물량까지 들어 있어 계획서가 요구하는 것과 모양이 같다.
+        //    대화방 «내일 할 일» 로 AI 가 만든 안전 초안 카드(NextDayPlanner)는 빼고 본다 — 그 출처는
+        //    대화 계획 자체이고, 그 카드만 보면 위험 작업이 아닌 팀의 인원이 계획서에서 사라진다.
         $cards = SafetyWorkItem::query()
             ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
             ->whereDate('work_date', $date)
+            ->where('work_code', 'not like', NextDayPlanner::CARD_PREFIX.'%')
             ->with('company:id,name')
             ->orderBy('id')
             ->get();
@@ -105,6 +108,26 @@ class DailyPlanService
                     'location' => '',
                     'work' => (string) ($r->note ?? ''),
                     'source' => '대화방 보고',
+                ])->values()->all();
+        }
+
+        // 아직 오늘 출역 보고가 없으면 <b>어제 저녁 «내일 할 일»</b> 의 계획 인원(crew_size)을 쓴다.
+        if ($crews === []) {
+            $crews = OpsIntakeItem::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->where('category', 'plan')
+                ->whereDate('occurred_on', $date)
+                ->where('status', '!=', 'dismissed')
+                ->orderBy('id')
+                ->get()
+                ->filter(fn (OpsIntakeItem $i): bool => (int) (($i->proposed ?? [])['crew_size'] ?? 0) > 0)
+                ->map(fn (OpsIntakeItem $i): array => [
+                    'company' => (string) (($i->proposed ?? [])['company'] ?? ''),
+                    'trade' => (string) (($i->proposed ?? [])['trade'] ?? ''),
+                    'headcount' => (int) $i->proposed['crew_size'],
+                    'location' => (string) (($i->proposed ?? [])['location'] ?? ''),
+                    'work' => (string) $i->summary,
+                    'source' => '«내일 할 일» 계획',
                 ])->values()->all();
         }
 
@@ -202,9 +225,83 @@ class DailyPlanService
 
         $carryOver = array_values(array_filter(array_unique($carryOver)));
 
+        // ── 대화방에서 나온 장비·허가·위험요인·특이사항 (오너 지시 2026-12-06 21:27: «다 자동으로»)
+        $planItems = OpsIntakeItem::query()
+            ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+            ->where('category', 'plan')->whereDate('occurred_on', $date)
+            ->where('status', '!=', 'dismissed')->orderBy('id')->get();
+
+        //    장비: «내일 크레인으로 RTU 양중» 처럼 계획에 나온 장비. 대장의 '사용중' 장비와 겹치면 하나로.
+        foreach ($planItems as $i) {
+            $name = trim((string) (($i->proposed ?? [])['equipment'] ?? ''));
+            if ($name !== '' && ! collect($equipment)->contains(fn ($e) => mb_stripos($e['name'], $name) !== false)) {
+                $equipment[] = ['name' => $name, 'code' => '', 'use' => (string) $i->summary, 'status' => '계획(대화방)'];
+            }
+        }
+
+        //    위험요인·대책: 그날 작업 전체 AI 분석(NextDayPlanner::assessDay) + 위험 작업 카드의 AI 안전계획.
+        //    예전엔 일부러 비워 뒀다(기계가 채운 위험요인은 아무도 안 읽는다). 오너가 자동 작성을 지시했고,
+        //    그 대신 어디서 왔는지(출처)를 줄마다 달아 사람이 고르고 고치게 한다 — 저장 전까지 제안일 뿐이다.
+        $hazards = [];
+        $needPermits = [];
+        $plans = [];
+        if ($siteId && ($site = Site::find($siteId))) {
+            $day = app(NextDayPlanner::class)->assessDay($site, $date, false);
+            if (is_array($day)) {
+                $plans[] = ['label' => '금일 작업', 'plan' => $day];
+            }
+        }
+        SafetyWorkItem::query()->when($siteId, fn ($q) => $q->where('site_id', $siteId))->whereDate('work_date', $date)
+            ->orderBy('id')->get()
+            ->each(function (SafetyWorkItem $c) use (&$plans): void {
+                $plan = ($c->plan_payload ?? [])['plan'] ?? null;
+                if (is_array($plan)) {
+                    $plans[] = ['label' => (string) $c->title, 'plan' => $plan];
+                }
+            });
+        foreach ($plans as $p) {
+            foreach ((array) ($p['plan']['hazards'] ?? []) as $h) {
+                $hazard = trim((string) ($h['hazard'] ?? ''));
+                if ($hazard === '' || collect($hazards)->contains(fn ($x) => $x['hazard'] === $hazard)) {
+                    continue;
+                }
+                $hazards[] = ['hazard' => $hazard, 'control' => trim((string) ($h['control'] ?? '')),
+                    'risk' => (string) ($h['risk_level'] ?? ''), 'source' => 'AI · '.$p['label']];
+            }
+            foreach ((array) ($p['plan']['permits'] ?? []) as $name) {
+                $needPermits[] = trim((string) $name);
+            }
+        }
+        $hazards = array_slice($hazards, 0, 15);
+
+        //    작업허가서: 유효한 허가서는 위에서 채웠다. AI 가 «필요» 하다고 본 허가 중 아직 없는 것은 «미발행» 으로.
+        foreach (array_unique(array_filter($needPermits)) as $name) {
+            $have = collect($permits)->contains(fn ($p) => mb_stripos($p['type'].' '.$p['title'], $name) !== false
+                || mb_stripos($name, (string) $p['type']) !== false && $p['type'] !== '');
+            if (! $have) {
+                $permits[] = ['no' => '', 'type' => $name, 'title' => '필요 — 아직 발행되지 않음(AI 판단)', 'status' => '미발행'];
+            }
+        }
+
+        //    특이사항: 오늘 대화방에서 나온 원청 요청·지시, 이슈, 검사, 승인·결정, 준비물.
+        $noteLabels = ['request' => '요청·지시', 'issue' => '이슈', 'inspection' => '검사', 'approval' => '승인',
+            'decision' => '결정', 'todo' => '준비'];
+        $notes = OpsIntakeItem::query()
+            ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+            ->whereIn('category', array_keys($noteLabels))
+            ->where('status', '!=', 'dismissed')
+            ->where(fn ($q) => $q->whereDate('occurred_on', $date)
+                ->orWhere(fn ($w) => $w->whereNull('occurred_on')->whereDate('created_at', $date)))
+            ->orderBy('id')->limit(12)->get()
+            ->map(fn (OpsIntakeItem $i): string => '· ['.$noteLabels[$i->category].'] '.trim((string) $i->summary))
+            ->unique()->implode("\n");
+
+        // 날씨·기온: 현장 위치(위도·경도)의 그날 예보. 위치가 없거나 예보를 못 받으면 비워 둔다.
+        $forecast = $siteId ? app(SiteWeather::class)->forecast(Site::find($siteId), $date) : null;
+
         return [
-            'weather' => '',
-            'temperature' => '',
+            'weather' => $forecast['weather'] ?? '',
+            'temperature' => $forecast['temperature'] ?? '',
             'tbmTime' => '07:00',
             'tbmLeader' => '',
             'tbmHeadcount' => array_sum(array_column($crews, 'headcount')),
@@ -212,10 +309,9 @@ class DailyPlanService
             'crews' => $crews,
             'equipment' => $equipment,
             'permits' => $permits,
-            // 위험요인은 자동으로 채우지 않는다. PTP/JHA 는 그날 그 작업을 보고
-            // 사람이 판단해야 하는 것이고, 기계가 채운 위험요인은 아무도 안 읽는다.
-            'hazards' => [],
-            'notes' => '',
+            // 위험요인: AI 제안(출처 표시). 그날 그 작업을 보고 사람이 고르고 고친 뒤 저장한다.
+            'hazards' => $hazards,
+            'notes' => $notes,
         ];
     }
 
