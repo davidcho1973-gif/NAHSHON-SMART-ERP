@@ -6,6 +6,7 @@ const vm = require('node:vm');
 class Payload {
   constructor(files) { this.files = files; this.clientId = 'stable-retry-id'; }
   getAll() { return this.files; }
+  get(key) { return key === 'receipt_intake' ? this.receiptIntake : null; }
   delete() { this.files = []; }
   append(key, file) { this.files.push(file); }
 }
@@ -52,6 +53,27 @@ test('four selected photos are sent in one request with one stable message ident
   assert.equal(s.requests[0].payload.clientId,'stable-retry-id');
   s.requests[0].status=200;s.requests[0].responseText='{"success":true,"id":90}';s.requests[0].onload();
   assert.equal((await pending).id,90);
+});
+
+test('high quality never reuses an automatic compressed copy and retries reuse the chosen quality', async () => {
+  const calls=[];
+  const s=setup(async(file,{mode})=>{calls.push(mode);return {name:file.name,size:mode==='document'?900000:400000};});
+  const source={name:'IMG_123.jpg',type:'image/jpeg',size:4000000};
+  const auto=new Payload([source]);await s.uploads.preparePayload(auto,'auto');
+  const high=new Payload([source]);await s.uploads.preparePayload(high,'document');
+  const retry=new Payload([source]);await s.uploads.preparePayload(retry,'document');
+  const original=new Payload([source]);await s.uploads.preparePayload(original,'original');
+  assert.deepEqual(calls,['auto','document']);assert.equal(auto.files[0].size,400000);
+  assert.equal(high.files[0].size,900000);assert.equal(retry.files[0],high.files[0]);assert.equal(original.files[0],source);
+});
+
+test('receipt intake forces high quality even for anonymous camera files, unless original is selected', async () => {
+  const calls=[];const s=setup(async(file,{mode})=>{calls.push(mode);return {...file,size:500000};});
+  const source={name:'IMG_123.jpg',type:'image/jpeg',size:4000000};
+  const receipt=new Payload([source]);receipt.receiptIntake='1';await s.uploads.preparePayload(receipt,'auto');
+  assert.deepEqual(calls,['document']);
+  const original=new Payload([source]);original.receiptIntake='1';await s.uploads.preparePayload(original,'original');
+  assert.equal(original.files[0],source);assert.equal(calls.length,1);
 });
 test('decoding multiple large photos is bounded to one at a time', async () => {
   let running=0,peak=0;

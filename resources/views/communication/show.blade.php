@@ -1143,7 +1143,7 @@
                 status.textContent = '인터넷 연결이 없습니다. 작성 내용은 남아 있습니다. 연결 후 다시 전송해 주세요.';
                 status.hidden = false; return;
             }
-            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(form), form.querySelector('[name=receipt_intake]')?.value, form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
+            var signature = JSON.stringify([body.value, Array.from(files.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.quality(form), form.querySelector('[name=receipt_intake]')?.value, form.querySelector('[name=title]')?.value, document.getElementById('urgent')?.value]);
             if (signature !== pendingSignature) { pendingId = crypto.randomUUID(); pendingSignature = signature; }
             var payload = new FormData(form);
             payload.set('client_message_id', pendingId);
@@ -1192,7 +1192,7 @@
         if (!threadInput.value.trim() && !threadFiles.files.length) return;
         var send = document.getElementById('thread-send');
         if (send.disabled) return;
-        var signature = JSON.stringify([openThreadId, threadInput.value, Array.from(threadFiles.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.original(threadForm), document.getElementById('thread-broadcast').checked]);
+        var signature = JSON.stringify([openThreadId, threadInput.value, Array.from(threadFiles.files).map(function(f) { return [f.name,f.size,f.lastModified]; }), ChatUploads.quality(threadForm), document.getElementById('thread-broadcast').checked]);
         if (signature !== threadSignature) { threadPendingId = crypto.randomUUID(); threadSignature = signature; }
         var threadPayload = new FormData(threadForm);
         threadPayload.set('client_message_id', threadPendingId);

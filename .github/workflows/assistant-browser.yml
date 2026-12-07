@@ -111,6 +111,7 @@ jobs:
           timeout 90s node tests/browser/drawing-2d.cjs
           timeout 60s node tests/browser/claim-2d-takeoff.cjs
           timeout 60s node tests/browser/drawing-upload-picker.cjs
+          CHAT_PHOTO_ARTIFACTS=test-results/assistant-browser/chat-photos timeout 90s node tests/browser/chat-photos.cjs
 
       - name: Upload synthetic-only screenshots, workbook and diagnostics
         if: always()
