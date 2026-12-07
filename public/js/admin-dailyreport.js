@@ -23,7 +23,31 @@
     closing: null,        // api_getDailyClosing 응답
     dispatches: null,
     dirty: false,
+    pollTimer: null,
+    pollAttempts: 0,
   };
+
+  function clearClosingCache(reportId) {
+    if (!global.apiCache) return;
+    delete global.apiCache['api_getDailyClosings[]'];
+    if (reportId) {
+      delete global.apiCache['api_getDailyClosing' + JSON.stringify([reportId])];
+    }
+    Object.keys(global.apiCache).forEach(function (k) {
+      if (k.indexOf('api_getDailyClosing') === 0) delete global.apiCache[k];
+    });
+  }
+
+  function stopPoll() {
+    if (state.pollTimer) {
+      global.clearTimeout(state.pollTimer);
+      state.pollTimer = null;
+    }
+  }
+
+  function isMounted() {
+    return !!(global.document && global.document.getElementById('dr-page-root'));
+  }
 
   function call(method, args) {
     return global.gsRun(method, args || [], null).then(function (res) {
@@ -43,10 +67,11 @@
   /* ══════════════════════ 진입 ══════════════════════ */
 
   function render() {
+    stopPoll();
     if (!state.date) state.date = today();
-    paint('<div style="padding:60px;text-align:center;color:var(--text-tertiary)">일일 보고를 불러오는 중…</div>');
+    paint('<div id="dr-page-root" style="padding:60px;text-align:center;color:var(--text-tertiary)">일일 보고를 불러오는 중…</div>');
     load().then(draw).catch(function (e) {
-      paint('<div style="padding:60px;text-align:center;color:var(--status-danger,#dc2626)">' + ui().esc(e.message) + '</div>');
+      paint('<div id="dr-page-root" style="padding:60px;text-align:center;color:var(--status-danger,#dc2626)">' + ui().esc(e.message) + '</div>');
     });
   }
 
@@ -68,8 +93,10 @@
       draw();
       return;
     }
+    stopPoll();
     state.date = v;
     state.closing = null;
+    state.pollAttempts = 0;
     render();
   }
 
@@ -103,8 +130,28 @@
         ' 지금은 [발송] 을 누르면 메일앱이 열리고 내용이 채워집니다.</div>'
       : '';
 
-    paint(head + bar + note + dayFlow() + planBody() + closingBody());
+    paint(
+      '<div id="dr-page-root">' +
+        head + bar + note +
+        '<div id="dr-flow-host">' + dayFlow() + '</div>' +
+        planBody() +
+        '<div id="dr-closing-host">' + closingBody() + '</div>' +
+      '</div>'
+    );
     bindDirty();
+    syncClosingPoll();
+  }
+
+  function redrawClosingOnly() {
+    var flowEl = document.getElementById('dr-flow-host');
+    var closingEl = document.getElementById('dr-closing-host');
+    if (flowEl && closingEl) {
+      flowEl.innerHTML = dayFlow();
+      closingEl.innerHTML = closingBody();
+      syncClosingPoll();
+      return;
+    }
+    draw();
   }
 
   /** 같은 날의 진행 상태를 한 줄로 보여 준다. 계획과 마감이 서로 다른 문서처럼 보이지 않게 한다. */
@@ -113,7 +160,9 @@
     var c = state.closing || {};
     var planDone = p.status === 'submitted';
     var closingDone = c.status === 'done';
-    var live = !closingDone && (planDone || (c.metrics && c.metrics.ops && c.metrics.ops.batches > 0));
+    var closingWriting = c.status === 'writing';
+    var closingFailed = c.status === 'failed';
+    var live = !closingDone && !closingWriting && (planDone || (c.metrics && c.metrics.ops && c.metrics.ops.batches > 0));
 
     function step(no, title, detail, done, active) {
       var color = done ? 'var(--status-success,#16a34a)' : (active ? 'var(--brand-primary)' : 'var(--text-tertiary)');
@@ -126,10 +175,16 @@
         '<div style="font-size:11px;line-height:1.5;color:var(--text-tertiary);padding-left:30px">' + detail + '</div></div>';
     }
 
+    var closingDetail = closingDone
+      ? '마감 및 ERP 반영 완료'
+      : (closingWriting
+        ? '백그라운드에서 보고서 작성 중…'
+        : (closingFailed ? '마감 실패 — 다시 마감 필요' : '결과 확인 후 한 번에 마감'));
+
     return '<section style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px">' +
       step('1', '작업 시작 전', planDone ? '계획 확정 완료' : '계획 확인·확정 필요', planDone, !planDone) +
       step('2', '현장 실행', closingDone ? '당일 기록 수집 완료' : '사진·진척·인력·요청을 계속 수집', closingDone, live) +
-      step('3', '작업 마감', closingDone ? '마감 및 ERP 반영 완료' : '결과 확인 후 한 번에 마감', closingDone, false) +
+      step('3', '작업 마감', closingDetail, closingDone, closingWriting || closingFailed) +
       '</section>';
   }
 
@@ -147,18 +202,25 @@
 
     var actions =
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 8px">' +
-        u.primaryButton('계획 임시저장', 'AdminDailyReport.savePlan(false)', 'floppy-disk') +
-        u.rowButton(submitted ? '작업 시작 다시 확정' : '작업 시작 확정', 'AdminDailyReport.savePlan(true)') +
+        u.primaryButton(submitted ? '작업 시작 다시 확정' : '작업 시작 확정', 'AdminDailyReport.savePlan(true)', 'check-circle') +
+        u.rowButton('임시저장', 'AdminDailyReport.savePlan(false)') +
         u.rowButton('계획서 미리보기', 'AdminDailyReport.preview(\'plan\')') +
         u.rowButton('원청 계획서 발송', 'AdminDailyReport.send(\'plan\')') +
       '</div>';
 
+    var helperText = p.isNew
+      ? 'ERP 가 아는 내용으로 초안을 채웠습니다 — 확인한 뒤 [작업 시작 확정]을 누르면 제출 완료로 바뀝니다.'
+      : (!submitted
+        ? '임시저장 상태(작성 중)입니다. 오늘 작업을 확정하려면 [작업 시작 확정]을 눌러 주세요.'
+        : '');
+
     return '<div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 14px">' +
       '<div><div style="font-size:11px;font-weight:800;color:var(--brand-primary);letter-spacing:.06em">STEP 1 · 작업 시작 전</div>' +
       '<h2 style="margin:4px 0 0;font-size:18px;color:var(--text-primary)">오늘 작업 계획</h2></div>' + status + '</div>' +
-      '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">' +
-      (p.isNew ? '<span style="font-size:12px;color:var(--text-tertiary)">ERP 가 아는 내용으로 초안을 채웠습니다 — 확인하고 저장하세요.</span>' : '') +
-      '</div>' +
+      (helperText
+        ? '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">' +
+          '<span style="font-size:12px;color:var(--text-tertiary)">' + u.esc(helperText) + '</span></div>'
+        : '') +
 
       card('기본 정보',
         grid([
@@ -343,12 +405,61 @@
 
   /* ══════════════════════ 마감보고서 ══════════════════════ */
 
-  function loadClosing() {
+  function loadClosing(knownId) {
+    clearClosingCache(knownId);
+    if (knownId) {
+      return call('api_getDailyClosing', [knownId]).then(function (full) {
+        state.closing = full;
+      }).catch(function () {
+        if (!state.closing) state.closing = { missing: true };
+      });
+    }
     return call('api_getDailyClosings', []).then(function (res) {
       var row = (res.reports || []).filter(function (r) { return r.date === state.date; })[0];
       if (!row) { state.closing = { missing: true }; return; }
+      clearClosingCache(row.id);
       return call('api_getDailyClosing', [row.id]).then(function (full) { state.closing = full; });
     }).catch(function () { state.closing = { missing: true }; });
+  }
+
+  function elapsedSeconds(c) {
+    var iso = c && (c.closedAtIso || c.updatedAtIso);
+    if (!iso) return null;
+    var started = Date.parse(iso);
+    if (isNaN(started)) return null;
+    return Math.max(0, Math.floor((Date.now() - started) / 1000));
+  }
+
+  function formatElapsed(sec) {
+    if (sec == null) return '';
+    if (sec < 60) return sec + '초 경과';
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return m + '분 ' + (s < 10 ? '0' : '') + s + '초 경과';
+  }
+
+  function syncClosingPoll() {
+    stopPoll();
+    if (!state.closing || state.closing.status !== 'writing') {
+      state.pollAttempts = 0;
+      return;
+    }
+    if (!isMounted()) return;
+
+    var delay = Math.min(3000 + state.pollAttempts * 500, 5000);
+    var targetDate = state.date;
+    var targetId = state.closing.id || null;
+    state.pollTimer = global.setTimeout(function () {
+      state.pollTimer = null;
+      if (!isMounted() || state.date !== targetDate || !state.closing || state.closing.status !== 'writing') {
+        return;
+      }
+      state.pollAttempts += 1;
+      loadClosing(targetId).then(function () {
+        if (!isMounted() || state.date !== targetDate) return;
+        redrawClosingOnly();
+      });
+    }, delay);
   }
 
   function closingBody() {
@@ -360,11 +471,11 @@
       '<h2 style="margin:4px 0 0;font-size:18px;color:var(--text-primary)">오늘 작업 결과</h2>' +
       '<p style="margin:5px 0 0;font-size:12px;line-height:1.6;color:var(--text-tertiary)">현장 기록·출퇴근·공정·자재 요청·문제점이 모입니다. 마감하면 내일 계획까지 같은 기록에 확정됩니다.</p></div>';
 
-    if (!c || c.missing) {
+    if (!c || c.missing || c.status === 'open') {
       return sectionHead + '<section style="background:var(--bg-surface);border:1px solid var(--border-default);' +
         'border-radius:12px;padding:44px 18px;text-align:center">' +
         '<p style="margin:0 0 6px;font-size:14px;color:var(--text-primary);font-weight:600">' +
-        state.date + ' 마감이 아직 없습니다.</p>' +
+        u.esc(state.date) + ' 마감이 아직 실행되지 않았습니다.</p>' +
         '<p style="margin:0 0 18px;font-size:12px;color:var(--text-tertiary);line-height:1.7">' +
         '마감을 실행하면 그날 출역 인원 · 공정 · 자재 · 안전 · 사진을 모아 보고서를 만듭니다.<br>' +
         '숫자는 시스템이 세고, 문장은 AI 가 그 숫자를 근거로 씁니다.</p>' +
@@ -372,11 +483,32 @@
     }
 
     if (c.status === 'writing') {
+      var sec = elapsedSeconds(c);
+      var elapsedText = formatElapsed(sec);
+      var slowNote = sec != null && sec >= 180
+        ? '<p style="margin:8px 0 0;font-size:12px;color:var(--status-warning)">예상보다 오래 걸리고 있습니다. 아래 [다시 마감]을 눌러 다시 시도할 수 있습니다.</p>'
+        : '';
       return sectionHead + '<section style="background:var(--bg-surface);border:1px solid var(--border-default);' +
-        'border-radius:12px;padding:44px 18px;text-align:center;color:var(--text-secondary);font-size:13px">' +
-        '보고서를 작성하는 중입니다… <button type="button" onclick="AdminDailyReport.refreshClosing()" ' +
-        'style="margin-left:8px;padding:5px 10px;border-radius:6px;border:1px solid var(--border-default);' +
-        'background:transparent;color:var(--text-secondary);font-size:12px;cursor:pointer">새로고침</button></section>';
+        'border-radius:12px;padding:38px 18px;text-align:center;color:var(--text-secondary);font-size:13px">' +
+        '<div style="font-size:14px;font-weight:600;color:var(--text-primary)">보고서를 작성하는 중입니다…' +
+        (elapsedText ? ' <span style="font-weight:500;color:var(--text-tertiary)">(' + u.esc(elapsedText) + ')</span>' : '') + '</div>' +
+        '<p style="margin:8px 0 0;font-size:12px;color:var(--text-tertiary);line-height:1.6">' +
+        '전용 백그라운드 작업으로 집계와 요약을 만들고 있습니다. 보통 10~60초 걸리며 완료되면 자동으로 열립니다.</p>' +
+        slowNote +
+        '<div style="margin-top:16px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
+        u.rowButton('새로고침', 'AdminDailyReport.refreshClosing()') +
+        u.rowButton('다시 마감', 'AdminDailyReport.runClosing()') +
+        '</div></section>';
+    }
+
+    if (c.status === 'failed') {
+      return sectionHead + '<section style="background:var(--bg-surface);border:1px solid var(--status-danger,#dc2626);' +
+        'border-radius:12px;padding:34px 18px;text-align:center">' +
+        '<p style="margin:0 0 8px;font-size:14px;color:var(--status-danger,#dc2626);font-weight:700">' +
+        u.esc(state.date) + ' 마감 보고서 작성에 실패했습니다.</p>' +
+        '<p style="margin:0 0 18px;font-size:12px;color:var(--text-secondary);line-height:1.6;max-width:540px;margin-left:auto;margin-right:auto">' +
+        u.esc(c.error || '서버 작업이 중단되었습니다. 다시 마감을 실행해 주세요.') + '</p>' +
+        u.primaryButton('다시 마감', 'AdminDailyReport.runClosing()', 'play') + '</section>';
     }
 
     var n = c.narrative || {};
@@ -467,24 +599,33 @@
 
   function runClosing() {
     var u = ui();
-    u.toast('마감을 시작했습니다. 잠시 걸립니다…');
+    stopPoll();
+    u.toast('마감을 시작했습니다. 완료되면 자동으로 표시됩니다…');
     // 마감 직전에 계획을 고쳤어도 별도 저장 버튼을 다시 누르게 하지 않는다.
     // 화면에 보이는 계획을 먼저 같은 일일 기록에 저장한 뒤, 그 한 줄을 마감한다.
     var beforeClosing = state.dirty
       ? call('api_saveDailyPlan', [collectPlan(), state.date, false]).then(function () { state.dirty = false; })
       : Promise.resolve();
 
-    beforeClosing.then(function () {
+    return beforeClosing.then(function () {
       return call('api_startDailyClosing', [state.date]);
-    }).then(function () {
-      state.closing = null;
-      setTimeout(function () { refreshClosing(); }, 4000);
+    }).then(function (res) {
+      clearClosingCache(res && res.reportId);
+      state.pollAttempts = 0;
+      state.closing = {
+        id: res && res.reportId ? res.reportId : null,
+        status: (res && res.status) || 'writing',
+        date: (res && res.date) || state.date,
+        closedAtIso: (res && res.closedAtIso) || new Date().toISOString(),
+      };
+      redrawClosingOnly();
     }).catch(function (e) { u.toast(e.message, 'error'); });
   }
 
   function refreshClosing() {
-    state.closing = null;
-    loadClosing().then(draw);
+    stopPoll();
+    var knownId = state.closing && state.closing.id ? state.closing.id : null;
+    return loadClosing(knownId).then(redrawClosingOnly);
   }
 
   /* ══════════════════════ 미리보기 · 발송 ══════════════════════ */
