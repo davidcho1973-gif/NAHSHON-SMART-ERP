@@ -169,15 +169,54 @@ class DailyReportComposer
         $schedule = $m['schedule'] ?? [];
         $scheduleRate = $schedule['rate'] ?? null;
 
+        // 날씨: 현장앱 직접 입력이 우선이고, 비어 있으면 아침 작업계획서(또는 metrics.weather)에서 승계한다.
+        $plan = $report->plan ?: [];
+        $mw = $m['weather'] ?? [];
+        $weatherText = trim((string) (($f['weather'] ?? '').' '.($f['temperature'] ?? '')));
+        $weatherSource = null;
+        if ($weatherText === '') {
+            $weatherText = trim((string) (($mw['weather'] ?? $plan['weather'] ?? '').' '.($mw['temperature'] ?? $plan['temperature'] ?? '')));
+            if ($weatherText !== '') {
+                $weatherSource = (string) ($mw['source'] ?? '작업계획서');
+            }
+        }
+        if ($weatherText !== '' && $weatherSource === '작업계획서') {
+            $weatherText .= ' (작업계획서 기준)';
+        }
+
+        $todayHours = (float) ($labor['todayHours'] ?? 0);
+        $cumulativeHours = (float) ($labor['cumulativeHours'] ?? 0);
+        $manHoursText = ($todayHours > 0 || $cumulativeHours > 0)
+            ? sprintf('금일 %sh · 누적 %sh', number_format($todayHours, 1), number_format($cumulativeHours, 1))
+            : '';
+
         $body .= $this->kv([
-            '날씨 Weather' => trim((string) (($f['weather'] ?? '').' '.($f['temperature'] ?? ''))),
+            '날씨 Weather' => $weatherText,
             '금일 출역 Manpower' => $headcount,
+            '공수 Man-Hours' => $manHoursText,
             '진도율 Progress' => isset($f['progressRate']) && $f['progressRate'] > 0 ? $f['progressRate'].'%' : '',
             '공정표 기준 Schedule' => $scheduleRate !== null
                 ? sprintf('%d%% (작업 %d건 중 %d건 완료)', (int) $scheduleRate, (int) ($schedule['tasks'] ?? 0), (int) ($schedule['done'] ?? 0))
                 : '',
             'TBM' => array_key_exists('tbmCompleted', $f) ? ($f['tbmCompleted'] ? '실시 Completed' : '미실시 NOT DONE') : '',
         ]);
+
+        // ── 계획 대비 실적: 아침 계획이 있을 때만 나란히 둔다(덮어쓰지 않고 차이를 보존).
+        if ($report->hasPlan()) {
+            $plannedCrew = array_sum(array_map(fn ($c): int => (int) ($c['headcount'] ?? 0), (array) ($plan['crews'] ?? [])));
+            $actualWork = filled($f['workToday'] ?? null)
+                ? (string) $f['workToday']
+                : implode("\n", array_slice(array_values(array_filter((array) ($n['done'] ?? []), 'is_string')), 0, 4));
+            $body .= $this->section('계획 대비 실적', 'Plan vs Actual');
+            $body .= $this->table(
+                ['구분 Item', '아침 계획 Plan', '금일 실적 Actual'],
+                [
+                    ['작업 내용 Work', (string) ($plan['workScope'] ?? '—'), $actualWork !== '' ? $actualWork : '—'],
+                    ['투입 인원 Manpower', $plannedCrew > 0 ? $plannedCrew.'명' : '—', $headcount !== '' ? $headcount : '0명'],
+                ],
+                ['130px', null, null],
+            );
+        }
 
         // ── 인원: 보고와 QR 실적의 차이는 원청이 가장 먼저 보는 숫자다.
         if ($labor !== []) {
@@ -196,6 +235,8 @@ class DailyReportComposer
                 'QR 실적 Scanned' => ($labor['actualQr'] ?? 0).'명',
                 '차이 Gap' => (($labor['gap'] ?? 0) === 0 ? '없음' : sprintf('%+d명 — 출역 확인 필요', $labor['gap'])),
                 '최종 확정 Final' => ($labor['final'] ?? 0).'명',
+                '금일 공수 Today Hours' => $todayHours > 0 ? number_format($todayHours, 1).'h' : '',
+                '누적 공수 Cumulative' => $cumulativeHours > 0 ? number_format($cumulativeHours, 1).'h' : '',
             ]);
         }
 
@@ -251,6 +292,118 @@ class DailyReportComposer
             );
             if (filled($n['officeNote'] ?? null)) {
                 $body .= $this->paragraph((string) $n['officeNote']);
+            }
+        }
+
+        // ── 자재 · 구매 · 입고 · 수불: 정식 원장 기준(입고는 시공 완료가 아님을 명시).
+        $materials = $m['materials'] ?? [];
+        if (($materials['hasActivity'] ?? false) === true) {
+            $body .= $this->section('자재 · 구매 · 입고 · 수불', 'Materials & Procurement');
+
+            if (($materials['receipts'] ?? []) !== []) {
+                $body .= $this->table(
+                    ['구분', '공급업체 Vendor', 'PO / 납품번호', '입고 품목 Items', '상태 Status'],
+                    array_map(fn (array $r): array => [
+                        '입고',
+                        (string) ($r['vendor'] ?? ''),
+                        trim((string) ($r['poNo'] ?? '').($r['deliveryNo'] ? ' / '.$r['deliveryNo'] : '')),
+                        implode(', ', (array) ($r['items'] ?? [])).(((int) ($r['lineCount'] ?? 0)) > 3 ? ' 외 '.((int) $r['lineCount'] - 3).'건' : ''),
+                        (string) ($r['statusLabel'] ?? ''),
+                    ], $materials['receipts']),
+                    ['56px', '130px', '130px', null, '80px'],
+                );
+                $body .= '<p style="margin:0 0 8px;font-size:11px;color:'.self::MUTED.'">※ 자재 입고는 현장 반입 기록이며 시공 완료를 뜻하지 않습니다.</p>';
+            }
+
+            if (($materials['movements'] ?? []) !== []) {
+                $body .= $this->table(
+                    ['수불 구분', '품목 Item', '수량 Qty', '공정 WBS', '비고 Note'],
+                    array_map(fn (array $mv): array => [
+                        (string) ($mv['kindLabel'] ?? ''),
+                        (string) ($mv['itemName'] ?? ''),
+                        trim((string) ($mv['quantity'] ?? '').' '.(string) ($mv['unit'] ?? '')),
+                        (string) ($mv['wbsCode'] ?? ''),
+                        (string) ($mv['note'] ?? ''),
+                    ], $materials['movements']),
+                    ['66px', null, '86px', '84px', '180px'],
+                );
+            }
+
+            $prOrderRows = [];
+            foreach (($materials['requests'] ?? []) as $pr) {
+                $prOrderRows[] = [
+                    '구매요청',
+                    (string) ($pr['code'] ?? ''),
+                    (string) ($pr['summary'] ?? ''),
+                    (string) ($pr['statusLabel'] ?? '').($pr['eta'] ? ' (예정 '.$pr['eta'].')' : ($pr['needBy'] ? ' (필요 '.$pr['needBy'].')' : '')),
+                ];
+            }
+            foreach (($materials['orders'] ?? []) as $ord) {
+                $amt = $ord['amount'] !== null ? sprintf(' %s %s', (string) ($ord['currency'] ?? 'USD'), number_format((float) $ord['amount'], 2)) : '';
+                $prOrderRows[] = [
+                    '발주',
+                    (string) ($ord['orderNumber'] ?? ''),
+                    trim((string) ($ord['vendor'] ?? '').$amt),
+                    '발주 완료',
+                ];
+            }
+            if ($prOrderRows !== []) {
+                $body .= $this->table(
+                    ['구분', '번호 No.', '내용 / 업체', '상태 · 일정'],
+                    $prOrderRows,
+                    ['72px', '110px', null, '150px'],
+                );
+            }
+        }
+
+        // ── 공식 원장 현황: 제출물(Submittal) · 기성(Claim) · 업무 후속추적(WorkFollowup).
+        $ledgers = $m['ledgers'] ?? [];
+        if (($ledgers['hasActivity'] ?? false) === true) {
+            $body .= $this->section('공식 원장 현황', 'Submittals · Billing · Follow-ups');
+
+            if (($ledgers['submittals'] ?? []) !== []) {
+                $body .= $this->table(
+                    ['CSI', '제출물 Submittal', '상태 Status', '일정 · 비고'],
+                    array_map(fn (array $s): array => [
+                        (string) ($s['csi'] ?? ''),
+                        ($s['gate'] ? '[필수] ' : '').(string) ($s['title'] ?? ''),
+                        (string) ($s['status'] ?? ''),
+                        ($s['overdue'] ? '지연 · ' : '')
+                            .($s['approvedOn'] ? '승인 '.$s['approvedOn']
+                                : ($s['submittedOn'] ? '제출 '.$s['submittedOn']
+                                    : ($s['plannedOn'] ? '예정 '.$s['plannedOn'] : ''))),
+                    ], $ledgers['submittals']),
+                    ['84px', null, '84px', '130px'],
+                );
+            }
+
+            if (($ledgers['claims'] ?? []) !== []) {
+                $body .= $this->table(
+                    ['계약 Contract', '회차 Rev.', '상태 Status', '참조 · 일자'],
+                    array_map(fn (array $cl): array => [
+                        (string) ($cl['contractTitle'] ?? ''),
+                        'Rev.'.(int) ($cl['revision'] ?? 1),
+                        (string) ($cl['status'] ?? ''),
+                        trim((string) ($cl['reference'] ?? '').($cl['sentAt'] ? ' (발송 '.$cl['sentAt'].')' : '')),
+                    ], $ledgers['claims']),
+                    [null, '68px', '90px', '170px'],
+                );
+            }
+
+            if (($ledgers['followups'] ?? []) !== []) {
+                $body .= $this->table(
+                    ['후속 추적 업무 Follow-up', '상태', '다음 조치 Next Action', '기한 Due'],
+                    array_map(fn (array $wf): array => [
+                        (string) ($wf['title'] ?? ''),
+                        ($wf['overdue'] ? '기한 초과' : (string) ($wf['status'] ?? '')),
+                        (string) ($wf['nextAction'] ?? ''),
+                        (string) ($wf['dueAt'] ?? '—'),
+                    ], $ledgers['followups']),
+                    ['170px', '74px', null, '88px'],
+                );
+            }
+            if ((int) ($ledgers['followupCompletedToday'] ?? 0) > 0) {
+                $body .= $this->kv(['금일 추적 완료 Closed Follow-ups' => (int) $ledgers['followupCompletedToday'].'건']);
             }
         }
 
@@ -338,12 +491,21 @@ class DailyReportComposer
 
         if ($body === '') {
             $body = $this->paragraph('작성된 내용이 없습니다.');
+        } else {
+            $preparedBy = (string) ($report->closedBy?->name ?: '—');
+            $preparedAt = $report->closed_at?->format('Y-m-d H:i') ?: '';
+            $body .= $this->section('확인 · 서명', 'Sign-off');
+            $body .= $this->table(
+                ['작성 Prepared by', '검토 Reviewed by', '승인 Approved by'],
+                [[trim($preparedBy.($preparedAt !== '' ? "\n".$preparedAt : '')), '', '']],
+                ['33%', '33%', '34%'],
+            );
         }
 
         return [
             'subject' => $subject,
             'html' => $this->wrap('일일 작업보고서', 'DAILY CONSTRUCTION REPORT', $siteName, $date, $body, $report, 'DCR'),
-            'text' => $this->plainClosing($n, $f, $labor, $siteName, $date, $trades, $schedule, $m['office'] ?? []),
+            'text' => $this->plainClosing($n, $f, $labor, $siteName, $date, $trades, $schedule, $m['office'] ?? [], $materials, $ledgers, $weatherText),
         ];
     }
 
@@ -505,17 +667,39 @@ class DailyReportComposer
      * @param  array<string, mixed>  $labor
      * @param  array<string, mixed>  $trades
      * @param  array<string, mixed>  $schedule
+     * @param  array<string, mixed>  $office
+     * @param  array<string, mixed>  $materials
+     * @param  array<string, mixed>  $ledgers
      */
-    private function plainClosing(array $n, array $f, array $labor, string $siteName, string $date, array $trades = [], array $schedule = [], array $office = []): string
-    {
+    private function plainClosing(
+        array $n,
+        array $f,
+        array $labor,
+        string $siteName,
+        string $date,
+        array $trades = [],
+        array $schedule = [],
+        array $office = [],
+        array $materials = [],
+        array $ledgers = [],
+        string $weatherText = '',
+    ): string {
         $out = ["[{$siteName}] 일일 작업보고서 — {$date}", ''];
 
         if (filled($n['headline'] ?? null)) {
             $out[] = (string) $n['headline'];
             $out[] = '';
         }
+        if ($weatherText !== '') {
+            $out[] = '■ 날씨: '.$weatherText;
+        }
         $out[] = sprintf('■ 출역 인원: 최종 %d명 (보고 %d / QR %d)',
             (int) ($labor['final'] ?? 0), (int) ($labor['reported'] ?? 0), (int) ($labor['actualQr'] ?? 0));
+        $todayHours = (float) ($labor['todayHours'] ?? 0);
+        $cumulativeHours = (float) ($labor['cumulativeHours'] ?? 0);
+        if ($todayHours > 0 || $cumulativeHours > 0) {
+            $out[] = sprintf('■ 공수: 금일 %sh · 누적 %sh', number_format($todayHours, 1), number_format($cumulativeHours, 1));
+        }
         if (($f['progressRate'] ?? 0) > 0) {
             $out[] = '■ 진도율: '.$f['progressRate'].'%';
         }
@@ -557,6 +741,60 @@ class DailyReportComposer
             }
             if (filled($n['officeNote'] ?? null)) {
                 $out[] = (string) $n['officeNote'];
+            }
+            $out[] = '';
+        }
+
+        if (($materials['hasActivity'] ?? false) === true) {
+            $out[] = '■ 자재 · 구매 · 입고 · 수불';
+            foreach (($materials['receipts'] ?? []) as $r) {
+                $out[] = sprintf('- [입고/%s] %s — %s',
+                    (string) ($r['statusLabel'] ?? ''),
+                    (string) ($r['vendor'] ?? ''),
+                    implode(', ', (array) ($r['items'] ?? [])));
+            }
+            foreach (($materials['movements'] ?? []) as $mv) {
+                $out[] = sprintf('- [수불:%s] %s %s %s%s',
+                    (string) ($mv['kindLabel'] ?? ''),
+                    (string) ($mv['itemName'] ?? ''),
+                    (string) ($mv['quantity'] ?? ''),
+                    (string) ($mv['unit'] ?? ''),
+                    ($mv['wbsCode'] ?? '') ? ' ('.$mv['wbsCode'].')' : '');
+            }
+            foreach (($materials['requests'] ?? []) as $pr) {
+                $out[] = sprintf('- [구매요청 %s] %s (%s)',
+                    (string) ($pr['code'] ?? ''),
+                    (string) ($pr['summary'] ?? ''),
+                    (string) ($pr['statusLabel'] ?? ''));
+            }
+            foreach (($materials['orders'] ?? []) as $ord) {
+                $out[] = sprintf('- [발주 %s] %s',
+                    (string) ($ord['orderNumber'] ?? ''),
+                    (string) ($ord['vendor'] ?? ''));
+            }
+            $out[] = '';
+        }
+
+        if (($ledgers['hasActivity'] ?? false) === true) {
+            $out[] = '■ 공식 원장 현황';
+            foreach (($ledgers['submittals'] ?? []) as $s) {
+                $out[] = sprintf('- [제출물%s] %s (%s%s)',
+                    $s['gate'] ? '/필수' : '',
+                    (string) ($s['title'] ?? ''),
+                    (string) ($s['status'] ?? ''),
+                    $s['overdue'] ? ' · 지연' : '');
+            }
+            foreach (($ledgers['claims'] ?? []) as $cl) {
+                $out[] = sprintf('- [기성] %s Rev.%d (%s)',
+                    (string) ($cl['contractTitle'] ?? ''),
+                    (int) ($cl['revision'] ?? 1),
+                    (string) ($cl['status'] ?? ''));
+            }
+            foreach (($ledgers['followups'] ?? []) as $wf) {
+                $out[] = sprintf('- [후속추적] %s — %s (%s)',
+                    (string) ($wf['title'] ?? ''),
+                    (string) ($wf['nextAction'] ?? ''),
+                    $wf['overdue'] ? '기한 초과' : (string) ($wf['status'] ?? ''));
             }
             $out[] = '';
         }

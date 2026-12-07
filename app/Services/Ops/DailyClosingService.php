@@ -3,22 +3,29 @@
 namespace App\Services\Ops;
 
 use App\Jobs\WriteDailyClosingReportJob;
+use App\Models\ClaimSubmission;
 use App\Models\DailyClosingReport;
 use App\Models\DailyCrewReport;
 use App\Models\DailyTradeReport;
 use App\Models\Equipment;
 use App\Models\IntegratedDocument;
+use App\Models\MaterialReceipt;
+use App\Models\MaterialStockMovement;
 use App\Models\OpsIntakeBatch;
 use App\Models\OpsIntakeItem;
 use App\Models\OpsLaborReport;
 use App\Models\OpsMeeting;
+use App\Models\PurchaseRequest;
+use App\Models\PurchaseRequestOrder;
 use App\Models\ReportRecipient;
 use App\Models\SafetyPermit;
 use App\Models\SafetyWorkIssue;
 use App\Models\SafetyWorkItem;
 use App\Models\Site;
+use App\Models\Submittal;
 use App\Models\WbsItem;
 use App\Models\WbsPhoto;
+use App\Models\WorkFollowup;
 use App\Services\Attendance\DailyHeadcountService;
 use App\Services\Ocr\OcrEngine;
 use App\Services\Wbs\WbsService;
@@ -279,10 +286,12 @@ class DailyClosingService
         // 안 낸 채로 드러난다. 이 블록이 없으면 마감보고서는 "누가 무엇을 말했는지"
         // 없이 숫자만 남고, 빠진 공종이 있어도 알 방법이 없다.
         $trades = $this->tradeReportSummary($siteId, $date, $batches, $items);
+        $manHours = $this->headcount->manHoursSummary($siteId, $date);
 
         return [
             'date' => $date,
             'site' => ['id' => $siteId, 'name' => $site?->name, 'code' => $site?->code],
+            'weather' => $this->weatherSummary($report),
             'labor' => [
                 'reported' => $reportedTotal,
                 'actualQr' => $actualTotal,
@@ -290,6 +299,9 @@ class DailyClosingService
                 'byCompany' => $reportedByCompany,
                 'directHours' => $actual['direct']['workedHours'],
                 'directAvgHours' => $actual['direct']['avgHours'],
+                'todayHours' => $manHours['todayHours'],
+                'cumulativeHours' => $manHours['cumulativeHours'],
+                'workDays' => $manHours['workDays'],
                 'openClockOut' => $actual['direct']['open'] + $actual['indirect']['open'],
                 // 모바일 팀 마감이 남긴 것 — QR 에 안 잡히는 외부 인원과 수기 보정.
                 'crew' => $crew,
@@ -342,6 +354,11 @@ class DailyClosingService
             // 공정표의 K050 착수 위험이다). 이 블록이 없으면 보고서는 현장 절반이다.
             'office' => $this->officeSummary($items, $trades['byBatch']),
 
+            // ── 공식 ERP 원장 직접 집계 — 대화방 메모에 의존하지 않고 정본 원장에서 뽑는다.
+            // 입고는 자재 반입 사실이며 시공 완료와 분리해 표시한다.
+            'materials' => $this->materialLedgerSummary($siteId, $date, $from, $to),
+            'ledgers' => $this->canonicalLedgerSummary($siteId, $date, $from, $to),
+
             // 현장 공정률 — 공정표에서 계산한 값(진척률의 정본 산식). 현장이 손으로 적은
             // field.progressRate 와 <b>나란히</b> 둔다. 둘을 하나로 합치지 않는 이유는
             // 어긋날 때가 곧 관리 포인트이기 때문이다(보고 70% / 공정표 55%).
@@ -359,6 +376,323 @@ class DailyClosingService
             // 다시 쓰는 게 아니라 근거로 삼는다.
             'field' => $report && $report->hasFieldReport() ? $report->fieldReport() : null,
         ];
+    }
+
+    /**
+     * 현장 날씨 정본 선택 — 현장앱 직접 입력이 우선이고, 비어 있으면 아침 작업계획서에서 승계한다.
+     *
+     * @return array{weather: string, temperature: string, source: ?string}
+     */
+    private function weatherSummary(?DailyClosingReport $report): array
+    {
+        if (! $report) {
+            return ['weather' => '', 'temperature' => '', 'source' => null];
+        }
+
+        $fieldWeather = trim((string) ($report->weather ?? ''));
+        $fieldTemp = trim((string) ($report->temperature ?? ''));
+        if ($fieldWeather !== '' || $fieldTemp !== '') {
+            return ['weather' => $fieldWeather, 'temperature' => $fieldTemp, 'source' => '현장 보고'];
+        }
+
+        $plan = $report->plan ?: [];
+        $planWeather = trim((string) ($plan['weather'] ?? ''));
+        $planTemp = trim((string) ($plan['temperature'] ?? ''));
+        if ($planWeather !== '' || $planTemp !== '') {
+            return ['weather' => $planWeather, 'temperature' => $planTemp, 'source' => '작업계획서'];
+        }
+
+        return ['weather' => '', 'temperature' => '', 'source' => null];
+    }
+
+    /**
+     * 구매요청 · 발주 · 입고 · 자재수불 정식 원장 집계.
+     *
+     * 대화방 AI 메모(`procurement`)와 별도로 실제 DB 원장에서 당일 이동·반입·요청을 뽑는다.
+     * 입고 확정 여부(`confirmed` vs `draft`)를 구분하고, 역거래된 수불은 제외한다.
+     *
+     * @return array<string, mixed>
+     */
+    private function materialLedgerSummary(?int $siteId, string $date, Carbon $from, Carbon $to): array
+    {
+        $empty = [
+            'receipts' => [],
+            'movements' => [],
+            'requests' => [],
+            'orders' => [],
+            'receiptCount' => 0,
+            'confirmedReceiptCount' => 0,
+            'movementCount' => 0,
+            'requestCount' => 0,
+            'orderCount' => 0,
+            'hasActivity' => false,
+        ];
+
+        try {
+            $receiptModels = MaterialReceipt::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->whereDate('received_on', $date)
+                ->with('lines')
+                ->orderBy('id')
+                ->limit(20)
+                ->get();
+
+            $receipts = $receiptModels->map(function (MaterialReceipt $r): array {
+                $items = $r->lines->take(3)->map(function ($line): string {
+                    $qty = rtrim(rtrim(number_format((float) $line->quantity, 3, '.', ''), '0'), '.');
+
+                    return trim($line->name.' '.$qty.($line->unit ? ' '.$line->unit : ''));
+                })->values()->all();
+
+                return [
+                    'id' => $r->id,
+                    'vendor' => (string) ($r->vendor ?: '업체 미지정'),
+                    'poNo' => (string) ($r->po_no ?? ''),
+                    'deliveryNo' => (string) ($r->delivery_no ?? ''),
+                    'status' => (string) $r->status,
+                    'statusLabel' => $r->isConfirmed() ? '입고 확정' : '확인 대기',
+                    'lineCount' => $r->lines->count(),
+                    'items' => $items,
+                ];
+            })->values()->all();
+
+            $reversedIds = MaterialStockMovement::query()
+                ->whereNotNull('reversal_of_id')
+                ->pluck('reversal_of_id')
+                ->all();
+
+            $movementModels = MaterialStockMovement::query()
+                ->when($siteId, fn ($q) => $q->where(fn ($s) => $s->where('from_site_id', $siteId)->orWhere('to_site_id', $siteId)))
+                ->whereDate('occurred_on', $date)
+                ->where('kind', '!=', 'reversal')
+                ->when($reversedIds !== [], fn ($q) => $q->whereNotIn('id', $reversedIds))
+                ->with('line:id,name,unit')
+                ->orderBy('id')
+                ->limit(25)
+                ->get();
+
+            $wbsCodes = $movementModels->pluck('wbs_item_id')->filter()->unique()->isNotEmpty()
+                ? WbsItem::query()->whereIn('id', $movementModels->pluck('wbs_item_id')->filter()->unique())->pluck('code', 'id')->all()
+                : [];
+
+            $kindLabels = ['use' => '사용', 'transfer' => '이동', 'return' => '반품'];
+            $movements = $movementModels->map(function (MaterialStockMovement $m) use ($kindLabels, $wbsCodes): array {
+                $qty = rtrim(rtrim(number_format((float) $m->quantity, 3, '.', ''), '0'), '.');
+
+                return [
+                    'id' => $m->id,
+                    'kind' => (string) $m->kind,
+                    'kindLabel' => $kindLabels[$m->kind] ?? (string) $m->kind,
+                    'itemName' => (string) ($m->line?->name ?? '자재 #'.$m->material_receipt_line_id),
+                    'quantity' => $qty,
+                    'unit' => (string) ($m->line?->unit ?? ''),
+                    'wbsCode' => $m->wbs_item_id ? (string) ($wbsCodes[$m->wbs_item_id] ?? '') : '',
+                    'note' => (string) ($m->note ?? ''),
+                ];
+            })->values()->all();
+
+            $requestModels = PurchaseRequest::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->where(fn ($q) => $q
+                    ->where(fn ($c) => $c->where('created_at', '>=', $from)->where('created_at', '<', $to))
+                    ->orWhere(fn ($u) => $u->where('updated_at', '>=', $from)->where('updated_at', '<', $to)))
+                ->with('lines')
+                ->orderBy('id')
+                ->limit(20)
+                ->get();
+
+            $requests = $requestModels->map(function (PurchaseRequest $pr): array {
+                $names = $pr->lines->take(2)->pluck('name')->filter()->all();
+                $extra = max(0, $pr->lines->count() - count($names));
+                $summary = $names !== []
+                    ? implode(', ', $names).($extra > 0 ? " 외 {$extra}건" : '')
+                    : (string) ($pr->note ?: '구매요청');
+
+                return [
+                    'id' => $pr->id,
+                    'code' => sprintf('PR-%06d', $pr->id),
+                    'status' => (string) $pr->status,
+                    'statusLabel' => PurchaseRequest::STATUSES[$pr->status] ?? (string) $pr->status,
+                    'lineCount' => $pr->lines->count(),
+                    'summary' => $summary,
+                    'needBy' => $pr->need_by?->toDateString(),
+                    'eta' => $pr->eta?->toDateString(),
+                ];
+            })->values()->all();
+
+            $orderModels = PurchaseRequestOrder::query()
+                ->when($siteId, fn ($q) => $q->whereIn(
+                    'purchase_request_id',
+                    PurchaseRequest::query()->where('site_id', $siteId)->select('id'),
+                ))
+                ->where('ordered_at', '>=', $from)
+                ->where('ordered_at', '<', $to)
+                ->orderBy('id')
+                ->limit(20)
+                ->get();
+
+            $orders = $orderModels->map(fn (PurchaseRequestOrder $o): array => [
+                'id' => $o->id,
+                'requestId' => $o->purchase_request_id,
+                'orderNumber' => (string) ($o->order_number ?? ''),
+                'vendor' => (string) ($o->vendor ?? ''),
+                'amount' => $o->amount !== null ? (float) $o->amount : null,
+                'currency' => (string) ($o->currency ?: 'USD'),
+            ])->values()->all();
+
+            $confirmedReceiptCount = $receiptModels->filter(fn (MaterialReceipt $r): bool => $r->isConfirmed())->count();
+
+            return [
+                'receipts' => $receipts,
+                'movements' => $movements,
+                'requests' => $requests,
+                'orders' => $orders,
+                'receiptCount' => count($receipts),
+                'confirmedReceiptCount' => $confirmedReceiptCount,
+                'movementCount' => count($movements),
+                'requestCount' => count($requests),
+                'orderCount' => count($orders),
+                'hasActivity' => count($receipts) + count($movements) + count($requests) + count($orders) > 0,
+            ];
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $empty;
+        }
+    }
+
+    /**
+     * 제출물(Submittal) · 기성 제출(ClaimSubmission) · 업무 후속추적(WorkFollowup) 정식 원장 집계.
+     *
+     * @return array<string, mixed>
+     */
+    private function canonicalLedgerSummary(?int $siteId, string $date, Carbon $from, Carbon $to): array
+    {
+        $empty = [
+            'submittals' => [],
+            'claims' => [],
+            'followups' => [],
+            'submittalCount' => 0,
+            'overdueGateSubmittals' => 0,
+            'claimCount' => 0,
+            'followupAttentionCount' => 0,
+            'followupCompletedToday' => 0,
+            'hasActivity' => false,
+        ];
+
+        try {
+            $fromIso = $from->toIso8601String();
+            $toIso = $to->toIso8601String();
+
+            $submittalModels = Submittal::query()
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->where(function ($q) use ($date, $from, $to): void {
+                    $q->whereDate('submitted_on', $date)
+                        ->orWhereDate('approved_on', $date)
+                        ->orWhere(fn ($rej) => $rej->where('status', '반려')->where('updated_at', '>=', $from)->where('updated_at', '<', $to))
+                        ->orWhere(fn ($gate) => $gate->where('gate', true)
+                            ->whereNotIn('status', ['승인', '조건부승인'])
+                            ->whereDate('planned_on', '<=', $date));
+                })
+                ->orderByDesc('gate')
+                ->orderBy('planned_on')
+                ->orderBy('id')
+                ->limit(20)
+                ->get();
+
+            $submittals = $submittalModels->map(function (Submittal $s) use ($date): array {
+                $closed = in_array($s->status, ['승인', '조건부승인'], true);
+                $overdue = ! $closed && $s->planned_on !== null && $s->planned_on->toDateString() <= $date;
+
+                return [
+                    'id' => $s->id,
+                    'csi' => (string) ($s->csi ?? ''),
+                    'title' => (string) $s->title,
+                    'status' => (string) $s->status,
+                    'gate' => (bool) $s->gate,
+                    'plannedOn' => $s->planned_on?->toDateString(),
+                    'submittedOn' => $s->submitted_on?->toDateString(),
+                    'approvedOn' => $s->approved_on?->toDateString(),
+                    'overdue' => $overdue,
+                ];
+            })->values()->all();
+
+            $overdueGateSubmittals = count(array_filter(
+                $submittals,
+                fn (array $s): bool => $s['gate'] && $s['overdue'],
+            ));
+
+            $claimModels = ClaimSubmission::query()
+                ->when($siteId, fn ($q) => $q->whereHas('contract', fn ($c) => $c->where('site_id', $siteId)))
+                ->where(function ($q) use ($date, $fromIso, $toIso): void {
+                    $q->where(fn ($p) => $p->where('prepared_at', '>=', $fromIso)->where('prepared_at', '<', $toIso))
+                        ->orWhereDate('sent_at', $date)
+                        ->orWhereDate('received_at', $date)
+                        ->orWhereDate('response_at', $date);
+                })
+                ->with('contract:id,title,contract_number')
+                ->orderBy('id')
+                ->limit(15)
+                ->get();
+
+            $claims = $claimModels->map(fn (ClaimSubmission $c): array => [
+                'id' => $c->id,
+                'revision' => (int) $c->revision,
+                'status' => (string) $c->status,
+                'reference' => (string) ($c->sent_reference ?: $c->reference ?: ''),
+                'sentAt' => $c->sent_at?->toDateString(),
+                'responseAt' => $c->response_at?->toDateString(),
+                'contractTitle' => (string) ($c->contract?->title ?: $c->contract?->contract_number ?: '계약 #'.$c->project_contract_id),
+            ])->values()->all();
+
+            $followupModels = WorkFollowup::query()
+                ->where('is_sample', false)
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->whereNotIn('status', ['completed', 'cancelled'])
+                ->where(function ($q) use ($toIso): void {
+                    $q->whereIn('status', ['attention', 'verification'])
+                        ->orWhere(fn ($d) => $d->whereNotNull('due_at')->where('due_at', '<=', $toIso));
+                })
+                ->orderByRaw("CASE WHEN status = 'attention' THEN 0 WHEN status = 'verification' THEN 1 ELSE 2 END")
+                ->orderBy('due_at')
+                ->limit(15)
+                ->get();
+
+            $followups = $followupModels->map(fn (WorkFollowup $w): array => [
+                'id' => $w->id,
+                'title' => (string) $w->title,
+                'workflowKind' => (string) $w->workflow_kind,
+                'status' => (string) $w->status,
+                'stage' => (string) $w->stage,
+                'nextAction' => (string) $w->next_action,
+                'dueAt' => $w->due_at?->format('Y-m-d'),
+                'overdue' => $w->due_at !== null && $w->due_at->lt($to),
+            ])->values()->all();
+
+            $followupCompletedToday = WorkFollowup::query()
+                ->where('is_sample', false)
+                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                ->where('status', 'completed')
+                ->where('completed_at', '>=', $fromIso)
+                ->where('completed_at', '<', $toIso)
+                ->count();
+
+            return [
+                'submittals' => $submittals,
+                'claims' => $claims,
+                'followups' => $followups,
+                'submittalCount' => count($submittals),
+                'overdueGateSubmittals' => $overdueGateSubmittals,
+                'claimCount' => count($claims),
+                'followupAttentionCount' => count($followups),
+                'followupCompletedToday' => $followupCompletedToday,
+                'hasActivity' => count($submittals) + count($claims) + count($followups) + $followupCompletedToday > 0,
+            ];
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $empty;
+        }
     }
 
     /**
@@ -810,6 +1144,12 @@ class DailyClosingService
    - `actions.tomorrow` + `actions.undated` → tomorrow(내일 할 일)에 넣으세요
    - `actions.blockers` 와 `actions.overdue` → attention(오늘 안에 확인) **최상단**에 넣으세요.
      막힘 항목은 이게 안 되면 다른 작업이 멈추므로 가장 먼저 써야 합니다.
+3-5. `materials` 는 **구매요청·발주·입고·자재수불 정식 원장**입니다.
+   - 자재 입고(`receipts`)는 반입 사실일 뿐 **시공 완료가 아닙니다**. 입고만으로 설치 완료라고 쓰지 마세요.
+   - `status` 가 `draft`(확인 대기) 인 입고는 확정 전임을 명시하고 attention 에 넣으세요.
+3-6. `ledgers` 는 **제출물(Submittal)·기성 제출(Claim)·업무 후속추적(WorkFollowup) 정식 원장**입니다.
+   - `overdueGateSubmittals > 0` 이거나 `followups` 중 `overdue=true` / `status='attention'` 항목은
+     attention 에 반드시 포함하세요.
 4. 톤: 사실 위주, 담백하게. 과장·미사여구 금지. 각 항목은 한국어로.
 
 ## 반환 항목

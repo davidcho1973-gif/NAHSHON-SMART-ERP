@@ -543,25 +543,146 @@
       '<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:var(--text-tertiary)">' +
       '계획과 결과가 다르면 잘못된 것으로 덮어쓰지 않고 차이를 그대로 남깁니다. 차이는 다음 날 계획과 공정 조정의 근거가 됩니다.</p>');
 
-    out += card('출역 인원', grid([
+    var laborStats = [
       stat('최종 확정', (labor.final || 0) + '명'),
       stat('현장 보고', (labor.reported || 0) + '명'),
       stat('QR 실적', (labor.actualQr || 0) + '명'),
       stat('차이', (labor.gap === 0 ? '없음' : (labor.gap > 0 ? '+' : '') + (labor.gap || 0) + '명'),
         labor.gap !== 0),
-    ]), true);
+    ];
+    if ((labor.todayHours || 0) > 0 || (labor.cumulativeHours || 0) > 0) {
+      laborStats.push(stat('금일 공수', Number(labor.todayHours || 0).toFixed(1) + 'h'));
+      laborStats.push(stat('누적 공수', Number(labor.cumulativeHours || 0).toFixed(1) + 'h'));
+    }
+    out += card('출역 인원 · 공수', grid(laborStats), true);
 
     var eq = m.equipment || {};
     var sf = m.safety || {};
     var ph = m.photos || {};
-    out += card('장비 · 안전 · 사진', grid([
+    var sc = m.schedule || {};
+    var opsStats = [
       stat('가동 장비', (eq.count || 0) + ' / ' + (eq.onSite || 0) + '대'),
       stat('TBM', (sf.tbmDone || 0) + ' / ' + (sf.cards || 0) + '건'),
       stat('작업허가서', (sf.permits || 0) + '건'),
       stat('미해결 지적', (sf.issues || 0) + '건', (sf.issues || 0) > 0),
       stat('첨부 사진', (ph.count || 0) + '장'),
-      stat('진도율', (f.progressRate || 0) + '%'),
-    ]), true);
+      stat('현장 진도율', (f.progressRate || 0) + '%'),
+    ];
+    if (sc.rate != null) {
+      opsStats.push(stat('공정표 기준', sc.rate + '% (' + (sc.done || 0) + '/' + (sc.tasks || 0) + ')'));
+    }
+    out += card('장비 · 안전 · 사진 · 진도', grid(opsStats), true);
+
+    var tr = m.tradeReports || {};
+    if ((tr.rows || []).length) {
+      var trWarn = (tr.missingTrades || []).length
+        ? '<p style="margin:0 0 10px;font-size:12px;color:var(--status-warning)">미제출: ' + u.esc(tr.missingTrades.join(', ')) + '</p>'
+        : '';
+      out += card(
+        '공종 · 부서별 보고 (' + (tr.submitted || 0) + '/' + (tr.total || 0) + ' 제출)',
+        trWarn + miniTable(
+          ['공종/부서', '상태', '인원', '보고자', '요약'],
+          tr.rows.map(function (r) {
+            return [
+              r.trade || '',
+              r.submitted ? ('제출 ' + (r.submittedAt || '')) : '미제출',
+              (r.headcount || 0) + '명',
+              r.submittedBy || '—',
+              (r.highlights || []).slice(0, 3).join(' · ') || (r.note || '—'),
+            ];
+          })
+        ),
+        true
+      );
+    }
+
+    var mat = m.materials || {};
+    if (mat.hasActivity) {
+      var matHtml = '';
+      if ((mat.receipts || []).length) {
+        matHtml += miniTable(
+          ['구분', '공급업체', 'PO / 납품번호', '입고 품목', '상태'],
+          mat.receipts.map(function (r) {
+            return [
+              '입고',
+              r.vendor || '',
+              [r.poNo, r.deliveryNo].filter(Boolean).join(' / ') || '—',
+              (r.items || []).join(', '),
+              r.statusLabel || '',
+            ];
+          })
+        ) + '<p style="margin:4px 0 10px;font-size:11px;color:var(--text-tertiary)">※ 자재 입고는 반입 기록이며 시공 완료를 뜻하지 않습니다.</p>';
+      }
+      if ((mat.movements || []).length) {
+        matHtml += miniTable(
+          ['수불', '품목', '수량', '공정', '비고'],
+          mat.movements.map(function (mv) {
+            return [
+              mv.kindLabel || '',
+              mv.itemName || '',
+              ((mv.quantity || '') + ' ' + (mv.unit || '')).trim(),
+              mv.wbsCode || '—',
+              mv.note || '',
+            ];
+          })
+        );
+      }
+      var prRows = [];
+      (mat.requests || []).forEach(function (pr) {
+        prRows.push(['구매요청', pr.code || '', pr.summary || '', pr.statusLabel || '']);
+      });
+      (mat.orders || []).forEach(function (ord) {
+        prRows.push(['발주', ord.orderNumber || '', ord.vendor || '', ord.amount != null ? ((ord.currency || 'USD') + ' ' + ord.amount) : '발주 완료']);
+      });
+      if (prRows.length) {
+        matHtml += miniTable(['구분', '번호', '내용 / 업체', '상태'], prRows);
+      }
+      out += card('자재 · 구매 · 입고 · 수불', matHtml, true);
+    }
+
+    var off = m.office || {};
+    var lg = m.ledgers || {};
+    if ((off.items || []).length || lg.hasActivity) {
+      var offHtml = '';
+      if ((off.items || []).length) {
+        offHtml += miniTable(
+          ['구분', '사무 보고 내용', '대상', '상태'],
+          off.items.map(function (o) {
+            return [o.label || '', o.summary || '', o.target || '—', o.state || ''];
+          })
+        );
+      }
+      if ((lg.submittals || []).length) {
+        offHtml += miniTable(
+          ['CSI', '제출물 (원장)', '상태', '일정'],
+          lg.submittals.map(function (s) {
+            return [
+              s.csi || '—',
+              (s.gate ? '[필수] ' : '') + (s.title || ''),
+              s.status || '',
+              (s.overdue ? '지연 · ' : '') + (s.approvedOn || s.submittedOn || s.plannedOn || '—'),
+            ];
+          })
+        );
+      }
+      if ((lg.claims || []).length) {
+        offHtml += miniTable(
+          ['기성 계약', '회차', '상태', '참조'],
+          lg.claims.map(function (cl) {
+            return [cl.contractTitle || '', 'Rev.' + (cl.revision || 1), cl.status || '', cl.reference || cl.sentAt || '—'];
+          })
+        );
+      }
+      if ((lg.followups || []).length) {
+        offHtml += miniTable(
+          ['후속 추적 업무', '상태', '다음 조치', '기한'],
+          lg.followups.map(function (wf) {
+            return [wf.title || '', wf.overdue ? '기한 초과' : (wf.status || ''), wf.nextAction || '', wf.dueAt || '—'];
+          })
+        );
+      }
+      out += card('사무 · 공식 원장 현황', offHtml, true);
+    }
 
     [['done', '금일 작업 실적'], ['issues', '이슈 · 지연'], ['attention', '오늘 확인 필요'], ['tomorrow', '내일 계획']]
       .forEach(function (pair) {
@@ -580,6 +701,22 @@
     }
 
     return sectionHead + out + actions;
+  }
+
+  function miniTable(headers, rows) {
+    var u = ui();
+    if (!rows || !rows.length) return '';
+    return '<div style="overflow-x:auto;margin-bottom:8px"><table style="width:100%;border-collapse:collapse;font-size:12px">' +
+      '<thead><tr>' + headers.map(function (h) {
+        return '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-default);' +
+          'color:var(--text-tertiary);font-weight:600;white-space:nowrap">' + u.esc(h) + '</th>';
+      }).join('') + '</tr></thead><tbody>' +
+      rows.map(function (row) {
+        return '<tr>' + row.map(function (cell) {
+          return '<td style="padding:6px 8px;border-bottom:1px solid var(--border-default);' +
+            'color:var(--text-primary);vertical-align:top">' + u.esc(cell) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
   }
 
   function stat(label, value, warn) {
