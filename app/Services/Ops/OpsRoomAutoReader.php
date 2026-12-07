@@ -3,21 +3,24 @@
 namespace App\Services\Ops;
 
 use App\Models\CommunicationMessage;
+use App\Models\CommunicationMessageFile;
 use App\Models\CommunicationRoom;
 use App\Models\Site;
 use App\Services\Push\ChatPushNotifier;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * 현장 상황실 자동 판독 — 방에 글이 올라오면 AI 가 읽고 반영 제안을 만든 뒤 답글을 단다.
- *
- * 사람이 버튼을 누를 필요가 없다. 다만 공정표 실제 반영은 여전히 확인 후 이뤄진다
- * (잘못 읽은 내용이 조용히 공정표를 흔들면 추적조차 안 되기 때문).
+ * 현장 상황실 자동 판독 — 방에 글·사진이 올라오면 AI 가 읽고 즉시 반영 대상(인원·지시)은
+ * 바로 기록하고, 확인이 필요한 공정·조달·제출물은 반영 제안을 만든 뒤 답글을 단다.
  */
 class OpsRoomAutoReader
 {
-    public function __construct(private readonly OpsIntakeService $intake) {}
+    public function __construct(
+        private readonly OpsIntakeService $intake,
+        private readonly TradeReportService $tradeReports,
+    ) {}
 
     /** AI 가 스스로 단 답글을 다시 판독하지 않도록 표시하는 값. */
     public const BOT_MARKER = 'ops_ai_reply';
@@ -31,6 +34,7 @@ class OpsRoomAutoReader
         try {
             $room = $message->room;
             $site = $room?->site_id ? Site::find($room->site_id) : null;
+            $photoFiles = $this->imageFiles($message);
 
             $result = $this->intake->ingest(
                 (string) $message->body,
@@ -39,6 +43,7 @@ class OpsRoomAutoReader
                 [],
                 'room',
                 $message->id,
+                $photoFiles->all(),
             );
 
             if (! ($result['success'] ?? false)) {
@@ -53,9 +58,6 @@ class OpsRoomAutoReader
 
     private function shouldRead(CommunicationMessage $message): bool
     {
-        if (blank($message->body)) {
-            return false;
-        }
         // AI 답글은 다시 읽지 않는다(무한 루프 방지).
         if (is_array($message->payload) && ($message->payload['bot'] ?? null) === self::BOT_MARKER) {
             return false;
@@ -65,8 +67,19 @@ class OpsRoomAutoReader
         }
 
         $room = $message->room;
+        if ($room === null || $room->type !== CommunicationRoom::TYPE_SITE_OPS) {
+            return false;
+        }
 
-        return $room !== null && $room->type === CommunicationRoom::TYPE_SITE_OPS;
+        return filled($message->body) || $this->imageFiles($message)->isNotEmpty();
+    }
+
+    /** @return Collection<int, CommunicationMessageFile> */
+    private function imageFiles(CommunicationMessage $message): Collection
+    {
+        $files = $message->relationLoaded('files') ? $message->files : $message->files()->get();
+
+        return $files->filter(fn (CommunicationMessageFile $f): bool => $f->kind === CommunicationMessageFile::KIND_IMAGE)->values();
     }
 
     /**
@@ -78,7 +91,25 @@ class OpsRoomAutoReader
         // 같은 글이 이번 주 작업판을 움직였으면 그것도 말해 준다 — 「급탕 배관 → 완료」.
         // 반장은 작업판 화면을 안 열어도 자기 말이 어디에 어떻게 적혔는지 안다.
         $board = collect($result['weekBoard']['lines'] ?? []);
+        $photoOnly = (bool) ($result['photoOnly'] ?? false);
+        $imageCount = (int) ($result['imageCount'] ?? 0);
+
         if ($items->isEmpty() && $board->isEmpty()) {
+            if ($photoOnly && $imageCount > 0) {
+                CommunicationMessage::query()->create([
+                    'communication_room_id' => $message->communication_room_id,
+                    'parent_id' => $message->id,
+                    'sender_user_id' => null,
+                    'sender_employee_id' => null,
+                    'kind' => CommunicationMessage::KIND_SYSTEM,
+                    'title' => '🤖 상황실 AI',
+                    'body' => "사진 {$imageCount}장을 오늘 현장 기록에 첨부했습니다. 작업 내용을 한 줄로 남겨 주시면 공정표·보고서에 자동 반영됩니다.",
+                    'status' => 'active',
+                    'priority' => 'normal',
+                    'payload' => ['bot' => self::BOT_MARKER, 'intake_ids' => [], 'batch_id' => $result['batchId'] ?? null],
+                ]);
+            }
+
             return; // 잡담뿐이면 답글로 방을 어지럽히지 않는다.
         }
 
@@ -98,10 +129,15 @@ class OpsRoomAutoReader
         $lines = $items->take(5)->map(function (array $i): string {
             $mark = is_array($i['conflict'] ?? null) && ($i['conflict']['with'] ?? '') !== ''
                 ? '⚠️'
-                : ($i['status'] === 'needs_input' ? '❓' : '•');
+                : ($i['status'] === 'applied'
+                    ? '✅'
+                    : ($i['status'] === 'needs_input' ? '❓' : '•'));
             $target = $i['targetName'] ? ' ['.$i['targetName'].']' : '';
+            $suffix = $i['status'] === 'applied' && filled($i['resultNote'] ?? null)
+                ? ' ('.$i['resultNote'].')'
+                : '';
 
-            return $mark.' '.($i['summary'] ?: '(내용 없음)').$target;
+            return $mark.' '.($i['summary'] ?: '(내용 없음)').$target.$suffix;
         })->implode("\n");
 
         if ($head !== '') {
@@ -113,12 +149,26 @@ class OpsRoomAutoReader
             $lines = trim($lines."\n".$boardLines, "\n");
         }
 
+        if ($imageCount > 0) {
+            $lines = trim($lines."\n📷 첨부 사진 {$imageCount}장 연결됨", "\n");
+        }
+
         $needs = $items->where('status', 'needs_input')->count();
+        $pending = $items->where('status', 'pending')->count();
+        $applied = $items->where('status', 'applied')->count();
+
         $foot = $conflicts->isNotEmpty()
             ? "\n\n확정된 내용과 달라서 자동 반영하지 않았습니다. 답을 주시면 그대로 기록합니다."
             : ($needs > 0
                 ? "\n\n❓ {$needs}건은 확인이 필요합니다. 현장 상황실 화면에서 확인해 주세요."
-                : ($items->isNotEmpty() ? "\n\n확인 후 [공정표에 반영]을 누르면 적용됩니다." : ''));
+                : ($pending > 0
+                    ? "\n\n확인 후 [공정표에 반영]을 누르면 적용됩니다."
+                    : ($applied > 0 ? "\n\n✅ 인원·지시 {$applied}건을 ERP에 자동 기록했습니다." : '')));
+
+        $sender = $message->senderUser;
+        if ($sender && ($tradeReport = $this->tradeReports->forUser($sender)) && ! $tradeReport->isSubmitted()) {
+            $foot .= "\n오늘 작업이 끝나면 현장 상황실의 [오늘 보고 제출]로 마감해 주세요.";
+        }
 
         $count = $items->count() + $board->count();
         $reply = CommunicationMessage::query()->create([

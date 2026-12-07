@@ -216,6 +216,11 @@ Schedule::command('queue:work document-analysis --queue=daily-closing --stop-whe
     ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'daily-closing'))
     ->everyMinute()->name('daily-closing-worker')->withoutOverlapping(15)->runInBackground();
 
+// Durable site_ops chat message intake: survives PHP-FPM restarts and sees committed chat photos.
+Schedule::command('queue:work document-analysis --queue=ops-intake --stop-when-empty --max-time=50 --tries=1 --timeout=360')
+    ->when(fn (): bool => ScheduledQueueWork::available('document-analysis', 'ops-intake'))
+    ->everyMinute()->name('ops-intake-worker')->withoutOverlapping(15)->runInBackground();
+
 // Reuse the existing bounded worker; enabled contracts retain the authorizing manager.
 Schedule::command('claims:sync-evidence')->everyTenMinutes()->withoutOverlapping(15);
 

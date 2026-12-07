@@ -239,7 +239,9 @@ class AppServiceProvider extends ServiceProvider
             if ($room?->type !== CommunicationRoom::TYPE_SITE_OPS) {
                 return;
             }
-            ReadOpsRoomMessageJob::dispatch($m->id)->afterResponse();
+            // 트랜잭션 커밋 뒤 전용 DB 큐(ops-intake)로 넘긴다 — 같은 요청에서 저장되는
+            // 첨부 사진(CommunicationMessageFile)을 놓치지 않고, PHP-FPM 종료에도 살아남는다.
+            ReadOpsRoomMessageJob::dispatch($m->id)->afterCommit();
         });
     }
 }
