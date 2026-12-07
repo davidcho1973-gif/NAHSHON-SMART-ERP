@@ -24,6 +24,7 @@ use App\Services\Ocr\OcrEngine;
 use App\Services\Wbs\WbsService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -50,7 +51,7 @@ class DailyClosingService
     ) {}
 
     /**
-     * 마감을 시작한다 — 보고서 레코드를 만들고 즉시 돌아온다(작성은 응답 후).
+     * 마감을 시작한다 — 보고서 레코드를 만들고 전용 DB 큐(daily-closing)로 넘긴다.
      *
      * @return array<string, mixed>
      */
@@ -59,46 +60,143 @@ class DailyClosingService
         $site = $siteId ? Site::find($siteId) : null;
         $tz = $site?->timezone ?: config('app.timezone');
         $reportDate = $date ?: Carbon::now($tz)->toDateString();
+        $closedAt = now()->startOfSecond();
 
         $report = DailyClosingReport::updateOrCreate(
             ['site_id' => $siteId, 'report_date' => $reportDate],
-            ['status' => 'writing', 'error' => null, 'closed_by_id' => $userId, 'closed_at' => now()],
+            ['status' => DailyClosingReport::WRITING, 'error' => null, 'closed_by_id' => $userId, 'closed_at' => $closedAt],
         );
 
-        WriteDailyClosingReportJob::dispatch($report->id)->afterResponse();
+        // 웹 요청 프로세스(->afterResponse)가 아니라 전용 DB 큐 워커에서 처리한다.
+        // PHP-FPM 시간 제한이나 재시작으로 끊기면 status='writing' 에 영구 고착되는 원인을 없앤다.
+        WriteDailyClosingReportJob::dispatch($report->id, $closedAt->timestamp);
 
-        return ['success' => true, 'status' => 'writing', 'reportId' => $report->id, 'date' => $reportDate];
+        return [
+            'success' => true,
+            'status' => DailyClosingReport::WRITING,
+            'reportId' => $report->id,
+            'date' => $reportDate,
+            'closedAtIso' => $closedAt->toIso8601String(),
+        ];
     }
 
-    /** 실제 작성(백그라운드). 집계 → AI 서술 → 저장. */
-    public function write(int $reportId): void
+    /** 실제 작성(전용 큐 워커). 집계 → AI 서술 → 문서함 편철 → 완료. */
+    public function write(int $reportId, ?int $expectedClosedAt = null): void
     {
         $report = DailyClosingReport::find($reportId);
         if (! $report) {
             return;
         }
 
-        config(['services.gemini.timeout' => max(300, (int) config('services.gemini.timeout'))]);
+        if ($expectedClosedAt !== null && $report->closed_at?->timestamp !== $expectedClosedAt) {
+            return;
+        }
+
+        // 텍스트 요약만 요청하므로 모델당 300초씩 폴백 체인을 태우면 최대 30분까지 매달린다.
+        // 60~90초로 제한하고 끝나면 원래 설정을 복원한다.
+        $previousTimeout = config('services.gemini.timeout');
+        config(['services.gemini.timeout' => max(60, min(90, (int) ($previousTimeout ?: 60)))]);
 
         try {
             $metrics = $this->metrics($report->site_id, $report->report_date->toDateString());
             $narrative = $this->narrate($report, $metrics);
 
-            $report->update([
+            $current = DailyClosingReport::find($reportId);
+            if (! $current || ($expectedClosedAt !== null && $current->closed_at?->timestamp !== $expectedClosedAt)) {
+                return;
+            }
+
+            $current->update([
                 'metrics' => $metrics,
                 'narrative' => $narrative,
-                'status' => 'writing',
+                'status' => DailyClosingReport::WRITING,
                 'error' => null,
             ]);
             app(DailyReportArchive::class)->save(
-                $report->fresh(), ReportRecipient::CLOSING,
-                app(DailyReportComposer::class)->closing($report->fresh()),
+                $current->fresh(), ReportRecipient::CLOSING,
+                app(DailyReportComposer::class)->closing($current->fresh()),
             );
-            $report->update(['status' => 'done']);
+
+            $final = DailyClosingReport::find($reportId);
+            if (! $final || ($expectedClosedAt !== null && $final->closed_at?->timestamp !== $expectedClosedAt)) {
+                return;
+            }
+
+            $final->update(['status' => DailyClosingReport::DONE, 'error' => null]);
         } catch (\Throwable $e) {
             report($e);
-            $report->update(['status' => 'failed', 'error' => $e->getMessage()]);
+            $current = DailyClosingReport::find($reportId);
+            if ($current && ($expectedClosedAt === null || $current->closed_at?->timestamp === $expectedClosedAt)) {
+                $current->update(['status' => DailyClosingReport::FAILED, 'error' => $e->getMessage()]);
+            }
+        } finally {
+            config(['services.gemini.timeout' => $previousTimeout]);
         }
+    }
+
+    /**
+     * "작성 중(writing)" 에 멈춘 마감 보고서를 실패로 정리한다 — 사용자가 [다시 마감] 으로 즉시 복구할 수 있게.
+     *
+     * - 큐에 잡이 아예 없는 고아 상태(배포 전 afterResponse 중단 등): 5분 경과 시 정리
+     * - 큐에 잡이 있더라도 15분(워커 상한 600s + 여유) 초과 시 정리
+     */
+    public function reapStuck(int $minutes = 15): int
+    {
+        $maxMinutes = max(15, $minutes);
+        $orphanMinutes = min(5, max(1, $minutes));
+        $orphanCutoff = now()->subMinutes($orphanMinutes);
+        $maxCutoff = now()->subMinutes($maxMinutes);
+
+        $stuckIds = DailyClosingReport::query()
+            ->where('status', DailyClosingReport::WRITING)
+            ->where('updated_at', '<', $orphanCutoff)
+            ->pluck('id');
+
+        $failed = 0;
+
+        foreach ($stuckIds as $id) {
+            $changed = DB::transaction(function () use ($id, $orphanCutoff, $maxCutoff, $orphanMinutes, $maxMinutes): bool {
+                $report = DailyClosingReport::query()->whereKey($id)->lockForUpdate()->first();
+                if (! $report || $report->status !== DailyClosingReport::WRITING || $report->updated_at->gte($orphanCutoff)) {
+                    return false;
+                }
+
+                $hasJob = $this->hasQueuedWriteJob($report->id);
+                if ($hasJob && $report->updated_at->gte($maxCutoff)) {
+                    return false;
+                }
+
+                $waited = $hasJob ? $maxMinutes : $orphanMinutes;
+                $report->update([
+                    'status' => DailyClosingReport::FAILED,
+                    'error' => "마감 보고서 작성 요청 뒤 {$waited}분 넘게 완료되지 않아 중단했습니다. "
+                        .'서버 작업이 중간에 종료되었을 수 있습니다 — [다시 마감]을 눌러 다시 시도해 주세요.',
+                ]);
+
+                return true;
+            });
+
+            if ($changed) {
+                $failed++;
+            }
+        }
+
+        return $failed;
+    }
+
+    private function hasQueuedWriteJob(int $reportId): bool
+    {
+        $config = config('queue.connections.'.WriteDailyClosingReportJob::CONNECTION, []);
+        if (($config['driver'] ?? null) !== 'database') {
+            return false;
+        }
+
+        return DB::connection($config['connection'] ?? null)
+            ->table($config['table'] ?? 'jobs')
+            ->where('queue', WriteDailyClosingReportJob::QUEUE)
+            ->whereRaw("payload::jsonb->>'displayName' = ?", [WriteDailyClosingReportJob::class])
+            ->whereRaw("payload::jsonb->'data'->>'command' LIKE ?", ['%"reportId";i:'.$reportId.';%'])
+            ->exists();
     }
 
     /**
@@ -793,6 +891,8 @@ PROMPT;
             'date' => $report->report_date->toDateString(),
             'closedBy' => $report->closedBy?->name,
             'closedAt' => $report->closed_at?->format('Y-m-d H:i'),
+            'closedAtIso' => $report->closed_at?->toIso8601String(),
+            'updatedAtIso' => $report->updated_at?->toIso8601String(),
             'metrics' => $this->withLiveTradeReports($report),
             'narrative' => $report->narrative ?: [],
             'field' => $report->hasFieldReport() ? $report->fieldReport() : null,

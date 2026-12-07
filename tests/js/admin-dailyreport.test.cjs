@@ -1,0 +1,262 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.resolve(__dirname, '../../public/js/admin-dailyreport.js'), 'utf8');
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function createHarness(handlers) {
+  let html = '';
+  let flowHtml = '';
+  let closingHtml = '';
+  let mounted = true;
+  const timers = [];
+  const cleared = [];
+  const toasts = [];
+  const calls = [];
+  let nextTimerId = 1;
+
+  const pageContainer = {
+    get innerHTML() { return html; },
+    set innerHTML(v) {
+      html = String(v);
+      mounted = html.includes('id="dr-page-root"');
+    },
+    addEventListener: () => {},
+  };
+
+  const flowHost = {
+    get innerHTML() { return flowHtml; },
+    set innerHTML(v) { flowHtml = String(v); },
+  };
+
+  const closingHost = {
+    get innerHTML() { return closingHtml; },
+    set innerHTML(v) { closingHtml = String(v); },
+  };
+
+  const document = {
+    getElementById(id) {
+      if (id === 'page-container') return pageContainer;
+      if (id === 'dr-page-root') return mounted ? { id } : null;
+      if (id === 'dr-flow-host') return mounted ? flowHost : null;
+      if (id === 'dr-closing-host') return mounted ? closingHost : null;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+
+  const esc = s => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const window = {
+    document,
+    apiCache: {},
+    setTimeout(fn, delay) {
+      const id = nextTimerId++;
+      timers.push({ id, fn, delay, active: true });
+      return id;
+    },
+    clearTimeout(id) {
+      cleared.push(id);
+      const t = timers.find(x => x.id === id);
+      if (t) t.active = false;
+    },
+    confirm: () => true,
+    AdminUI: {
+      esc,
+      pageHeader: (title, sub, btns) => `<header>${esc(title)} ${esc(sub)} ${btns || ''}</header>`,
+      primaryButton: (label, onclick) => `<button data-primary="1" onclick="${onclick}">${esc(label)}</button>`,
+      rowButton: (label, onclick) => `<button data-row="1" onclick="${onclick}">${esc(label)}</button>`,
+      badge: (label, tone) => `<span data-badge="${tone}">${esc(label)}</span>`,
+      toast: (msg, tone) => toasts.push({ msg, tone: tone || 'info' }),
+    },
+    gsRun(method, args) {
+      calls.push({ method, args });
+      const cacheKey = method + JSON.stringify(args || []);
+      // Mirror erp-app.js 60-second read cache to prove cache busting works.
+      if (method.startsWith('api_get') && window.apiCache[cacheKey]) {
+        return Promise.resolve(JSON.parse(JSON.stringify(window.apiCache[cacheKey].data)));
+      }
+      const res = handlers(method, args || []);
+      if (method.startsWith('api_get') && res && res.success !== false) {
+        window.apiCache[cacheKey] = { data: JSON.parse(JSON.stringify(res)), timestamp: Date.now() };
+      }
+      return Promise.resolve(res);
+    },
+  };
+
+  vm.runInNewContext(source, { window, document, Date, Math, Object, Array, Promise, parseInt, isNaN }, { filename: 'admin-dailyreport.js' });
+
+  return {
+    app: window.AdminDailyReport,
+    window,
+    calls,
+    toasts,
+    timers,
+    cleared,
+    getHtml: () => closingHtml || html,
+    getFullHtml: () => html,
+    unmount() { mounted = false; },
+    async fireNextTimer() {
+      const next = timers.find(t => t.active);
+      assert.ok(next, 'expected an active poll timer');
+      next.active = false;
+      next.fn();
+      await settle();
+      await settle();
+    },
+    activeTimerCount: () => timers.filter(t => t.active).length,
+  };
+}
+
+test('open closing status shows the unclosed call-to-action and STEP 1 highlights confirm as primary', async () => {
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return { success: true, date: '2026-12-06', status: 'draft', isNew: false, plan: {}, suggested: {} };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [{ id: 10, date: '2026-12-06', status: 'open' }] };
+    }
+    if (method === 'api_getDailyClosing') {
+      return { success: true, id: 10, date: '2026-12-06', status: 'open', metrics: {}, narrative: {} };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-06';
+  h.app.render();
+  await settle();
+  await settle();
+
+  const full = h.getFullHtml();
+  assert.match(full, /data-primary="1"[^>]*AdminDailyReport\.savePlan\(true\)[^>]*>작업 시작 확정</);
+  assert.match(full, /임시저장 상태\(작성 중\)입니다/);
+  assert.match(full, /2026-12-06 마감이 아직 실행되지 않았습니다/);
+  assert.match(full, /AdminDailyReport\.runClosing\(\)[^>]*>오늘 작업 마감</);
+  assert.equal(h.activeTimerCount(), 0);
+});
+
+test('writing status busts apiCache, auto-polls to completion, and provides a retry button while writing', async () => {
+  let closingCalls = 0;
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return { success: true, date: '2026-12-06', status: 'submitted', submittedAt: '2026-12-06 07:10', plan: {}, suggested: {} };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [] };
+    }
+    if (method === 'api_startDailyClosing') {
+      return { success: true, reportId: 77, status: 'writing', date: '2026-12-06', closedAtIso: new Date(Date.now() - 25_000).toISOString() };
+    }
+    if (method === 'api_getDailyClosing') {
+      closingCalls += 1;
+      if (closingCalls === 1) {
+        return { success: true, id: 77, date: '2026-12-06', status: 'writing', closedAtIso: new Date(Date.now() - 28_000).toISOString() };
+      }
+      return {
+        success: true,
+        id: 77,
+        date: '2026-12-06',
+        status: 'done',
+        metrics: { labor: { final: 8, reported: 8, actualQr: 8, gap: 0 } },
+        narrative: { headline: '배관 5명·전기 3명 정상 마감' },
+      };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-06';
+  h.app.render();
+  await settle();
+  await settle();
+
+  await h.app.runClosing();
+  await settle();
+
+  assert.match(h.getHtml(), /보고서를 작성하는 중입니다/);
+  assert.match(h.getHtml(), /초 경과/);
+  assert.match(h.getHtml(), /다시 마감/);
+  assert.equal(h.activeTimerCount(), 1);
+
+  // First poll returns writing (which populates apiCache in gsRun).
+  await h.fireNextTimer();
+  assert.equal(closingCalls, 1);
+  assert.match(h.getHtml(), /보고서를 작성하는 중입니다/);
+  assert.equal(h.activeTimerCount(), 1);
+
+  // Second poll MUST bust apiCache and receive done from server, then stop polling.
+  await h.fireNextTimer();
+  assert.equal(closingCalls, 2);
+  assert.match(h.getHtml(), /배관 5명·전기 3명 정상 마감/);
+  assert.equal(h.activeTimerCount(), 0);
+});
+
+test('failed closing status displays the error message and retry button instead of an empty report', async () => {
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return { success: true, date: '2026-12-06', status: 'submitted', plan: {}, suggested: {} };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [{ id: 12, date: '2026-12-06', status: 'failed' }] };
+    }
+    if (method === 'api_getDailyClosing') {
+      return { success: true, id: 12, date: '2026-12-06', status: 'failed', error: '마감 보고서 작성 요청 뒤 15분 넘게 완료되지 않아 중단했습니다.' };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-06';
+  h.app.render();
+  await settle();
+  await settle();
+
+  assert.match(h.getFullHtml(), /마감 보고서 작성에 실패했습니다/);
+  assert.match(h.getFullHtml(), /15분 넘게 완료되지 않아 중단했습니다/);
+  assert.match(h.getFullHtml(), /AdminDailyReport\.runClosing\(\)[^>]*>다시 마감</);
+  assert.equal(h.activeTimerCount(), 0);
+});
+
+test('auto-polling stops cleanly if the user navigates away from the daily report page', async () => {
+  let pollCount = 0;
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return { success: true, date: '2026-12-06', status: 'submitted', plan: {}, suggested: {} };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [{ id: 15, date: '2026-12-06', status: 'writing' }] };
+    }
+    if (method === 'api_getDailyClosing') {
+      pollCount += 1;
+      return { success: true, id: 15, date: '2026-12-06', status: 'writing', closedAtIso: new Date().toISOString() };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-06';
+  h.app.render();
+  await settle();
+  await settle();
+
+  assert.equal(pollCount, 1);
+  assert.equal(h.activeTimerCount(), 1);
+
+  h.unmount();
+  await h.fireNextTimer();
+  assert.equal(pollCount, 1, 'must not call API after page unmount');
+  assert.equal(h.activeTimerCount(), 0);
+});
