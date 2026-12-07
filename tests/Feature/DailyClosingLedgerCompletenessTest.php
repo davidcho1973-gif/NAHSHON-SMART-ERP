@@ -164,7 +164,8 @@ class DailyClosingLedgerCompletenessTest extends TestCase
 
         $wbs = WbsItem::create([
             'site_id' => $this->site->id,
-            'code' => 'M-101',
+            'project_code' => 'LC-01',
+            'wbs_code' => 'M-101',
             'name' => '3층 주배관',
             'level' => WbsItem::LEVEL_SUBTASK,
             'status' => WbsItem::STATUS_IN_PROGRESS,

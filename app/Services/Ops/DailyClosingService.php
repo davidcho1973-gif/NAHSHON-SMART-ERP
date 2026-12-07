@@ -472,7 +472,7 @@ class DailyClosingService
                 ->get();
 
             $wbsCodes = $movementModels->pluck('wbs_item_id')->filter()->unique()->isNotEmpty()
-                ? WbsItem::query()->whereIn('id', $movementModels->pluck('wbs_item_id')->filter()->unique())->pluck('code', 'id')->all()
+                ? WbsItem::query()->whereIn('id', $movementModels->pluck('wbs_item_id')->filter()->unique())->pluck('wbs_code', 'id')->all()
                 : [];
 
             $kindLabels = ['use' => '사용', 'transfer' => '이동', 'return' => '반품'];
