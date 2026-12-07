@@ -586,10 +586,10 @@ class DailyClosingService
 
             $submittalModels = Submittal::query()
                 ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
-                ->where(function ($q) use ($date, $from, $to): void {
+                ->where(function ($q) use ($date, $fromIso, $toIso): void {
                     $q->whereDate('submitted_on', $date)
                         ->orWhereDate('approved_on', $date)
-                        ->orWhere(fn ($rej) => $rej->where('status', '반려')->where('updated_at', '>=', $from)->where('updated_at', '<', $to))
+                        ->orWhere(fn ($rej) => $rej->where('status', '반려')->where('updated_at', '>=', $fromIso)->where('updated_at', '<', $toIso))
                         ->orWhere(fn ($gate) => $gate->where('gate', true)
                             ->whereNotIn('status', ['승인', '조건부승인'])
                             ->whereDate('planned_on', '<=', $date));

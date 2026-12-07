@@ -299,7 +299,10 @@ class DailyClosingLedgerCompletenessTest extends TestCase
         Submittal::create([
             'company_id' => $this->company->id,
             'site_id' => $this->site->id,
+            'seq' => 1,
             'csi' => '23 05 00',
+            'section' => '기계설비',
+            'category' => 'Action 제출물',
             'title' => '주방 후드 샵드로잉',
             'gate' => true,
             'status' => '작성중',
