@@ -195,12 +195,33 @@ class NextDayPlannerTest extends TestCase
     public function test_weather_stays_blank_without_a_site_location(): void
     {
         config(['ops.weather.enabled' => true]);
-        $this->site->update(['latitude' => null, 'longitude' => null]);
+        $this->site->update(['latitude' => null, 'longitude' => null, 'address' => null]);
         Http::fake();
 
         $plan = app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
 
         $this->assertSame('', $plan['weather']);
         Http::assertNothingSent();
+    }
+
+    public function test_site_address_is_geocoded_without_touching_the_geofence_columns(): void
+    {
+        config(['ops.weather.enabled' => true]);
+        $this->site->update(['latitude' => null, 'longitude' => null, 'address' => '10484 Highway 280 East, Ellabell, GA 31308']);
+        Http::fake([
+            'geocoding.geo.census.gov/*' => Http::response(['result' => ['addressMatches' => [['coordinates' => ['x' => -81.39, 'y' => 32.13]]]]]),
+            'api.open-meteo.com/*' => Http::response(['daily' => [
+                'weather_code' => [0], 'temperature_2m_min' => [40], 'temperature_2m_max' => [62], 'precipitation_probability_max' => [0],
+            ]]),
+        ]);
+
+        $plan = app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
+        app(DailyPlanService::class)->suggest($this->site->id, '2026-12-09');
+
+        $this->assertSame('맑음', $plan['weather']);
+        $this->assertSame('40~62°F', $plan['temperature']);
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'api.open-meteo.com') && str_contains($r->url(), 'latitude=32.13'));
+        $this->assertCount(1, collect(Http::recorded())->filter(fn ($p) => str_contains($p[0]->url(), 'census.gov')), '주소 검색은 한 번만 합니다.');
+        $this->assertNull($this->site->fresh()->latitude, '출퇴근 지오펜스 칸은 건드리지 않습니다.');
     }
 }
