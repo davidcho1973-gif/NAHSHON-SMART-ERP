@@ -30,6 +30,9 @@ use Tests\TestCase;
  *  4. 아침 7시 30분 이후 오늘 보고가 없으면 묻는다.
  *  5. 계획서: 오늘 출역 보고가 없으면 «내일 할 일» 계획 인원으로 공종별 인원을 채우고, AI 초안 카드 때문에 다른 팀 인원이 사라지지 않는다.
  *  6. 계획서 날씨·기온은 현장 위치의 예보로 채운다(미국 현장 °F).
+ *  7. (21:27 지시) 위험요인·대책은 그날 작업 전체 AI 분석 + 위험 작업 카드 계획에서 출처와 함께 채운다.
+ *     AI 가 필요하다고 본 허가는 없으면 «미발행» 으로, 계획에 나온 장비는 장비 칸에, 원청 요청·이슈는 특이사항에.
+ *     그날 작업 분석은 내용이 바뀔 때만 다시 묻고, 화면을 열 때는 AI 를 부르지 않는다.
  */
 class NextDayPlannerTest extends TestCase
 {
@@ -176,6 +179,44 @@ class NextDayPlannerTest extends TestCase
         $this->assertSame([['company' => '', 'trade' => '배관', 'headcount' => 6, 'location' => '3층',
             'work' => '3층 슬리브 6명', 'source' => '«내일 할 일» 계획']], $plan['crews']);
         $this->assertSame('· 3층 슬리브 6명', $plan['workScope']);
+    }
+
+    public function test_day_assessment_fills_hazards_permits_equipment_and_notes(): void
+    {
+        $this->fakeSafetyAi();
+        $this->planItem('크레인으로 RTU 양중 4명', '2026-12-08', ['crew_size' => 4, 'equipment' => '크레인']);
+        $this->planItem('3층 슬리브 배관 6명', '2026-12-08', ['crew_size' => 6, 'trade' => '배관']);
+        $batch = OpsIntakeBatch::create(['site_id' => $this->site->id, 'source' => 'room', 'raw_text' => 'x', 'status' => 'done']);
+        OpsIntakeItem::create(['site_id' => $this->site->id, 'ops_intake_batch_id' => $batch->id, 'category' => 'request',
+            'summary' => '원청: 내일 오전 9시 슬리브 위치 입회 요청', 'raw_text' => 'x', 'confidence' => 90, 'occurred_on' => '2026-12-08', 'status' => 'pending']);
+        OpsIntakeItem::create(['site_id' => $this->site->id, 'ops_intake_batch_id' => $batch->id, 'category' => 'issue',
+            'summary' => '치운 이슈', 'raw_text' => 'x', 'confidence' => 90, 'occurred_on' => '2026-12-08', 'status' => 'dismissed']);
+
+        app(NextDayPlanner::class)->run();
+        $calls = count(Http::recorded());
+        app(NextDayPlanner::class)->run();
+        $this->assertSame($calls, count(Http::recorded()), '작업 내용이 그대로면 AI 를 다시 부르지 않습니다.');
+
+        $plan = app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
+
+        $this->assertSame('인양물 낙하', $plan['hazards'][0]['hazard']);
+        $this->assertSame('신호수 배치·하부 통제', $plan['hazards'][0]['control']);
+        $this->assertStringStartsWith('AI · ', $plan['hazards'][0]['source'], '위험요인은 어디서 왔는지 보여야 합니다.');
+        $this->assertCount(1, $plan['hazards'], '같은 위험은 한 번만.');
+        $this->assertSame([['no' => '', 'type' => '양중 작업 계획서', 'title' => '필요 — 아직 발행되지 않음(AI 판단)', 'status' => '미발행']], $plan['permits']);
+        $this->assertSame('크레인', $plan['equipment'][0]['name']);
+        $this->assertSame('· [요청·지시] 원청: 내일 오전 9시 슬리브 위치 입회 요청', $plan['notes']);
+        $this->assertSame([4, 6], array_column($plan['crews'], 'headcount'));
+    }
+
+    public function test_opening_the_plan_never_calls_the_ai(): void
+    {
+        $this->fakeSafetyAi();
+        $this->planItem('3층 슬리브 배관 6명', '2026-12-08', ['crew_size' => 6]);
+
+        app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
+
+        Http::assertNothingSent();
     }
 
     public function test_plan_draft_fills_weather_from_the_site_forecast(): void

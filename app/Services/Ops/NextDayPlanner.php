@@ -66,7 +66,11 @@ class NextDayPlanner
         $reminded = 0;
         foreach (Site::query()->where('status', 'active')->get() as $site) {
             $local = $now->copy()->timezone($site->timezone ?: config('app.timezone'));
-            $drafted += $this->draftSafetyPlans($site, [$local->toDateString(), $local->copy()->addDay()->toDateString()], self::MAX_DRAFTS_PER_RUN - $drafted);
+            $dates = [$local->toDateString(), $local->copy()->addDay()->toDateString()];
+            $drafted += $this->draftSafetyPlans($site, $dates, self::MAX_DRAFTS_PER_RUN - $drafted);
+            foreach ($dates as $date) {
+                $this->assessDay($site, $date);
+            }
             $reminded += $this->remind($site, $local) ? 1 : 0;
         }
 
@@ -148,6 +152,66 @@ class NextDayPlanner
         }
 
         return $made;
+    }
+
+    /**
+     * 그날 작업 전체의 위험요인·대책·필요 허가 — 계획서 «위험요인 및 대책» 칸의 초안.
+     *
+     * 오너 지시(2026-12-06 21:27): 위험요인과 대책도 작업 내용을 보고 자동으로 작성한다. 위험 작업
+     * 카드가 없는 일반 작업(슬리브·배관 등)에도 위험은 있다. 그날의 계획·출역 내용을 한 번에 AI
+     * 안전 분석에 넘기고, 내용이 바뀌었을 때만 다시 묻는다(화면을 열 때 AI 를 부르지 않는다).
+     * 결과는 계획서의 «제안» 으로만 쓰인다 — 저장된 계획서는 덮어쓰지 않는다.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function assessDay(Site $site, string $date, bool $refresh = true): ?array
+    {
+        $key = self::dayKey($site->id, $date);
+        $cached = Cache::get($key);
+        $text = $this->dayWorkText($site, $date);
+        if ($text === '') {
+            return null;
+        }
+        $hash = md5($text);
+        if (is_array($cached) && ($cached['hash'] ?? null) === $hash) {
+            return $cached['plan'];
+        }
+        if (! $refresh) {
+            return is_array($cached) ? $cached['plan'] : null;
+        }
+        try {
+            $plan = app(\App\Services\Safety\GeminiSafetyAnalyzer::class)->generatePlan([
+                'title' => $date.' 금일 작업 전체',
+                'workText' => $text,
+                'project' => (string) $site->name,
+                'location' => '',
+                'crew' => 0, 'qty' => 0, 'unit' => '',
+                'trade' => '', 'ehs' => '', 'crew_text' => '', 'equipment' => '',
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+
+            return is_array($cached) ? $cached['plan'] : null;
+        }
+        Cache::put($key, ['hash' => $hash, 'plan' => $plan, 'at' => now()->toIso8601String()], now()->addDays(3));
+
+        return $plan;
+    }
+
+    public static function dayKey(int $siteId, string $date): string
+    {
+        return "next-day-planner:jha:{$siteId}:{$date}";
+    }
+
+    /** 그날 작업 내용 — 대화방 계획 항목, 그날 출역 보고의 작업 메모. */
+    private function dayWorkText(Site $site, string $date): string
+    {
+        $lines = OpsIntakeItem::query()->where('site_id', $site->id)->where('category', 'plan')
+            ->whereDate('occurred_on', $date)->where('status', '!=', 'dismissed')->orderBy('id')->pluck('summary')
+            ->merge(OpsLaborReport::query()->where('site_id', $site->id)->whereDate('work_date', $date)->pluck('note'))
+            ->map(fn ($l) => trim((string) $l))->filter()->unique()->values();
+
+        return $lines->map(fn ($l) => '- '.$l)->implode("\n");
     }
 
     /**
