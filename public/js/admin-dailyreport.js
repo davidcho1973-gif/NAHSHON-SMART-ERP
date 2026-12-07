@@ -245,8 +245,9 @@
       card('위험요인 및 대책 (PTP / JHA)',
         editTable('hazards', d.hazards || []) +
         '<p style="margin:8px 0 0;font-size:11px;color:var(--text-tertiary);line-height:1.6">' +
-        '이 칸만은 자동으로 채우지 않습니다 — 그날 그 작업을 본 사람이 판단해야 하고, ' +
-        '기계가 채운 위험요인은 아무도 읽지 않습니다.</p>'
+        '금일 작업 내용과 안전 카드를 바탕으로 AI 가 위험요인 초안을 제안합니다 — ' +
+        '현장 상황을 직접 확인해 수정·확정해 주세요.</p>',
+        (p.suggested && (p.suggested.hazards || []).length) ? true : false
       ) +
 
       card('작업허가서 (PTW)',
@@ -521,7 +522,40 @@
       u.rowButton('마감보고서 미리보기', 'AdminDailyReport.preview(\'closing\')') +
       u.rowButton('다시 마감', 'AdminDailyReport.runClosing()') + '</div>';
 
-    var out = c.archiveUrl ? '<p style="color:#0f766e">문서함 · 일일 보고서에 저장되었습니다. <a target="_blank" rel="noopener" href="' + u.esc(c.archiveUrl) + '">저장된 보고서 열기</a></p>' : '';
+    var planned = (state.plan && state.plan.plan) || {};
+
+    return sectionHead + renderClosingCards(c, planned) + actions;
+  }
+
+  function uniqueLines(items) {
+    var out = [];
+    var seen = {};
+    (items || []).forEach(function (x) {
+      if (x == null) return;
+      var s = String(x).trim();
+      if (!s) return;
+      var k = s.replace(/\s+/g, ' ').toLowerCase();
+      if (seen[k]) return;
+      seen[k] = true;
+      out.push(s);
+    });
+    return out;
+  }
+
+  /**
+   * 마감 보고서 카드 본문 — 일일보고서 화면과 현장 상황실(opsroom)이 단 하나의 렌더러를 공유한다.
+   */
+  function renderClosingCards(c, planned) {
+    var u = ui();
+    var n = (c && c.narrative) || {};
+    var m = (c && c.metrics) || {};
+    var labor = m.labor || {};
+    var f = (c && c.field) || m.field || {};
+    planned = planned || {};
+
+    var out = c && c.archiveUrl
+      ? '<p style="color:#0f766e">문서함 · 일일 보고서에 저장되었습니다. <a target="_blank" rel="noopener" href="' + u.esc(c.archiveUrl) + '">저장된 보고서 열기</a></p>'
+      : '';
 
     if (n.headline) {
       out += '<div style="padding:14px 16px;margin-bottom:14px;border-radius:10px;background:var(--bg-panel);' +
@@ -529,19 +563,20 @@
         'line-height:1.6">' + u.esc(n.headline) + '</div>';
     }
 
-    var planned = (state.plan && state.plan.plan) || {};
     var plannedCrew = (planned.crews || []).reduce(function (sum, row) {
       return sum + (parseInt(row.headcount, 10) || 0);
     }, 0);
-    out += card('계획과 결과 연결',
-      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">' +
-      compareCell('아침 계획', planned.workScope || '확정된 작업계획이 없습니다.') +
-      compareCell('실제 작업', f.workToday || (n.done || []).join('\n') || '현장 결과가 아직 입력되지 않았습니다.') +
-      compareCell('계획 인원', plannedCrew ? plannedCrew + '명' : '계획 인원 없음') +
-      compareCell('실제 인원', (labor.final || 0) + '명') +
-      '</div>' +
-      '<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:var(--text-tertiary)">' +
-      '계획과 결과가 다르면 잘못된 것으로 덮어쓰지 않고 차이를 그대로 남깁니다. 차이는 다음 날 계획과 공정 조정의 근거가 됩니다.</p>');
+    if (planned.workScope || plannedCrew > 0 || f.workToday || (n.done || []).length) {
+      out += card('계획과 결과 연결',
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px">' +
+        compareCell('아침 계획', planned.workScope || '확정된 작업계획이 없습니다.') +
+        compareCell('실제 작업', f.workToday || (n.done || []).join('\n') || '현장 결과가 아직 입력되지 않았습니다.') +
+        compareCell('계획 인원', plannedCrew ? plannedCrew + '명' : '계획 인원 없음') +
+        compareCell('실제 인원', (labor.final || 0) + '명') +
+        '</div>' +
+        '<p style="margin:10px 0 0;font-size:11px;line-height:1.6;color:var(--text-tertiary)">' +
+        '계획과 결과가 다르면 잘못된 것으로 덮어쓰지 않고 차이를 그대로 남깁니다. 차이는 다음 날 계획과 공정 조정의 근거가 됩니다.</p>');
+    }
 
     var laborStats = [
       stat('최종 확정', (labor.final || 0) + '명'),
@@ -553,6 +588,11 @@
     if ((labor.todayHours || 0) > 0 || (labor.cumulativeHours || 0) > 0) {
       laborStats.push(stat('금일 공수', Number(labor.todayHours || 0).toFixed(1) + 'h'));
       laborStats.push(stat('누적 공수', Number(labor.cumulativeHours || 0).toFixed(1) + 'h'));
+    }
+    var w = m.weather || {};
+    var wText = [w.weather || f.weather || '', w.temperature || f.temperature || ''].filter(Boolean).join(' ');
+    if (wText) {
+      laborStats.push(stat('날씨 · 기온', wText));
     }
     out += card('출역 인원 · 공수', grid(laborStats), true);
 
@@ -583,9 +623,12 @@
         trWarn + miniTable(
           ['공종/부서', '상태', '인원', '보고자', '요약'],
           tr.rows.map(function (r) {
+            var stLabel = r.submitted
+              ? ('제출 ' + (r.submittedAt || ''))
+              : ((r.entries || 0) > 0 ? ('제출 대기 (' + r.entries + '건 접수)') : '미제출');
             return [
               r.trade || '',
-              r.submitted ? ('제출 ' + (r.submittedAt || '')) : '미제출',
+              stLabel,
               (r.headcount || 0) + '명',
               r.submittedBy || '—',
               (r.highlights || []).slice(0, 3).join(' · ') || (r.note || '—'),
@@ -684,11 +727,46 @@
       out += card('사무 · 공식 원장 현황', offHtml, true);
     }
 
+    var expenses = m.expenses || [];
+    if (expenses.length) {
+      out += card(
+        '지출 · 영수증',
+        miniTable(
+          ['내용', '금액', '상태'],
+          expenses.map(function (ex) {
+            return [
+              ex.summary || '',
+              (ex.amount || 0) > 0 ? ('$' + Number(ex.amount).toFixed(2)) : '—',
+              ex.status === 'applied' ? '재무 반영' : '확인 대기',
+            ];
+          })
+        ),
+        true
+      );
+    }
+
+    var dbAct = m.actions || {};
+    var dbAttention = [].concat(dbAct.blockers || [], dbAct.overdue || []).map(function (a) {
+      return '[' + (a.isBlocker ? '막힘' : '지연') + '] ' + (a.title || '') + (a.dueOn ? ' (기한 ' + a.dueOn + ')' : '');
+    });
+    var dbDone = n.aiFailed ? (dbAct.doneToday || []).map(function (a) { return '[' + (a.kind || '조치') + '] ' + (a.title || ''); }) : [];
+    var dbTomorrow = n.aiFailed ? [].concat(dbAct.tomorrow || [], dbAct.undated || []).map(function (a) { return '[' + (a.kind || '예정') + '] ' + (a.title || ''); }) : [];
+
     [['done', '금일 작업 실적'], ['issues', '이슈 · 지연'], ['attention', '오늘 확인 필요'], ['tomorrow', '내일 계획']]
       .forEach(function (pair) {
-        var list = (n[pair[0]] || []).filter(function (x) { return x && String(x).trim(); });
-        if (pair[0] === 'done' && f.workToday) list.unshift(f.workToday);
-        if (pair[0] === 'tomorrow' && f.workTomorrow) list.unshift(f.workTomorrow);
+        var raw = (n[pair[0]] || []).slice();
+        if (pair[0] === 'done') {
+          if (f.workToday) raw.unshift(f.workToday);
+          raw = raw.concat(dbDone);
+        }
+        if (pair[0] === 'tomorrow') {
+          if (f.workTomorrow) raw.unshift(f.workTomorrow);
+          raw = raw.concat(dbTomorrow);
+        }
+        if (pair[0] === 'attention' && dbAttention.length && (!raw.length || n.aiFailed)) {
+          raw = dbAttention.concat(raw);
+        }
+        var list = uniqueLines(raw);
         if (!list.length) return;
         out += card(pair[1], '<ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.8;' +
           'color:var(--text-primary)">' +
@@ -700,7 +778,7 @@
         u.esc(n.summary) + '</p>');
     }
 
-    return sectionHead + out + actions;
+    return out;
   }
 
   function miniTable(headers, rows) {
@@ -986,6 +1064,7 @@
 
   global.AdminDailyReport = {
     render: render,
+    renderClosingCards: renderClosingCards,
     setDate: setDate,
     addRow: addRow,
     savePlan: savePlan,

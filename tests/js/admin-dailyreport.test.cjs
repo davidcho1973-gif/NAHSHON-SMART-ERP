@@ -331,3 +331,82 @@ test('completed closing view renders man-hours, schedule, trade reports, materia
   assert.match(full, /&lt;img src=x/);
 });
 
+test('renderClosingCards deduplicates field work, renders weather/expenses/waiting trades/DB actions on aiFailed, and STEP 1 shows AI hazard hint', async () => {
+  const h = createHarness(method => {
+    if (method === 'api_getDailyPlan') {
+      return {
+        success: true,
+        date: '2026-12-07',
+        status: 'draft',
+        plan: { workScope: '3층 주배관', crews: [{ headcount: 5 }], hazards: [{ hazard: '용접 불티', control: '소화기 배치' }] },
+        suggested: { hazards: [{ hazard: '용접 불티', control: '소화기 배치' }] },
+      };
+    }
+    if (method === 'api_getReportDispatches') {
+      return { success: true, rows: [], mailReady: true };
+    }
+    if (method === 'api_getDailyClosings') {
+      return { success: true, reports: [{ id: 31, date: '2026-12-07', status: 'done' }] };
+    }
+    if (method === 'api_getDailyClosing') {
+      return {
+        success: true,
+        id: 31,
+        date: '2026-12-07',
+        status: 'done',
+        field: { workToday: '3층 주배관 75% 완료', workTomorrow: '3층 수압시험 준비', progressRate: 62 },
+        narrative: {
+          headline: '자동 요약을 생성하지 못했습니다(집계는 정상).',
+          done: ['3층 주배관 75% 완료'],
+          tomorrow: ['3층 수압시험 준비'],
+          attention: [],
+          aiFailed: true,
+        },
+        metrics: {
+          weather: { weather: '맑음', temperature: '14~22°C' },
+          labor: { final: 5, reported: 5, actualQr: 5, gap: 0, todayHours: 40, cumulativeHours: 200 },
+          tradeReports: {
+            total: 2, submitted: 1, missing: 1, missingTrades: ['전기'],
+            rows: [
+              { trade: '배관', submitted: true, submittedAt: '16:30', headcount: 5, submittedBy: '박배관', entries: 1, highlights: ['배관 마감'] },
+              { trade: '전기', submitted: false, headcount: 3, submittedBy: null, entries: 2, highlights: ['트레이 포설'] },
+            ],
+          },
+          expenses: [{ summary: 'Home Depot 자재', amount: 120.5, status: 'pending' }],
+          actions: {
+            blockers: [{ title: '화기작업 승인', isBlocker: true, dueOn: '2026-12-08' }],
+            doneToday: [{ kind: '승인', title: '고소작업 허가 완료' }],
+            tomorrow: [{ kind: '준비', title: '보안경 확보' }],
+          },
+        },
+      };
+    }
+    throw new Error('Unexpected: ' + method);
+  });
+
+  h.app._state.date = '2026-12-07';
+  h.app.render();
+  await settle();
+  await settle();
+
+  const full = h.getFullHtml();
+  assert.match(full, /AI 가 위험요인 초안을 제안합니다/);
+  assert.doesNotMatch(full, /이 칸만은 자동으로 채우지 않습니다/);
+  assert.match(full, /날씨 · 기온/);
+  assert.match(full, /맑음 14~22°C/);
+  assert.match(full, /제출 대기 \(2건 접수\)/);
+  assert.match(full, /지출 · 영수증/);
+  assert.match(full, /\$120\.50/);
+  assert.match(full, /\[막힘\] 화기작업 승인/);
+  assert.match(full, /\[승인\] 고소작업 허가 완료/);
+  assert.match(full, /\[준비\] 보안경 확보/);
+
+  // Deduplication check: inside <li> elements, workToday and workTomorrow each appear once.
+  const cardsHtml = h.app.renderClosingCards({
+    field: { workToday: '3층 주배관 75% 완료', workTomorrow: '3층 수압시험 준비' },
+    narrative: { done: ['3층 주배관 75% 완료'], tomorrow: ['3층 수압시험 준비'] },
+    metrics: { labor: { final: 5, reported: 5, actualQr: 5, gap: 0 } },
+  }, {});
+  assert.equal((cardsHtml.match(/<li>3층 주배관 75% 완료<\/li>/g) || []).length, 1);
+  assert.equal((cardsHtml.match(/<li>3층 수압시험 준비<\/li>/g) || []).length, 1);
+});

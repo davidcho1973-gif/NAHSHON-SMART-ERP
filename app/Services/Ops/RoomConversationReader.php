@@ -104,7 +104,12 @@ class RoomConversationReader
             ->where('created_at', '<=', now()->subSeconds(self::SETTLE_SECONDS))
             ->orderBy('id')
             ->limit(self::MAX_MESSAGES)
-            ->with(['senderUser:id,name,employee_id,access_scope,allowed_site_id', 'senderUser.employee:id,site_id', 'senderEmployee:id,name,site_id'])
+            ->with([
+                'senderUser:id,name,employee_id,access_scope,allowed_site_id',
+                'senderUser.employee:id,site_id',
+                'senderEmployee:id,name,site_id',
+                'files',
+            ])
             ->get();
         if ($messages->isEmpty()) {
             return $none;
@@ -114,18 +119,29 @@ class RoomConversationReader
         $result = $none;
         $result['skipped'] = $messages->count() - $readable->count();
 
-        // 글쓴이 소속 현장별로 나눠 읽는다 — 회사방·주제방에는 여러 현장 사람이 함께 있다.
-        foreach ($readable->groupBy(fn (CommunicationMessage $m) => $this->siteFor($m, $room)) as $siteId => $group) {
+        // 글쓴이 소속 현장 + 발언자별로 나눠 읽는다.
+        // 예전에는 현장으로만 묶어 2명 이상이 같은 10분 창에 말하면 created_by_id=null 이 되어
+        // 공종별 일일보고(DailyTradeReport)와 보고자(reportedBy)에서 통째로 탈락했다.
+        $grouped = $readable->groupBy(fn (CommunicationMessage $m): string => $this->siteFor($m, $room).':'.((int) ($m->sender_user_id ?: 0)));
+        foreach ($grouped as $group) {
+            $siteId = $this->siteFor($group->first(), $room);
+            $senderId = $group->first()->sender_user_id ? (int) $group->first()->sender_user_id : null;
             foreach ($this->chunks($group) as $chunk) {
                 try {
-                    $senders = $chunk->pluck('sender_user_id')->filter()->unique();
+                    $photoFiles = $chunk->flatMap(fn (CommunicationMessage $m) => $m->files->where('kind', \App\Models\CommunicationMessageFile::KIND_IMAGE))->values()->all();
+                    $text = $chunk
+                        ->filter(fn (CommunicationMessage $m): bool => trim((string) $m->body) !== '')
+                        ->map(fn (CommunicationMessage $m): string => $this->line($m))
+                        ->implode("\n");
+
                     $this->intake->analyzeNow(
-                        $chunk->map(fn (CommunicationMessage $m): string => $this->line($m))->implode("\n"),
+                        $text,
                         $siteId ? Site::find($siteId) : null,
-                        $senders->count() === 1 ? (int) $senders->first() : null,
+                        $senderId,
                         'room',
                         (int) $chunk->first()->id,
                         inferSite: false,
+                        chatPhotoFiles: $photoFiles,
                     );
                     $result['batches']++;
                 } catch (Throwable $e) {
@@ -158,11 +174,17 @@ class RoomConversationReader
         return (int) ($room->site_id ?: 0);
     }
 
-    /** 사람이 쓴, 뜻이 있는 글인가. AI 답글·시스템 글·짧은 맞장구는 읽지 않는다. */
+    /** 사람이 쓴, 뜻이 있는 글(또는 첨부 사진)인가. AI 답글·시스템 글·짧은 맞장구는 읽지 않는다. */
     private function worthReading(CommunicationMessage $m): bool
     {
         if ($m->kind === CommunicationMessage::KIND_SYSTEM || ($m->payload['bot'] ?? null) !== null) {
             return false;
+        }
+        $hasImage = $m->relationLoaded('files')
+            ? $m->files->contains(fn ($f): bool => $f->kind === \App\Models\CommunicationMessageFile::KIND_IMAGE)
+            : false;
+        if ($hasImage) {
+            return true;
         }
         $body = trim((string) $m->body);
         if (mb_strlen($body) < 4) {

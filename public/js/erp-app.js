@@ -8718,169 +8718,32 @@
         }
       };
 
-      // 전문가용 일일 마감 보고서 — 숫자는 DB 집계, 문장은 AI 서술.
+      // 일일 마감 보고서 — 정본 렌더러(AdminDailyReport.renderClosingCards) 한 벌만 사용한다.
+      // 예전에는 현장 상황실에 별도 구버전 렌더러가 남아 자재·원장·공수·날씨·장비·안전이 빠졌다.
       window.opsRenderClosing = function (d) {
-        var m = d.metrics || {}, n = d.narrative || {};
-        var labor = m.labor || {}, ops = m.ops || {};
+        var host = document.getElementById('ops-result');
+        if (!host) return;
+        var ops = (d && d.metrics && d.metrics.ops) || {};
+        var cards = (window.AdminDailyReport && typeof window.AdminDailyReport.renderClosingCards === 'function')
+          ? window.AdminDailyReport.renderClosingCards(d, {})
+          : '<div style="padding:14px;color:var(--text-secondary)">일일 보고 화면에서 확인해 주세요.</div>';
 
-        // 현장소장이 현장앱에서 직접 쓴 부분. AI 서술과 섞지 않고 따로 보여준다 —
-        // 섞으면 "이 문장 누가 썼나" 를 나중에 못 가린다.
-        var f = d.field || m.field || null;
-        function fieldBlock() {
-          if (!f) {
-            return '<div style="margin-bottom:14px;padding:10px 13px;border:1px dashed var(--border-subtle);border-radius:10px;' +
-              'font-size:12px;color:var(--text-tertiary)">현장앱 일일보고가 아직 없습니다.</div>';
-          }
-          var chips = (f.trades || []).filter(function (t) { return (t.count || 0) > 0; })
-            .map(function (t) {
-              return '<span style="display:inline-block;padding:2px 8px;margin:0 5px 5px 0;border-radius:999px;' +
-                'background:var(--bg-panel);border:1px solid var(--border-subtle);font-size:11px">' +
-                opsEsc(t.name || '') + ' ' + (t.count || 0) + '명</span>';
-            }).join('');
-          var unsafe = Object.keys(f.safetyChecks || {}).filter(function (k) { return !f.safetyChecks[k]; });
-          function para(label, text) {
-            if (!text) return '';
-            return '<div style="margin-top:9px"><div style="font-size:11px;font-weight:800;color:var(--text-tertiary)">' + label + '</div>' +
-              '<div style="font-size:12.5px;line-height:1.7;color:var(--text-primary);white-space:pre-line">' + opsEsc(text) + '</div></div>';
-          }
-          return '<div style="margin-bottom:14px;padding:12px 14px;border-left:3px solid var(--brand-primary);' +
-            'background:var(--bg-panel);border-radius:0 10px 10px 0">' +
-            '<div style="font-size:11.5px;font-weight:800;color:var(--brand-primary);margin-bottom:6px">' +
-            '<i class="ph ph-user-focus"></i> 현장이 쓴 보고' +
-            (f.status === 'submitted' ? ' · 제출됨' : ' · 작성 중') +
-            (f.weather ? ' · ' + opsEsc(f.weather) : '') + (f.temperature ? ' ' + opsEsc(f.temperature) : '') +
-            ' · 진도 ' + (f.progressRate || 0) + '%' +
-            (f.tbmCompleted ? '' : ' · <span style="color:var(--status-danger)">TBM 미완</span>') +
-            (unsafe.length ? ' · <span style="color:var(--status-danger)">안전점검 ' + unsafe.length + '건 미확인</span>' : '') +
-            '</div>' +
-            (chips ? '<div style="margin-bottom:4px">' + chips + '</div>' : '') +
-            (f.workTitle ? '<div style="font-size:13px;font-weight:700">' + opsEsc(f.workTitle) + '</div>' : '') +
-            para('오늘 한 일 (현장)', f.workToday) +
-            para('내일 할 일 (현장)', f.workTomorrow) +
-            para('안전 특이사항', f.safetyNotes) +
-            '</div>';
-        }
-
-        function list(title, arr, color) {
-          if (!arr || !arr.length) return '';
-          return '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;color:' + color + ';margin-bottom:6px">' + title + '</div>' +
-            '<ul style="margin:0;padding-left:18px;font-size:12.5px;color:var(--text-secondary);line-height:1.8">' +
-            arr.map(function (x) { return '<li>' + opsEsc(x) + '</li>'; }).join('') + '</ul></div>';
-        }
-        function stat(label, value, sub, color) {
-          return '<div style="flex:1;min-width:104px;padding:11px 13px;background:var(--bg-panel);border:1px solid var(--border-subtle);border-radius:10px">' +
-            '<div style="font-size:10.5px;color:var(--text-tertiary)">' + label + '</div>' +
-            '<div style="font-size:21px;font-weight:800;color:' + color + ';line-height:1.15">' + value + '</div>' +
-            (sub ? '<div style="font-size:10px;color:var(--text-tertiary)">' + sub + '</div>' : '') + '</div>';
-        }
-
-        var byCompany = (labor.byCompany || []).map(function (c) {
-          return '<tr style="border-bottom:1px solid var(--border-subtle)">' +
-            '<td style="padding:6px 0;font-size:12px">' + opsEsc(c.company) + (c.trade ? ' · ' + opsEsc(c.trade) : '') + '</td>' +
-            '<td style="padding:6px 0;text-align:right;font-size:12.5px;font-weight:700">' + c.headcount + '명</td></tr>';
-        }).join('');
-
-        // ── 공종별 보고. 반장이 낸 것이 여기 모이고, 안 낸 공종은 안 낸 채로 보인다.
-        // 옛 보고서에는 이 블록이 없다(키가 없으면 아무것도 안 그린다).
-        var tr = m.tradeReports || {};
-        function tradeBlock() {
-          if (!tr.rows || !tr.rows.length) return '';
-          var rows = tr.rows.map(function (t) {
-            var ok = t.submitted;
-            var badge = ok
-              ? '<span style="color:var(--status-success);font-weight:700">✓ 제출</span>'
-              : '<span style="color:var(--status-danger);font-weight:700">미제출</span>';
-            var said = (t.highlights || []).slice(0, 3).map(opsEsc).join(' · ');
-            return '<tr style="border-bottom:1px solid var(--border-subtle)' + (ok ? '' : ';background:rgba(239,68,68,.06)') + '">' +
-              '<td style="padding:7px 0;font-size:12px;font-weight:700;white-space:nowrap">' + opsEsc(t.trade) +
-                (t.kind === 'office' ? ' <span style="font-weight:400;color:var(--text-tertiary)">부서</span>' : '') + '</td>' +
-              '<td style="padding:7px 8px;font-size:12px;white-space:nowrap">' + badge +
-                (t.submittedAt ? ' <span style="color:var(--text-tertiary)">' + opsEsc(t.submittedAt) + '</span>' : '') + '</td>' +
-              '<td style="padding:7px 8px;font-size:12px;color:var(--text-secondary);white-space:nowrap">' +
-                (t.headcount || 0) + '명' + (t.submittedBy ? ' · ' + opsEsc(t.submittedBy) : '') + '</td>' +
-              '<td style="padding:7px 8px;font-size:12px;color:var(--text-secondary);white-space:nowrap">' +
-                (t.applied ? '반영 ' + t.applied : '') + (t.held ? ' · <span style="color:#b45309">확인 ' + t.held + '</span>' : '') + '</td>' +
-              '<td style="padding:7px 0;font-size:11.5px;color:var(--text-tertiary);line-height:1.6">' + said + '</td></tr>';
-          }).join('');
-          return '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:5px">' +
-            '공종별 보고 <span style="font-weight:400;color:var(--text-tertiary)">' +
-            (tr.submitted || 0) + ' / ' + (tr.total || 0) + ' 제출' +
-            (tr.missingTrades && tr.missingTrades.length ? ' · 미제출 ' + tr.missingTrades.map(opsEsc).join(', ') : '') +
-            '</span></div><table style="width:100%;border-collapse:collapse">' + rows + '</table></div>';
-        }
-
-        // ── 사무 업무. 제출물·청구·인허가·인사·행정 — 현장 실적과 같은 무게로.
-        // 옛 보고서에는 이 블록이 없다(키가 없으면 아무것도 안 그린다).
-        var office = m.office || {};
-        function officeBlock() {
-          if (!office.items || !office.items.length) return '';
-          var stateColor = { '반영': 'var(--status-success)', '확인 대기': '#b45309', '참고': 'var(--text-tertiary)' };
-          var rows = office.items.map(function (o) {
-            return '<tr style="border-bottom:1px solid var(--border-subtle)">' +
-              '<td style="padding:7px 0;font-size:12px;font-weight:700;white-space:nowrap">' + opsEsc(o.label || '') + '</td>' +
-              '<td style="padding:7px 8px;font-size:12px;color:var(--text-secondary);line-height:1.6">' + opsEsc(o.summary || '') +
-                (o.target ? ' <span style="color:var(--text-tertiary)">— ' + opsEsc(o.target) + '</span>' : '') + '</td>' +
-              '<td style="padding:7px 8px;font-size:12px;white-space:nowrap;font-weight:700;color:' + (stateColor[o.state] || 'var(--text-secondary)') + '">' + opsEsc(o.state || '') + '</td>' +
-              '<td style="padding:7px 0;font-size:11.5px;color:var(--text-tertiary);white-space:nowrap">' +
-                opsEsc([o.dept, o.reportedBy].filter(Boolean).join(' · ')) + '</td></tr>';
-          }).join('');
-          return '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:5px">' +
-            '사무 업무 <span style="font-weight:400;color:var(--text-tertiary)">' + (office.total || 0) + '건' +
-            (office.applied ? ' · 반영 ' + office.applied : '') +
-            (office.held ? ' · <span style="color:#b45309">확인 대기 ' + office.held + '</span>' : '') +
-            '</span></div><table style="width:100%;border-collapse:collapse">' + rows + '</table>' +
-            (n.officeNote ? '<div style="font-size:12.5px;line-height:1.7;color:var(--text-secondary);margin-top:6px;white-space:pre-line">' + opsEsc(n.officeNote) + '</div>' : '') +
-            '</div>';
-        }
-
-        document.getElementById('ops-result').innerHTML =
+        host.innerHTML =
           '<div class="panel" style="margin-bottom:16px;border-left:3px solid #0f766e">' +
           '<div class="panel-header"><div class="panel-title" style="color:#0f766e"><i class="ph ph-clipboard-text"></i> 일일 마감 보고서 · ' + opsEsc(d.date) + '</div>' +
-          '<div style="display:flex;gap:7px"><button class="btn-secondary" style="padding:5px 11px;font-size:12px" onclick="window.print()"><i class="ph ph-printer"></i> 인쇄</button></div></div>' +
+          '<div style="display:flex;gap:7px">' +
+          '<button class="btn-secondary" style="padding:5px 11px;font-size:12px" onclick="window.navigateTo(\'daily-report\')"><i class="ph ph-arrow-square-out"></i> 일일 보고 화면</button>' +
+          '<button class="btn-secondary" style="padding:5px 11px;font-size:12px" onclick="window.print()"><i class="ph ph-printer"></i> 인쇄</button>' +
+          '</div></div>' +
           '<div class="panel-body padded">' +
-          (n.headline ? '<div style="font-size:15px;font-weight:800;color:var(--text-primary);margin-bottom:12px">' + opsEsc(n.headline) + '</div>' : '') +
-          (d.archiveUrl ? '<p style="margin-bottom:14px;color:#0f766e">문서함 · 일일 보고서에 저장되었습니다. <a target="_blank" rel="noopener" href="' + opsEsc(d.archiveUrl) + '">저장된 보고서 열기</a></p>' : '') +
-
-          '<div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:14px">' +
-          stat('보고 인원', (labor.reported || 0) + '명', 'AI·현장 보고', 'var(--brand-primary)') +
-          stat('QR 실적', (labor.actualQr || 0) + '명', '게이트 스캔', '#22c55e') +
-          stat('차이', (labor.gap > 0 ? '+' : '') + (labor.gap || 0), labor.gap ? '확인 필요' : '일치', labor.gap ? 'var(--status-danger)' : 'var(--status-success)') +
-          stat('직접고용 근무', (labor.directHours || 0) + 'h', '평균 ' + (labor.directAvgHours || 0) + 'h', '#4338ca') +
-          stat('상황실 접수', (ops.batches || 0) + '건', '사진 ' + (ops.photos || 0) + '장', 'var(--text-primary)') +
-          // 공정표에서 계산한 진척률(정본 산식). 현장이 손으로 적은 진도율과 나란히 두면
-          // 어긋나는 날이 곧 관리 포인트다 — 합치면 그 어긋남이 보이지 않는다.
-          ((m.schedule && m.schedule.rate !== null && m.schedule.rate !== undefined)
-            ? stat('공정표 기준', m.schedule.rate + '%', (m.schedule.done || 0) + '/' + (m.schedule.tasks || 0) + ' 완료', '#0f766e') : '') +
-          '</div>' +
-
-          fieldBlock() +
-
-          (n.summary ? '<div style="font-size:13px;line-height:1.8;color:var(--text-secondary);white-space:pre-line;margin-bottom:6px">' + opsEsc(n.summary) + '</div>' : '') +
-
-          tradeBlock() +
-
-          officeBlock() +
-
-          (byCompany ? '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:5px">업체별 출역</div>' +
-            '<table style="width:100%;border-collapse:collapse">' + byCompany + '</table></div>' : '') +
-
-          (n.laborNote ? '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:4px">인원</div>' +
-            '<div style="font-size:12.5px;line-height:1.75;color:var(--text-secondary)">' + opsEsc(n.laborNote) + '</div></div>' : '') +
-          (n.progressNote ? '<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;margin-bottom:4px">공정</div>' +
-            '<div style="font-size:12.5px;line-height:1.75;color:var(--text-secondary)">' + opsEsc(n.progressNote) + '</div></div>' : '') +
-
-          list('오늘 한 일', n.done, 'var(--status-success)') +
-          list('⚠ 오늘 확인 필요', n.attention, 'var(--status-danger)') +
-          list('이슈', n.issues, '#f59e0b') +
-          list('내일 할 일', n.tomorrow, 'var(--brand-primary)') +
-
+          cards +
           '<div style="margin-top:16px;padding-top:10px;border-top:1px solid var(--border-subtle);font-size:11px;color:var(--text-tertiary)">' +
           '판독 ' + (ops.parsed || 0) + '건 · 반영 ' + (ops.applied || 0) + '건 · 대기 ' + (ops.pending || 0) + '건' +
           (ops.evidenceFiled ? ' · 증빙 ' + ops.evidenceFiled + '건 문서함 편철' : '') +
           (d.closedBy ? ' · 마감 ' + opsEsc(d.closedBy) : '') + (d.closedAt ? ' ' + opsEsc(d.closedAt) : '') +
           '</div></div></div>';
 
-        document.getElementById('ops-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        host.scrollIntoView({ behavior: 'smooth', block: 'start' });
       };
 
       // ── 오늘 출역 인원 — 상황실 보고 vs 게이트 QR 실적

@@ -591,8 +591,9 @@ class DailyClosingService
                         ->orWhereDate('approved_on', $date)
                         ->orWhere(fn ($rej) => $rej->where('status', '반려')->where('updated_at', '>=', $fromIso)->where('updated_at', '<', $toIso))
                         ->orWhere(fn ($gate) => $gate->where('gate', true)
-                            ->whereNotIn('status', ['승인', '조건부승인'])
-                            ->whereDate('planned_on', '<=', $date));
+                            ->whereNotIn('status', ['승인', '조건부승인', '제출', '재제출'])
+                            ->whereNull('submitted_on')
+                            ->whereDate('planned_on', '<', $date));
                 })
                 ->orderByDesc('gate')
                 ->orderBy('planned_on')
@@ -601,8 +602,12 @@ class DailyClosingService
                 ->get();
 
             $submittals = $submittalModels->map(function (Submittal $s) use ($date): array {
-                $closed = in_array($s->status, ['승인', '조건부승인'], true);
-                $overdue = ! $closed && $s->planned_on !== null && $s->planned_on->toDateString() <= $date;
+                // 당일 제출 완료('제출'/'재제출') 또는 승인 완료된 건은 지연으로 오표시하지 않는다.
+                $submittedOrClosed = in_array($s->status, ['승인', '조건부승인', '제출', '재제출'], true)
+                    || $s->submitted_on !== null;
+                $overdue = ! $submittedOrClosed
+                    && $s->planned_on !== null
+                    && $s->planned_on->toDateString() < $date;
 
                 return [
                     'id' => $s->id,
