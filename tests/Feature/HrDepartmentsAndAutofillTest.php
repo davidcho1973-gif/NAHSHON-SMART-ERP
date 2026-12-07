@@ -44,7 +44,7 @@ class HrDepartmentsAndAutofillTest extends TestCase
         parent::setUp();
         config(['document-intelligence.disk' => 'local']);
         Storage::fake('local');
-        $this->own = Company::create(['code' => 'NAHSHON', 'name' => 'NAHSHON MEP', 'status' => 'active', 'company_type' => Company::TYPE_OWN]);
+        $this->own = Company::create(['code' => 'OWNCO', 'name' => 'Own MEP Co', 'status' => 'active', 'company_type' => Company::TYPE_OWN]);
         $this->site = Site::create(['company_id' => $this->own->id, 'code' => 'W202', 'name' => 'LGES W202',
             'timezone' => 'America/Phoenix', 'status' => 'active']);
         $this->actingAs(User::query()->create([
