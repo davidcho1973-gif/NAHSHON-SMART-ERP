@@ -286,10 +286,10 @@ class CommunicationController extends Controller
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
         $room->load(['site', 'team']);
+        // 옆 목록은 시작 화면 목록과 같은 한 벌이다. 예전엔 들어온 방의 현장으로 몰래 걸러,
+        // 방 하나 들어갔다 나오면 회사 공통방·다른 현장 방이 "사라진" 것처럼 보였다.
+        // 현장 거르기는 사람이 고른 경우(시작 화면 ?site_id=)에만 한다.
         $rooms = $this->communicationService->roomsForUser($user);
-        if ($room->site_id) {
-            $rooms = $rooms->where('site_id', $room->site_id)->values();
-        }
         $roomLabels = $rooms->mapWithKeys(fn (CommunicationRoom $item): array => [$item->id => $this->roomLabel($item, $user)])->all();
 
         return view('communication.show', [

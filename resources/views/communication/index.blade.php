@@ -8,7 +8,7 @@
     @include('partials.field-app-theme')
     @include('partials.chat-app-meta')
     <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ hash_file('sha256', public_path('css/chat-messenger.css')) }}">
-    <style>.room{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;color:inherit}.face{display:grid;place-items:center;font-weight:800}.mid{min-width:0}.nm{display:flex;align-items:center;gap:7px;font-weight:700}.nm small{padding:2px 7px;border-radius:7px}.last{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.right{display:grid;justify-items:end;gap:8px}.time{font-size:11px;color:#97a2b7}.badges{display:flex;gap:4px}.badge{font-size:10px;font-weight:800;color:white;padding:2px 7px}.empty{padding:45px 20px;text-align:center;color:#8591a7;font-size:13px}.shortcuts{display:flex}.shortcut{flex:1;text-align:center;font-size:13px;font-weight:600}.count{background:#ec5269;color:white;border-radius:8px;padding:2px 6px;font-size:10px}.top{display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.who{font-size:12px;color:#8792a6}.header-actions{display:flex;gap:10px;align-items:center}.icon-btn{border:0;background:#f1f4fb;border-radius:10px;min-width:38px;min-height:38px}.picker input{width:100%;padding:11px 13px}.cand{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.cand button{border:0;border-radius:8px}.cand span{min-width:0}.cand small{display:block}.room-filter{margin:0 0 18px}</style>
+    <style>[hidden]{display:none!important}.face{display:grid;place-items:center;font-weight:800}.time{font-size:11px;color:#97a2b7}.badges{display:flex;gap:4px}.badge{font-size:10px;font-weight:800;color:white;padding:2px 7px}.empty{padding:45px 20px;text-align:center;color:#8591a7;font-size:13px}.shortcuts{display:flex}.shortcut{text-align:center;font-weight:600}.count{background:#ec5269;color:white;border-radius:8px;padding:1px 6px;font-size:10px}.top{display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.who{font-size:12px;color:#8792a6}.header-actions{display:flex;gap:10px;align-items:center}.icon-btn{border:0;background:#f1f4fb;border-radius:10px;min-width:38px;min-height:38px}.picker input{width:100%;padding:11px 13px}.cand{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.cand button{border:0;border-radius:8px}.cand span{min-width:0}.cand small{display:block}.room-filter{margin:0 0 12px}</style>
 </head>
 <body class="field-app field-messages chat-messenger">
     @include('communication.partials.rail')
@@ -41,6 +41,10 @@
                     </div>
                 @endif
                 <div class="chat-section-title">{{ __('내 대화방') }} <small>{{ __(':count개', ['count' => $rooms->count()]) }}</small></div>
+                @if($selectedSite)
+                    {{-- 현장으로 걸러 보는 중이면 반드시 보이게 — 말없이 거르면 방이 사라진 줄 안다. --}}
+                    <div class="site-filter-chip" role="status">{{ __(':site 현장 대화방만 보는 중', ['site' => $selectedSite->name]) }} <a href="{{ route('communication.index') }}">{{ __('전체 보기') }}</a></div>
+                @endif
                 <label class="room-filter"><input type="search" data-room-filter placeholder="{{ __('대화방 이름으로 찾기') }}" aria-label="{{ __('대화방 이름으로 찾기') }}"></label>
             <section class="rooms">
                 @php
@@ -72,35 +76,32 @@
                             ? __('삭제된 메시지입니다.')
                             : ($latest?->visibleBody() ? \Illuminate\Support\Str::limit($latest->visibleBody(), 40) : ($room->description ?: __('새 메시지가 없습니다.')));
                     @endphp
-                    <div class="room room-with-actions" data-room-label="{{ $label }}">
+                    <div class="room" data-room-label="{{ $label }}">
                         <a class="room-open" href="{{ route('communication.show', ['room' => $room]) }}">
-                            <div class="{{ $faceClass }}">{{ $initial }}</div>
-                            <div class="mid">
-                                <div class="nm">{{ $label }} <small>{{ $typeLabels[$room->type] ?? '' }}</small></div>
-                                <div class="last">{{ $preview }}</div>
-                            </div>
+                            <span class="{{ $faceClass }}">{{ $initial }}</span>
+                            <span class="mid">
+                                <span class="nm"><span class="nm-text">{{ $label }}</span>@if($typeLabels[$room->type] ?? '')<small>{{ $typeLabels[$room->type] }}</small>@endif</span>
+                                <span class="last">{{ $preview }}</span>
+                            </span>
+                            <span class="right">
+                                <span class="time">@if(($notifyLevels[$room->id] ?? 'all') === 'none')<span class="quiet-mark">🔕</span>@endif{{ $room->last_message_at?->format('n/j') ?? '' }}</span>
+                                <span class="badges">
+                                    {{-- 나를 부른 글이 있으면 빨간 @ — 알림을 줄여 둔 방이라도 이것만은 보여야 한다. --}}
+                                    @if($calledMe > 0)<span class="badge">@</span>@endif
+                                    @if($unread > 0)<span class="badge {{ $quiet ? 'quiet' : '' }}">{{ $unread > 99 ? '99+' : $unread }}</span>@endif
+                                </span>
+                            </span>
                         </a>
-                        <div class="right">
-                            <span class="time">
-                                @if(($notifyLevels[$room->id] ?? 'all') === 'none')<span class="quiet-mark">🔕</span>@endif
-                                {{ $room->last_message_at?->format('n/j') ?? '' }}
-                            </span>
-                            <span class="badges">
-                                {{-- 나를 부른 글이 있으면 빨간 @ — 알림을 줄여 둔 방이라도 이것만은 보여야 한다. --}}
-                                @if($calledMe > 0)
-                                    <span class="badge">@</span>
-                                @endif
-                                @if($unread > 0)
-                                    <span class="badge {{ $quiet ? 'quiet' : '' }}">{{ $unread > 99 ? '99+' : $unread }}</span>
-                                @endif
-                            </span>
+                        {{-- 지우기는 자주 쓰는 일이 아니다 — 줄마다 빨간 버튼을 세워 두지 않고 ⋯ 안에 둔다. --}}
+                        <details class="room-menu">
+                            <summary aria-label="{{ __(':name 메뉴', ['name' => $label]) }}">⋯</summary>
                             <form method="POST" action="{{ route('communication.room.hide', ['room' => $room]) }}" class="chat-room-delete-form" data-room-hide="{{ $room->id }}"
                                   data-confirm="{{ __('“:name” 대화방을 내 목록에서 삭제할까요?', ['name' => $label]) }}&#10;&#10;{{ __('대화와 파일은 보존됩니다. 새 메시지가 오거나 직접 다시 열면 목록에 나타납니다.') }}"
                                   onsubmit="return confirm(this.dataset.confirm)">
                                 @csrf @method('DELETE')
                                 <button type="submit" class="chat-room-delete" aria-label="{{ __(':name 내 목록에서 삭제', ['name' => $label]) }}">{{ __('내 목록에서 삭제') }}</button>
                             </form>
-                        </div>
+                        </details>
                     </div>
                 @empty
                     <div class="empty">{{ __('참여 중인 채팅방이 아직 없습니다.') }}<br>{{ __('관리자에게 방 참여를 요청해 주세요.') }}</div>
@@ -110,7 +111,6 @@
 
                 <p id="room-filter-empty" class="empty" hidden>{{ __('일치하는 대화방이 없습니다.') }}</p>
             </section><aside class="chat-aside">
-                <div class="chat-card chat-install-card"><div class="chat-eyebrow">ALWAYS WITH YOUR TEAM</div><h2>{{ __('현장에서도, 사무실에서도.') }}</h2><p>{{ __('휴대폰 홈 화면에서 바로 대화하고 새 메시지는 알림으로 확인하세요.') }}</p><button class="chat-primary" type="button" onclick="window.ChatInstall?.show()">{{ __('휴대폰에 설치하기') }} ↗</button></div>
                 @if($employee)
                 <div class="chat-card"><h2>{{ __('동료에게 바로 대화') }}</h2>
                     <form class="picker" method="GET" action="{{ route('communication.index') }}"><input type="search" name="people" value="{{ $peopleSearch }}" placeholder="{{ __('직원 이름 검색 후 Enter') }}" aria-label="{{ __('직원 이름 검색') }}"></form>
