@@ -200,10 +200,14 @@
       ? u.badge('제출 완료 ' + (p.submittedAt || ''), 'ok')
       : u.badge('작성 중 (초안)', 'warn');
 
+    var fillable = p.fillableFromSuggested || [];
+    var missing = (!submitted && p.missing) ? p.missing : [];
+
     var actions =
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 8px">' +
         u.primaryButton(submitted ? '작업 시작 다시 확정' : '작업 시작 확정', 'AdminDailyReport.savePlan(true)', 'check-circle') +
         u.rowButton('임시저장', 'AdminDailyReport.savePlan(false)') +
+        (fillable.length ? u.rowButton('비어 있는 칸 자동 채우기', 'AdminDailyReport.fillMissingFromSuggested()') : '') +
         u.rowButton('계획서 미리보기', 'AdminDailyReport.preview(\'plan\')') +
         u.rowButton('원청 계획서 발송', 'AdminDailyReport.send(\'plan\')') +
       '</div>';
@@ -214,6 +218,25 @@
         ? '임시저장 상태(작성 중)입니다. 오늘 작업을 확정하려면 [작업 시작 확정]을 눌러 주세요.'
         : '');
 
+    var missingBanner = missing.length
+      ? '<section style="background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.35);' +
+        'border-radius:12px;padding:12px 16px;margin-bottom:14px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">' +
+        '<b style="font-size:12px;color:var(--status-warning,#b45309)">확인·입력이 필요한 항목 (' + missing.length + '건)</b>' +
+        (fillable.length ? u.rowButton('비어 있는 칸 자동 채우기', 'AdminDailyReport.fillMissingFromSuggested()') : '') +
+        '</div>' +
+        '<ul style="margin:0;padding-left:18px;font-size:12px;line-height:1.6;color:var(--text-primary)">' +
+        missing.map(function (m) {
+          return '<li><b>' + u.esc(m.label || '') + '</b> — ' + u.esc(m.question || '') + '</li>';
+        }).join('') +
+        '</ul></section>'
+      : (fillable.length
+        ? '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;' +
+          'background:rgba(22,163,74,.07);border:1px solid rgba(22,163,74,.25);border-radius:10px;padding:10px 14px;margin-bottom:14px">' +
+          '<span style="font-size:12px;color:var(--text-primary)">임시저장 이후 ERP/AI 가 새로 준비한 초안이 있습니다.</span>' +
+          u.rowButton('비어 있는 칸 자동 채우기', 'AdminDailyReport.fillMissingFromSuggested()') + '</div>'
+        : '');
+
     return '<div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 14px">' +
       '<div><div style="font-size:11px;font-weight:800;color:var(--brand-primary);letter-spacing:.06em">STEP 1 · 작업 시작 전</div>' +
       '<h2 style="margin:4px 0 0;font-size:18px;color:var(--text-primary)">오늘 작업 계획</h2></div>' + status + '</div>' +
@@ -221,6 +244,7 @@
         ? '<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">' +
           '<span style="font-size:12px;color:var(--text-tertiary)">' + u.esc(helperText) + '</span></div>'
         : '') +
+      missingBanner +
 
       card('기본 정보',
         grid([
@@ -402,6 +426,40 @@
       u.toast(res.message || '저장했습니다.');
       return load().then(draw);
     }).catch(function (e) { u.toast(e.message, 'error'); });
+  }
+
+  /**
+   * 임시저장된 계획서에서 비어 있는 칸만 최신 ERP/AI 초안으로 채운다.
+   * 사람이 이미 적어 둔 내용은 절대 덮어쓰지 않는다.
+   */
+  function fillMissingFromSuggested() {
+    var u = ui();
+    if (!state.plan || !state.plan.suggested) return;
+    var cur = collectPlan();
+    var sug = state.plan.suggested;
+    var filled = 0;
+
+    ['workScope', 'weather', 'temperature', 'notes'].forEach(function (k) {
+      if (!String(cur[k] || '').trim() && String(sug[k] || '').trim()) {
+        cur[k] = sug[k];
+        filled++;
+      }
+    });
+    ['crews', 'hazards', 'permits', 'equipment'].forEach(function (k) {
+      if ((!cur[k] || !cur[k].length) && sug[k] && sug[k].length) {
+        cur[k] = sug[k].map(function (r) { return Object.assign({}, r); });
+        filled++;
+      }
+    });
+    if ((!cur.tbmHeadcount || Number(cur.tbmHeadcount) === 0) && cur.crews && cur.crews.length) {
+      cur.tbmHeadcount = cur.crews.reduce(function (sum, c) { return sum + (Number(c.headcount) || 0); }, 0);
+    }
+
+    state.plan.plan = cur;
+    state.plan.fillableFromSuggested = [];
+    state.dirty = true;
+    draw();
+    u.toast(filled > 0 ? '비어 있던 ' + filled + '개 구역을 자동 초안으로 채웠습니다. 확인 후 저장해 주세요.' : '채울 빈 항목이 없습니다.');
   }
 
   /* ══════════════════════ 마감보고서 ══════════════════════ */
@@ -1068,6 +1126,7 @@
     setDate: setDate,
     addRow: addRow,
     savePlan: savePlan,
+    fillMissingFromSuggested: fillMissingFromSuggested,
     runClosing: runClosing,
     refreshClosing: refreshClosing,
     preview: preview,

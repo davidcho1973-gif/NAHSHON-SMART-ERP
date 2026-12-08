@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationRoom;
 use App\Models\Company;
+use App\Models\DailyClosingReport;
 use App\Models\OpsIntakeBatch;
 use App\Models\OpsIntakeItem;
 use App\Models\OpsLaborReport;
@@ -14,6 +15,7 @@ use App\Services\Ops\DailyPlanService;
 use App\Services\Ops\NextDayPlanner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -264,5 +266,112 @@ class NextDayPlannerTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), 'api.open-meteo.com') && str_contains($r->url(), 'latitude=32.13'));
         $this->assertCount(1, collect(Http::recorded())->filter(fn ($p) => str_contains($p[0]->url(), 'census.gov')), '주소 검색은 한 번만 합니다.');
         $this->assertNull($this->site->fresh()->latitude, '출퇴근 지오펜스 칸은 건드리지 않습니다.');
+    }
+
+    public function test_assess_day_persists_in_database_cache_even_when_default_cache_is_file(): void
+    {
+        config(['cache.default' => 'file']);
+        $this->fakeSafetyAi();
+        $this->planItem('3층 주배관 입상 및 보온', '2026-12-08', ['crew_size' => 5, 'trade' => '배관']);
+
+        app(NextDayPlanner::class)->run();
+
+        // 스케줄러 컨테이너와 웹 컨테이너의 로컬 파일 캐시가 분리된 운영 환경을 재현한다.
+        Cache::store('file')->flush();
+
+        $plan = app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
+        $this->assertNotEmpty($plan['hazards'], 'CACHE_STORE=file 이어도 DB 캐시(cache 표)에서 위험요인을 읽어야 합니다.');
+        $this->assertSame('인양물 낙하', $plan['hazards'][0]['hazard']);
+        $this->assertSame('양중 작업 계획서', $plan['permits'][0]['type']);
+    }
+
+    public function test_previous_closing_report_tomorrow_work_generates_hazards_permits_and_weekend_crew_fallback(): void
+    {
+        $this->fakeSafetyAi();
+        // 금요일(12/05) 출역은 있으나 일요일(12/07) 출역은 없는 주말 시나리오.
+        OpsLaborReport::create([
+            'site_id' => $this->site->id,
+            'work_date' => '2026-12-05',
+            'company_label' => '대한설비',
+            'trade' => '배관',
+            'headcount' => 6,
+        ]);
+        // 일요일(12/07) 일일공정보고서에 월요일(12/08) 작업만 기재된 경우(대화방 plan 항목 없음).
+        DailyClosingReport::create([
+            'site_id' => $this->site->id,
+            'report_date' => '2026-12-07',
+            'status' => DailyClosingReport::DONE,
+            'work_tomorrow' => '3층 주배관 용접 및 크레인 RTU 양중 작업',
+        ]);
+
+        app(NextDayPlanner::class)->run();
+
+        $res = app(DailyPlanService::class)->get($this->site->id, '2026-12-08');
+        $plan = $res['plan'];
+
+        $this->assertStringContainsString('3층 주배관 용접', $plan['workScope']);
+        $this->assertCount(1, $plan['crews']);
+        $this->assertSame(6, $plan['crews'][0]['headcount']);
+        $this->assertStringContainsString('12/05', $plan['crews'][0]['source']);
+        $this->assertNotEmpty($plan['hazards']);
+        $this->assertNotEmpty($plan['permits']);
+        $this->assertSame('미발행', $plan['permits'][0]['status']);
+
+        $missingKeys = array_column($res['missing'], 'key');
+        $this->assertContains('crews_confirm', $missingKeys);
+        $this->assertContains('permits', $missingKeys);
+        $this->assertContains('tbmLeader', $missingKeys);
+    }
+
+    public function test_unquantified_plan_populates_zero_headcount_crews_and_morning_reminder_asks_for_missing_details(): void
+    {
+        $this->fakeSafetyAi();
+        $room = $this->room();
+        $this->planItem('3층 주배관 용접 작업', '2026-12-08', ['location' => '3층']);
+
+        Carbon::setTestNow(Carbon::parse('2026-12-08 07:45', 'America/New_York'));
+        $first = app(NextDayPlanner::class)->run();
+        $second = app(NextDayPlanner::class)->run();
+
+        $this->assertSame(1, $first['reminded']);
+        $this->assertSame(0, $second['reminded'], '같은 날 두 번 묻지 않습니다.');
+
+        $msg = CommunicationMessage::query()->where('payload->bot', NextDayPlanner::BOT_MARKER)->sole();
+        $this->assertSame('today_missing', $msg->payload['kind']);
+        $this->assertStringContainsString('공종별 투입 인원', $msg->body);
+        $this->assertStringContainsString('작업허가서(PTW)', $msg->body);
+
+        $plan = app(DailyPlanService::class)->suggest($this->site->id, '2026-12-08');
+        $this->assertCount(1, $plan['crews']);
+        $this->assertSame('배관', $plan['crews'][0]['trade']);
+        $this->assertSame(0, $plan['crews'][0]['headcount']);
+        $this->assertSame('계획(인원 확인 필요)', $plan['crews'][0]['source']);
+    }
+
+    public function test_saved_draft_reports_fillable_sections_without_overwriting_saved_fields(): void
+    {
+        $this->fakeSafetyAi();
+        $this->planItem('크레인 RTU 양중 4명', '2026-12-08', ['crew_size' => 4, 'trade' => '장비']);
+        app(NextDayPlanner::class)->run();
+
+        DailyClosingReport::create([
+            'site_id' => $this->site->id,
+            'report_date' => '2026-12-08',
+            'status' => DailyClosingReport::OPEN,
+            'plan_status' => DailyClosingReport::PLAN_DRAFT,
+            'plan' => [
+                'workScope' => '소장이 직접 입력한 작업 개요',
+                'crews' => [],
+                'hazards' => [],
+                'permits' => [],
+                'equipment' => [],
+            ],
+        ]);
+
+        $res = app(DailyPlanService::class)->get($this->site->id, '2026-12-08');
+        $this->assertSame('소장이 직접 입력한 작업 개요', $res['plan']['workScope']);
+        $this->assertContains('crews', $res['fillableFromSuggested']);
+        $this->assertContains('hazards', $res['fillableFromSuggested']);
+        $this->assertContains('permits', $res['fillableFromSuggested']);
     }
 }
