@@ -34,7 +34,7 @@ class MessengerRoomListTest extends TestCase
         ]);
         $admin = User::factory()->create([
             'employee_id' => $employee->id, 'email' => 'list@example.com',
-            'access_role' => 'admin', 'account_status' => 'active',
+            'access_role' => 'super_admin', 'access_scope' => 'all_sites', 'account_status' => 'active',
         ]);
 
         $service = app(CommunicationService::class);
