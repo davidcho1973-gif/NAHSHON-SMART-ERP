@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{{ \App\Support\Org::name() }} {{ __('메신저') }}</title>
+    <title>{{ \App\Support\Org::name() }} {{ __('워크') }}</title>
     @include('partials.field-app-theme')
     @include('partials.chat-app-meta')
     <link rel="stylesheet" href="{{ asset('css/chat-messenger.css') }}?v={{ hash_file('sha256', public_path('css/chat-messenger.css')) }}">
@@ -14,7 +14,7 @@
     @include('communication.partials.rail')
     <div class="app field-shell">
         <header class="field-header"><div class="top">
-            <div><div class="chat-eyebrow">{{ \App\Support\Org::shortName() }} · WORK TOGETHER</div><h1>{{ __('우리의 대화, 하나의 공간.') }}</h1><div class="who">{{ $employee?->name ?? $user->name }} · {{ \App\Support\Org::name() }}</div></div>
+            <div><div class="chat-eyebrow">{{ \App\Support\Org::shortName() }} · WORKSPACE</div><h1>{{ \App\Support\Org::shortName() }} {{ __('워크') }}</h1><div class="who">{{ $employee?->name ?? $user->name }} · {{ \App\Support\Org::name() }}</div></div>
             <div class="header-actions">@include('communication.partials.personal-menu', ['mobilePersonal' => true])<button type="button" id="push-bell" class="icon-btn" hidden aria-label="{{ __('알림 설정') }}">🔕</button><button type="button" class="chat-secondary" onclick="window.ChatInstall?.show()">{{ __('앱 설치') }}</button>@if($canManageRooms)<button type="button" id="btn-new-room" class="chat-primary">＋ {{ __('새 대화방') }}</button>@endif</div>
         </div></header>
         <main class="field-content">
@@ -22,12 +22,94 @@
             @if($errors->any())<div class="chat-error" role="alert">{{ $errors->first() }}</div>@endif
             @if(session('success') || session('error'))<div class="chat-card" role="status">{{ session('success') ?: session('error') }}</div>@endif
             <div class="chat-dashboard"><section>
-                <div class="shortcuts">
-                    <a class="shortcut" id="link-assistant" href="{{ $selectedSite ? route('communication.assistant.site', $selectedSite) : route('communication.assistant') }}">✦ {{ __('통합 물어보기') }}</a>
+                @php
+                    $attSum = $attendanceSummary['summary'] ?? ['total' => 0, 'clockIn' => 0, 'clockOut' => 0, 'uniqueWorkers' => 0];
+                    $attItems = $attendanceSummary['items'] ?? [];
+                    $attI18n = [
+                        'openLabel' => __('내역 조회 · 검색'),
+                        'closeLabel' => __('닫기'),
+                        'loading' => __('출퇴근 내역을 불러오는 중입니다.'),
+                        'error' => __('출퇴근 내역을 불러오지 못했습니다.'),
+                        'empty' => __('조건에 맞는 출퇴근 내역이 없습니다.'),
+                        'totalTpl' => __('총 :count건', ['count' => '__N__']),
+                    ];
+                @endphp
+                {{-- QR 출퇴근 내역 조회·검색 카드 (펀치 기능 없음 — 조회 전용) --}}
+                <section class="work-att-card" data-att-panel data-att-url="{{ route('communication.attendance-logs') }}" data-att-default-site="{{ $selectedSite?->id ?? '' }}" data-att-i18n="{{ json_encode($attI18n, JSON_UNESCAPED_UNICODE) }}">
+                    <div class="work-att-head">
+                        <div class="work-att-summary">
+                            <span class="work-att-dot" aria-hidden="true"></span>
+                            <div>
+                                <div class="work-att-title">{{ __('QR 출퇴근 내역') }}</div>
+                                <div class="work-att-stats">
+                                    <span>{{ __('출근') }} <strong data-att-stat="clockIn">{{ $attSum['clockIn'] }}</strong></span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{{ __('퇴근') }} <strong data-att-stat="clockOut">{{ $attSum['clockOut'] }}</strong></span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{{ __('인원') }} <strong data-att-stat="uniqueWorkers">{{ $attSum['uniqueWorkers'] }}</strong></span>
+                                </div>
+                            </div>
+                        </div>
+                        <button type="button" class="work-att-toggle" data-att-toggle aria-expanded="false" aria-controls="work-att-body">{{ __('내역 조회 · 검색') }}</button>
+                    </div>
+                    <div id="work-att-body" class="work-att-body" data-att-body hidden>
+                        <div class="work-att-filters">
+                            <input type="search" class="work-att-input" data-att-q placeholder="{{ __('이름 · 사번 · 현장 검색') }}" aria-label="{{ __('출퇴근 내역 검색') }}">
+                            <select class="work-att-select" data-att-range aria-label="{{ __('기간 선택') }}">
+                                <option value="today">{{ __('오늘') }}</option>
+                                <option value="7d">{{ __('최근 7일') }}</option>
+                                <option value="30d">{{ __('최근 30일') }}</option>
+                                <option value="date">{{ __('날짜 선택') }}</option>
+                            </select>
+                            <input type="date" class="work-att-date" data-att-date value="{{ $attendanceSummary['date'] ?? now()->toDateString() }}" hidden aria-label="{{ __('날짜 선택') }}">
+                            <select class="work-att-select" data-att-event aria-label="{{ __('구분 선택') }}">
+                                <option value="all">{{ __('전체') }}</option>
+                                <option value="clock_in">{{ __('출근') }}</option>
+                                <option value="clock_out">{{ __('퇴근') }}</option>
+                            </select>
+                            @if($siteOptions->count() > 1)
+                                <select class="work-att-select" data-att-site aria-label="{{ __('현장 선택') }}">
+                                    <option value="">{{ __('전체 현장') }}</option>
+                                    @foreach($siteOptions as $option)
+                                        <option value="{{ $option->id }}" @selected($selectedSite?->id === $option->id)>{{ $option->code }} · {{ $option->name }}</option>
+                                    @endforeach
+                                </select>
+                            @endif
+                        </div>
+                        <div class="work-att-meta" data-att-meta>{{ __('총 :count건', ['count' => $attSum['total']]) }}</div>
+                        <div class="work-att-list" data-att-list>
+                            @forelse($attItems as $item)
+                                <div class="work-att-row">
+                                    <span class="work-att-pill {{ $item['eventType'] === 'clock_in' ? 'in' : 'out' }}">{{ $item['eventLabel'] }}</span>
+                                    <div class="work-att-main">
+                                        <strong>{{ $item['employeeName'] }}@if($item['employeeNumber']) <small>#{{ $item['employeeNumber'] }}</small>@endif</strong>
+                                        <span>{{ implode(' · ', array_filter([$item['siteCode'] ?: $item['siteName'], $item['teamName'], $item['role'], $item['sourceLabel']])) }}</span>
+                                    </div>
+                                    <div class="work-att-time">
+                                        <strong>{{ $item['time'] }}@if($item['tz']) <small>{{ $item['tz'] }}</small>@endif</strong>
+                                        <span>{{ $item['date'] }}</span>
+                                    </div>
+                                </div>
+                            @empty
+                                <p class="work-att-empty">{{ __('조건에 맞는 출퇴근 내역이 없습니다.') }}</p>
+                            @endforelse
+                        </div>
+                    </div>
+                </section>
+
+                {{-- 통합 업무 바로가기 스트립 --}}
+                <div class="shortcuts work-quick-strip">
+                    <a class="shortcut work-shortcut-ai" id="link-assistant" href="{{ $selectedSite ? route('communication.assistant.site', $selectedSite) : route('communication.assistant') }}">✦ {{ __('통합 물어보기') }}</a>
+                    <a class="shortcut" href="{{ route('attendance-app.ops-room') }}">{{ __('일일보고 · 상황실') }}</a>
+                    <a class="shortcut" href="{{ route('expense-app.index') }}">{{ __('영수증') }}</a>
+                    @if($canRequestPurchase)<a class="shortcut" href="{{ route('attendance-app.purchase-requests') }}">{{ __('구매신청') }}</a>@endif
+                    @if($canViewMaterialReceipts)<a class="shortcut" href="{{ route('attendance-app.material-receipts') }}">{{ __('자재 입고') }}</a>@endif
+                    <a class="shortcut" href="{{ route('attendance-app.docs') }}">{{ __('문서함') }}</a>
                     <a class="shortcut" id="link-activity" href="{{ route('communication.activity') }}">{{ __('활동') }} @if($activityUnread > 0)<span class="count">{{ $activityUnread > 99 ? '99+' : $activityUnread }}</span>@endif</a>
                     <a class="shortcut" id="link-search" href="{{ route('communication.search', ['site_id'=>$selectedSite?->id]) }}">{{ __('메시지 · 파일 검색') }}</a>
                     <a class="shortcut" id="link-browse" href="{{ route('communication.browse', ['site_id'=>$selectedSite?->id]) }}">{{ __('방 찾기') }}</a>
                 </div>
+
                 @if($canManageRooms)
                     <div id="new-room" class="chat-card" hidden><h2>{{ __('새 대화방') }}</h2>
                         <form method="POST" action="{{ route('communication.room.store') }}" class="chat-form">@csrf
@@ -40,10 +122,25 @@
                         </form>
                     </div>
                 @endif
+
                 <div class="chat-section-title">{{ __('내 대화방') }} <small>{{ __(':count개', ['count' => $rooms->count()]) }}</small></div>
                 @if($selectedSite)
                     {{-- 현장으로 걸러 보는 중이면 반드시 보이게 — 말없이 거르면 방이 사라진 줄 안다. --}}
                     <div class="site-filter-chip" role="status">{{ __(':site 현장 대화방만 보는 중', ['site' => $selectedSite->name]) }} <a href="{{ route('communication.index') }}">{{ __('전체 보기') }}</a></div>
+                @endif
+                @if($siteOptions->isNotEmpty() && ($siteOptions->count() > 1 || $commonRoomCount > 0))
+                    <nav class="work-site-chips" aria-label="{{ __('현장 선택') }}">
+                        <a class="work-chip {{ $scope === 'all' ? 'active' : '' }}" href="{{ route('communication.index') }}">{{ __('전체') }} <span>{{ $allRoomCount }}</span></a>
+                        @foreach($siteOptions as $option)
+                            @php $siteCount = $siteRoomCounts[$option->id] ?? 0; @endphp
+                            @if($siteCount > 0 || $selectedSite?->id === $option->id)
+                                <a class="work-chip {{ $selectedSite?->id === $option->id ? 'active' : '' }}" href="{{ route('communication.index', ['site_id' => $option->id]) }}">{{ $option->code }} <span>{{ $siteCount }}</span></a>
+                            @endif
+                        @endforeach
+                        @if($commonRoomCount > 0 || $scope === 'common')
+                            <a class="work-chip {{ $scope === 'common' ? 'active' : '' }}" href="{{ route('communication.index', ['scope' => 'common']) }}">{{ __('회사 · 1:1') }} <span>{{ $commonRoomCount }}</span></a>
+                        @endif
+                    </nav>
                 @endif
                 <label class="room-filter"><input type="search" data-room-filter placeholder="{{ __('대화방 이름으로 찾기') }}" aria-label="{{ __('대화방 이름으로 찾기') }}"></label>
             <section class="rooms">

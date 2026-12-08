@@ -106,3 +106,46 @@
 .chat-messenger .photo-album-image:focus-visible{outline:3px solid #3548e8;outline-offset:2px}
 
 @media(max-width:820px){.chat-room-header-actions{flex-wrap:wrap;justify-content:flex-end}.chat-messenger .top{gap:8px}.chat-room-header-actions .peo{font-size:12px;white-space:nowrap}}
+
+/* Unified Option 2 workspace: read-only QR attendance log card, quick work strip, and explicit site chips. */
+.work-att-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 0 14px;box-shadow:0 2px 12px #19253b05}
+.work-att-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.work-att-summary{display:flex;align-items:center;gap:11px;min-width:0}
+.work-att-dot{width:9px;height:9px;border-radius:50%;background:#10b981;box-shadow:0 0 0 4px #ecfdf5;flex:none}
+.work-att-title{font-size:13.5px;font-weight:800;color:var(--ink);line-height:1.25}
+.work-att-stats{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.work-att-stats strong{color:var(--ink);font-weight:700}
+.work-att-toggle{border:1px solid #d7def0;background:#f7f9ff;color:#3d50d9;border-radius:999px;padding:7px 14px;font-size:12.5px;font-weight:700;min-height:36px;white-space:nowrap}
+.work-att-toggle:hover,.work-att-toggle[aria-expanded=true]{background:#eef1ff;border-color:#bfc8f6}
+.work-att-body{margin-top:13px;padding-top:13px;border-top:1px solid #eef1f7}
+.work-att-filters{display:grid;grid-template-columns:minmax(160px,1.5fr) repeat(3,minmax(0,auto));gap:8px;align-items:center}
+.work-att-input,.work-att-select,.work-att-date{min-width:0;min-height:38px;border:1px solid var(--line);border-radius:10px;background:#f8f9fc;color:var(--ink);padding:7px 11px;font-size:13px}
+.work-att-input:focus,.work-att-select:focus,.work-att-date:focus{background:#fff;border-color:#9eacf8;outline:none}
+.work-att-meta{margin:9px 0 6px;font-size:11.5px;color:#7a879e;font-variant-numeric:tabular-nums}
+.work-att-list{display:grid;gap:6px;max-height:320px;overflow:auto;padding-right:2px}
+.work-att-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;background:#f8f9fc;border:1px solid #eef1f7}
+.work-att-pill{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.work-att-pill.in{background:#e7f8ef;color:#0e7a4b}
+.work-att-pill.out{background:#eef1f6;color:#526078}
+.work-att-main{min-width:0;display:grid;gap:2px}
+.work-att-main strong{font-size:13px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work-att-main strong small{font-weight:500;color:#7a879e;margin-left:4px;font-size:11.5px}
+.work-att-main span{font-size:11.5px;color:#7a879e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work-att-time{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.work-att-time strong{display:block;font-size:13px;color:var(--ink)}
+.work-att-time strong small{font-weight:600;color:#8591a7;font-size:10px;margin-left:2px}
+.work-att-time span{display:block;font-size:11px;color:#8a94a8;margin-top:1px}
+.work-att-empty{margin:0;padding:18px 12px;text-align:center;font-size:12.5px;color:#8591a7;background:#f8f9fc;border-radius:10px}
+.work-quick-strip{margin:0 0 16px!important;flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.work-quick-strip::-webkit-scrollbar{display:none}
+.work-quick-strip .shortcut{white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.work-quick-strip .shortcut:hover{background:#f5f7ff;border-color:#cfd7f7;color:#3547cf}
+.work-quick-strip .work-shortcut-ai{background:#eef1ff;border-color:#d4dcff;color:#3948cc}
+.work-site-chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+.work-chip{display:inline-flex;align-items:center;gap:5px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#fff;color:#55637c;font-size:12px;font-weight:600}
+.work-chip span{font-size:11px;color:#8b96aa;font-variant-numeric:tabular-nums}
+.work-chip:hover{border-color:#cdd6f6;color:#3547cf}
+.work-chip.active{background:#19253b;border-color:#19253b;color:#fff}
+.work-chip.active span{color:#cbd5f5}
+@media(max-width:820px){.work-att-filters{grid-template-columns:1fr 1fr}.work-att-input{grid-column:1/-1}.work-att-card{padding:12px 14px}}
+
