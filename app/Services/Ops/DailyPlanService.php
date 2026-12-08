@@ -44,6 +44,7 @@ class DailyPlanService
 
         $suggested = $this->suggest($siteId, $date);
         $saved = $report?->plan ?: [];
+        $effective = $saved !== [] ? $saved : $suggested;
 
         return [
             'success' => true,
@@ -55,9 +56,11 @@ class DailyPlanService
             'submittedBy' => $report?->planBy?->name,
             // 사람이 손댄 것이 있으면 그것이 우선이고, 자동 수집분은 참고로 함께 내려간다.
             // 화면에서 "ERP 가 채운 칸" 을 표시해 주려면 둘이 따로 있어야 한다.
-            'plan' => $saved !== [] ? $saved : $suggested,
+            'plan' => $effective,
             'suggested' => $suggested,
             'isNew' => $saved === [],
+            'missing' => $this->missingFields($effective),
+            'fillableFromSuggested' => $this->fillableFromSuggested($saved, $suggested),
         ];
     }
 
@@ -111,15 +114,17 @@ class DailyPlanService
                 ])->values()->all();
         }
 
+        $datedPlanItems = OpsIntakeItem::query()
+            ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+            ->where('category', 'plan')
+            ->whereDate('occurred_on', $date)
+            ->where('status', '!=', 'dismissed')
+            ->orderBy('id')
+            ->get();
+
         // 아직 오늘 출역 보고가 없으면 <b>어제 저녁 «내일 할 일»</b> 의 계획 인원(crew_size)을 쓴다.
         if ($crews === []) {
-            $crews = OpsIntakeItem::query()
-                ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
-                ->where('category', 'plan')
-                ->whereDate('occurred_on', $date)
-                ->where('status', '!=', 'dismissed')
-                ->orderBy('id')
-                ->get()
+            $crews = $datedPlanItems
                 ->filter(fn (OpsIntakeItem $i): bool => (int) (($i->proposed ?? [])['crew_size'] ?? 0) > 0)
                 ->map(fn (OpsIntakeItem $i): array => [
                     'company' => (string) (($i->proposed ?? [])['company'] ?? ''),
@@ -131,21 +136,49 @@ class DailyPlanService
                 ])->values()->all();
         }
 
-        // 그것도 없는 이른 아침이면 어제 출역 인원을 그대로 제안한다.
-        // 대개 같은 팀이 같은 일을 이어서 하므로, 빈 표보다 훨씬 낫다.
+        // 그것도 없는 이른 아침(특히 일요일 다음 월요일)이면 어제, 어제 출역이 없으면 최근 3일 이내
+        // 마지막 작업일의 출역 인원을 제안한다.
         if ($crews === []) {
-            $crews = OpsLaborReport::query()
+            $recentLaborDate = OpsLaborReport::query()
                 ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
-                ->where('work_date', $yesterday)
-                ->with('company')
-                ->get()
-                ->map(fn (OpsLaborReport $r): array => [
-                    'company' => $r->label(),
-                    'trade' => (string) $r->trade,
-                    'headcount' => (int) $r->headcount,
-                    'location' => '',
-                    'work' => '',
-                    'source' => '어제 출역(확인 필요)',
+                ->whereDate('work_date', '<', $date)
+                ->whereDate('work_date', '>=', Carbon::parse($date)->subDays(3)->toDateString())
+                ->max('work_date');
+
+            if ($recentLaborDate) {
+                $recentDateStr = Carbon::parse((string) $recentLaborDate)->toDateString();
+                $sourceLabel = $recentDateStr === $yesterday
+                    ? '어제 출역(확인 필요)'
+                    : '최근 출역('.Carbon::parse($recentDateStr)->format('m/d').' · 확인 필요)';
+
+                $crews = OpsLaborReport::query()
+                    ->when($siteId, fn ($q) => $q->where('site_id', $siteId))
+                    ->whereDate('work_date', $recentDateStr)
+                    ->with('company')
+                    ->orderBy('id')
+                    ->get()
+                    ->map(fn (OpsLaborReport $r): array => [
+                        'company' => $r->label(),
+                        'trade' => (string) $r->trade,
+                        'headcount' => (int) $r->headcount,
+                        'location' => '',
+                        'work' => '',
+                        'source' => $sourceLabel,
+                    ])->values()->all();
+            }
+        }
+
+        // 최근 출역도 없지만 오늘자 계획(plan) 항목에 공종·작업 내용이 있다면 인원 0(확인 필요) 행으로라도
+        // 표를 채워 두고, 누락된 인원수는 추후 물어보거나 화면에서 확정하게 한다.
+        if ($crews === [] && $datedPlanItems->isNotEmpty()) {
+            $crews = $datedPlanItems
+                ->map(fn (OpsIntakeItem $i): array => [
+                    'company' => (string) (($i->proposed ?? [])['company'] ?? ''),
+                    'trade' => (string) (($i->proposed ?? [])['trade'] ?? $this->guessTrade((string) $i->summary)),
+                    'headcount' => 0,
+                    'location' => (string) (($i->proposed ?? [])['location'] ?? ''),
+                    'work' => (string) $i->summary,
+                    'source' => '계획(인원 확인 필요)',
                 ])->values()->all();
         }
 
@@ -419,5 +452,117 @@ class DailyPlanService
         $site = $siteId ? Site::find($siteId) : null;
 
         return ['id' => $siteId, 'name' => $site?->name, 'code' => $site?->code];
+    }
+
+    /**
+     * 현재 계획서에서 아직 채워지지 않았거나 확인이 필요한 항목을 추려 반환한다.
+     *
+     * @param  array<string, mixed>  $plan
+     * @return list<array{key: string, label: string, question: string}>
+     */
+    private function missingFields(array $plan): array
+    {
+        $missing = [];
+        $crews = (array) ($plan['crews'] ?? []);
+        $hazards = (array) ($plan['hazards'] ?? []);
+        $permits = (array) ($plan['permits'] ?? []);
+
+        if ($crews === []) {
+            $missing[] = [
+                'key' => 'crews',
+                'label' => '공종별 투입 인원',
+                'question' => '오늘 투입되는 공종별 인원(업체·공종·인원수)을 입력해 주세요.',
+            ];
+        } else {
+            $needsConfirm = collect($crews)->contains(fn ($c): bool => (int) ($c['headcount'] ?? 0) <= 0
+                || str_contains((string) ($c['source'] ?? ''), '확인 필요'));
+            if ($needsConfirm) {
+                $missing[] = [
+                    'key' => 'crews_confirm',
+                    'label' => '투입 인원 확인',
+                    'question' => '자동 제안된 공종별 투입 인원수가 오늘 실제 인원과 맞는지 확인해 주세요.',
+                ];
+            }
+        }
+
+        if (filled($plan['workScope'] ?? null) && $hazards === []) {
+            $missing[] = [
+                'key' => 'hazards',
+                'label' => '위험요인 및 대책',
+                'question' => '금일 작업의 주요 위험요인과 안전 대책을 확인·입력해 주세요.',
+            ];
+        }
+
+        $unissued = collect($permits)
+            ->filter(fn ($p): bool => ($p['status'] ?? '') === '미발행' || trim((string) ($p['no'] ?? '')) === '')
+            ->pluck('type')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+        if ($unissued !== []) {
+            $missing[] = [
+                'key' => 'permits',
+                'label' => '작업허가서(PTW) 발행',
+                'question' => '필요 작업허가서('.implode(', ', $unissued).')의 발행 번호를 확인·입력해 주세요.',
+            ];
+        }
+
+        if (! filled($plan['tbmLeader'] ?? null)) {
+            $missing[] = [
+                'key' => 'tbmLeader',
+                'label' => 'TBM 진행자',
+                'question' => '오늘 TBM 진행자 이름을 입력해 주세요.',
+            ];
+        }
+
+        return $missing;
+    }
+
+    /**
+     * 이미 임시저장된 계획서에서 비어 있지만, 이후 ERP/AI 가 새로 채울 수 있게 된 구역 목록.
+     *
+     * @param  array<string, mixed>  $saved
+     * @param  array<string, mixed>  $suggested
+     * @return list<string>
+     */
+    private function fillableFromSuggested(array $saved, array $suggested): array
+    {
+        if ($saved === []) {
+            return [];
+        }
+
+        $fillable = [];
+        foreach (['workScope', 'weather', 'temperature', 'notes'] as $textKey) {
+            if (! filled($saved[$textKey] ?? null) && filled($suggested[$textKey] ?? null)) {
+                $fillable[] = $textKey;
+            }
+        }
+        foreach (['crews', 'hazards', 'permits', 'equipment'] as $listKey) {
+            if (empty($saved[$listKey]) && ! empty($suggested[$listKey])) {
+                $fillable[] = $listKey;
+            }
+        }
+
+        return $fillable;
+    }
+
+    private function guessTrade(string $text): string
+    {
+        $map = [
+            '배관' => '/배관|슬리브|용접|수압|piping|pipe|plumb|weld/iu',
+            '전기' => '/전기|배선|결선|트레이|분전반|케이블|전선|electrical|wiring|tray|cable|panel/iu',
+            '덕트' => '/덕트|공조|후드|환기|duct|hvac|rtu|ahu/iu',
+            '소방' => '/소방|스프링클러|화재|fire|sprinkler/iu',
+            '보온' => '/보온|단열|insulat/iu',
+            '제어' => '/제어|자동제어|계장|bms|control/iu',
+        ];
+        foreach ($map as $trade => $pattern) {
+            if (preg_match($pattern, $text) === 1) {
+                return $trade;
+            }
+        }
+
+        return '';
     }
 }

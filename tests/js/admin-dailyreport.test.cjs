@@ -410,3 +410,81 @@ test('renderClosingCards deduplicates field work, renders weather/expenses/waiti
   assert.equal((cardsHtml.match(/<li>3층 주배관 75% 완료<\/li>/g) || []).length, 1);
   assert.equal((cardsHtml.match(/<li>3층 수압시험 준비<\/li>/g) || []).length, 1);
 });
+
+test('STEP 1 renders missing-items banner and fillMissingFromSuggested fills only blank sections without overwriting user text', async () => {
+  const h = createHarness((method) => {
+    if (method === 'api_getDailyPlan') {
+      return {
+        success: true,
+        date: '2026-12-08',
+        status: 'draft',
+        isNew: false,
+        plan: {
+          weather: '',
+          temperature: '',
+          tbmTime: '07:00',
+          tbmLeader: '',
+          tbmHeadcount: 0,
+          workScope: '소장이 직접 적은 작업 개요',
+          crews: [],
+          hazards: [],
+          permits: [],
+          equipment: [],
+          notes: '',
+        },
+        suggested: {
+          weather: '맑음',
+          temperature: '10~18°C',
+          tbmTime: '07:00',
+          tbmLeader: '',
+          tbmHeadcount: 5,
+          workScope: 'AI 기본 개요',
+          crews: [{ company: '대한설비', trade: '배관', headcount: 5, location: '3층', work: '주배관 용접' }],
+          hazards: [{ hazard: '화재 위험', control: '소화기 비치 및 화기감시자 배치' }],
+          permits: [{ no: '', type: '화기작업 허가서', title: '필요 — 아직 발행되지 않음(AI 판단)', status: '미발행' }],
+          equipment: [],
+          notes: '',
+        },
+        missing: [
+          { key: 'crews', label: '공종별 투입 인원', question: '오늘 투입되는 공종별 인원(업체·공종·인원수)을 입력해 주세요.' },
+          { key: 'hazards', label: '위험요인 및 대책', question: '금일 작업의 주요 위험요인과 안전 대책을 확인·입력해 주세요.' },
+        ],
+        fillableFromSuggested: ['weather', 'temperature', 'crews', 'hazards', 'permits'],
+      };
+    }
+    return { reports: [] };
+  });
+
+  h.app.render('2026-12-08');
+  await settle();
+
+  const before = h.getFullHtml();
+  assert.match(before, /확인·입력이 필요한 항목 \(2건\)/);
+  assert.match(before, /비어 있는 칸 자동 채우기/);
+
+  h.window.document.querySelectorAll = (sel) => {
+    if (sel === '[data-dr]') {
+      return [
+        { getAttribute: () => 'workScope', value: '소장이 직접 적은 작업 개요' },
+        { getAttribute: () => 'weather', value: '' },
+        { getAttribute: () => 'temperature', value: '' },
+        { getAttribute: () => 'tbmTime', value: '07:00' },
+        { getAttribute: () => 'tbmLeader', value: '' },
+        { getAttribute: () => 'tbmHeadcount', value: '0' },
+        { getAttribute: () => 'notes', value: '' },
+      ];
+    }
+    return [];
+  };
+
+  h.app.fillMissingFromSuggested();
+  await settle();
+
+  assert.equal(h.app._state.plan.plan.workScope, '소장이 직접 적은 작업 개요');
+  assert.equal(h.app._state.plan.plan.weather, '맑음');
+  assert.equal(h.app._state.plan.plan.crews.length, 1);
+  assert.equal(h.app._state.plan.plan.hazards[0].hazard, '화재 위험');
+  assert.equal(h.app._state.plan.plan.permits[0].type, '화기작업 허가서');
+  assert.equal(h.app._state.plan.plan.tbmHeadcount, 5);
+  assert.equal(h.app._state.plan.fillableFromSuggested.length, 0);
+});

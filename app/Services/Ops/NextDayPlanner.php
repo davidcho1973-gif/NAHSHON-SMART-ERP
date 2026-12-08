@@ -9,13 +9,16 @@ use App\Models\DailyTradeReport;
 use App\Models\OpsIntakeBatch;
 use App\Models\OpsIntakeItem;
 use App\Models\OpsLaborReport;
+use App\Models\SafetyPermit;
 use App\Models\SafetyWorkItem;
 use App\Models\Site;
 use App\Services\Push\ChatPushNotifier;
 use App\Services\Safety\SafetyWorkService;
+use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -139,35 +142,88 @@ class NextDayPlanner
                 ],
             ]);
             $made++;
+            $this->generateCardPlan($card, $site);
+        }
 
-            try {
-                $this->safety->generatePlan($card->toClientArray(), (string) $site->code, null);
-            } catch (Throwable $e) {
-                // AI 가 실패해도 카드는 남긴다 — 화면에서 [AI 계획 생성] 을 다시 누르면 된다.
-                report($e);
-                $payload = (array) $card->fresh()->plan_payload;
-                $payload['plan_error'] = 'AI 안전계획 초안을 만들지 못했습니다. 화면에서 다시 생성해 주세요.';
-                $card->forceFill(['plan_payload' => $payload])->save();
+        // 전날 일일공정보고서(DailyClosingReport)의 «내일 할 일» 만 있고 대화방 plan 항목이
+        // 없는 경우에도 위험 작업이 포함돼 있으면 AI 안전계획 초안 카드를 만든다.
+        foreach ($dates as $date) {
+            if ($made >= $budget) {
+                break;
             }
+            $prevDate = Carbon::parse($date)->subDay()->toDateString();
+            $prev = DailyClosingReport::query()
+                ->where('site_id', $site->id)
+                ->whereDate('report_date', $prevDate)
+                ->first();
+            if (! $prev) {
+                continue;
+            }
+            $prevLines = $this->tomorrowLinesFrom($prev);
+            if ($prevLines === []) {
+                continue;
+            }
+            $joined = implode("\n", $prevLines);
+            $hazards = self::hazardsIn($joined);
+            $code = self::CARD_PREFIX.'PREV-'.$prev->id;
+            if ($hazards === [] || SafetyWorkItem::query()->where('work_code', $code)->exists()) {
+                continue;
+            }
+            $card = SafetyWorkItem::create([
+                'work_code' => $code,
+                'company_id' => $site->company_id,
+                'site_id' => $site->id,
+                'work_date' => $date,
+                'title' => Str::limit($prevLines[0], 120, ''),
+                'work_text' => $joined,
+                'location' => '',
+                'crew' => 0,
+                'plan_status' => '미생성',
+                'plan_payload' => [
+                    'source' => 'prev_closing_report',
+                    'daily_closing_report_id' => $prev->id,
+                    'hazards' => $hazards,
+                    'ehs' => 'high',
+                    'trade' => '',
+                    'auto_note' => '전날 일일공정보고서 «익일 계획» 에서 위험 작업('.implode(', ', $hazards).')을 보고 AI 가 만든 초안입니다. 안전관리자 확인·승인 전에는 효력이 없습니다.',
+                ],
+            ]);
+            $made++;
+            $this->generateCardPlan($card, $site);
         }
 
         return $made;
+    }
+
+    private function generateCardPlan(SafetyWorkItem $card, Site $site): void
+    {
+        try {
+            $this->safety->generatePlan($card->toClientArray(), (string) $site->code, null);
+        } catch (Throwable $e) {
+            // AI 가 실패해도 카드는 남긴다 — 화면에서 [AI 계획 생성] 을 다시 누르면 된다.
+            report($e);
+            $payload = (array) $card->fresh()->plan_payload;
+            $payload['plan_error'] = 'AI 안전계획 초안을 만들지 못했습니다. 화면에서 다시 생성해 주세요.';
+            $card->forceFill(['plan_payload' => $payload])->save();
+        }
     }
 
     /**
      * 그날 작업 전체의 위험요인·대책·필요 허가 — 계획서 «위험요인 및 대책» 칸의 초안.
      *
      * 오너 지시(2026-12-06 21:27): 위험요인과 대책도 작업 내용을 보고 자동으로 작성한다. 위험 작업
-     * 카드가 없는 일반 작업(슬리브·배관 등)에도 위험은 있다. 그날의 계획·출역 내용을 한 번에 AI
-     * 안전 분석에 넘기고, 내용이 바뀌었을 때만 다시 묻는다(화면을 열 때 AI 를 부르지 않는다).
-     * 결과는 계획서의 «제안» 으로만 쓰인다 — 저장된 계획서는 덮어쓰지 않는다.
+     * 카드가 없는 일반 작업(슬리브·배관 등)에도 위험은 있다. 그날의 계획·출역·전날 일일보고의
+     * 익일 계획을 한 번에 AI 안전 분석에 넘기고, 내용이 바뀌었을 때만 다시 묻는다(화면을 열 때 AI 를
+     * 부르지 않는다). 결과는 스케줄러·웹 컨테이너가 공유하는 DB 캐시(cache 표)에 저장한다 —
+     * CACHE_STORE=file 환경에서는 파일 캐시가 컨테이너마다 분리되어 웹 화면이 읽지 못한다.
      *
      * @return array<string, mixed>|null
      */
     public function assessDay(Site $site, string $date, bool $refresh = true): ?array
     {
+        $store = $this->sharedCache();
         $key = self::dayKey($site->id, $date);
-        $cached = Cache::get($key);
+        $cached = $store->get($key);
         $text = $this->dayWorkText($site, $date);
         if ($text === '') {
             return null;
@@ -193,7 +249,7 @@ class NextDayPlanner
 
             return is_array($cached) ? $cached['plan'] : null;
         }
-        Cache::put($key, ['hash' => $hash, 'plan' => $plan, 'at' => now()->toIso8601String()], now()->addDays(3));
+        $store->put($key, ['hash' => $hash, 'plan' => $plan, 'at' => now()->toIso8601String()], now()->addDays(3));
 
         return $plan;
     }
@@ -203,20 +259,89 @@ class NextDayPlanner
         return "next-day-planner:jha:{$siteId}:{$date}";
     }
 
-    /** 그날 작업 내용 — 대화방 계획 항목, 그날 출역 보고의 작업 메모. */
+    /**
+     * 스케줄러 컨테이너와 웹 컨테이너가 같은 값을 읽도록 DB 캐시(cache 표)를 우선 사용한다.
+     * (CACHE_STORE=file 은 컨테이너마다 디스크가 달라 스케줄러가 쓴 초안을 웹이 못 읽는다.)
+     */
+    private function sharedCache(): CacheRepository
+    {
+        try {
+            if (Schema::hasTable((string) config('cache.stores.database.table', 'cache'))) {
+                return Cache::store('database');
+            }
+        } catch (Throwable) {
+        }
+
+        return Cache::store();
+    }
+
+    /** 그날 작업 내용 — 대화방 계획 항목, 그날 출역 메모, 전날 일일공정보고서 «익일 계획», 저장된 금일 작업 개요. */
     private function dayWorkText(Site $site, string $date): string
     {
+        $yesterday = Carbon::parse($date)->subDay()->toDateString();
+
         $lines = OpsIntakeItem::query()->where('site_id', $site->id)->where('category', 'plan')
             ->whereDate('occurred_on', $date)->where('status', '!=', 'dismissed')->orderBy('id')->pluck('summary')
-            ->merge(OpsLaborReport::query()->where('site_id', $site->id)->whereDate('work_date', $date)->pluck('note'))
-            ->map(fn ($l) => trim((string) $l))->filter()->unique()->values();
+            ->merge(OpsLaborReport::query()->where('site_id', $site->id)->whereDate('work_date', $date)->pluck('note'));
 
-        return $lines->map(fn ($l) => '- '.$l)->implode("\n");
+        $prev = DailyClosingReport::query()
+            ->where('site_id', $site->id)
+            ->whereDate('report_date', $yesterday)
+            ->first();
+        if ($prev) {
+            $lines = $lines->merge($this->tomorrowLinesFrom($prev));
+        }
+
+        $todayReport = DailyClosingReport::query()
+            ->where('site_id', $site->id)
+            ->whereDate('report_date', $date)
+            ->first();
+        $savedScope = trim((string) (($todayReport?->plan ?? [])['workScope'] ?? ''));
+        if ($savedScope !== '') {
+            $lines = $lines->merge(preg_split('/\R+/u', $savedScope) ?: []);
+        }
+
+        $clean = $lines
+            ->map(fn ($l): string => trim(ltrim((string) $l, "·•- \t")))
+            ->filter()
+            ->unique()
+            ->values();
+
+        return $clean->map(fn (string $l): string => '- '.$l)->implode("\n");
     }
 
     /**
-     * 저녁 6시: 오늘 일했는데 «내일 할 일» 이 없다. 아침 7시 30분: 오늘 작업 보고가 없다.
-     * 현장 작업방에 한 번 묻고(방 사람들 폰이 울린다), 같은 날 같은 종류는 다시 묻지 않는다.
+     * 전날 일일공정보고서(DailyClosingReport)에서 익일 작업 계획 문장을 모두 뽑는다.
+     *
+     * @return list<string>
+     */
+    private function tomorrowLinesFrom(DailyClosingReport $report): array
+    {
+        $out = [];
+        if (filled($report->work_tomorrow)) {
+            foreach (preg_split('/\R+/u', (string) $report->work_tomorrow) ?: [] as $line) {
+                $t = trim(ltrim($line, "·•- \t"));
+                if ($t !== '') {
+                    $out[] = $t;
+                }
+            }
+        }
+        foreach ((array) (($report->narrative ?? [])['tomorrow'] ?? []) as $line) {
+            if (is_string($line)) {
+                $t = trim(ltrim($line, "·•- \t"));
+                if ($t !== '') {
+                    $out[] = $t;
+                }
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * 저녁 6시: 오늘 일했는데 «내일 할 일» 이 없다.
+     * 아침 7시 30분: 오늘 보고가 없으면 전체 보고를 묻고, 작업 계획은 있으나 투입 인원·작업허가서 등
+     * 누락 항목이 남아 있으면 빠진 항목만 콕 집어 현장 방에 한 번 묻는다.
      */
     public function remind(Site $site, Carbon $local): bool
     {
@@ -230,10 +355,28 @@ class NextDayPlanner
             $body = "{$site->code} · 팀별로 «내일 할 일» 을 올려 주세요 — 작업 내용·위치·인원·장비(크레인·리프트 등).\n"
                 .'올려 주시면 AI 가 내일 계획서와 위험 작업 안전계획 초안을 미리 만들어 둡니다.';
         } elseif ($minutes >= 7 * 60 + 30 && $minutes < 10 * 60) {
-            $kind = 'today';
-            $missing = ! $this->hasPlanFor($site, $today, null) && ! $this->reportedOn($site, $today);
-            $title = '🦺 오늘 작업 보고(TBM·출역)가 아직 없습니다';
-            $body = "{$site->code} · 팀별로 오늘 작업·인원·TBM 결과를 올려 주세요. TBM 보고 마감은 8시입니다.";
+            $yesterday = $local->copy()->subDay()->toDateString();
+            $hasPlan = $this->hasPlanFor($site, $today, $yesterday);
+            $reported = $this->reportedOn($site, $today);
+
+            if (! $hasPlan && ! $reported) {
+                $kind = 'today';
+                $missing = true;
+                $title = '🦺 오늘 작업 보고(TBM·출역)가 아직 없습니다';
+                $body = "{$site->code} · 팀별로 오늘 작업·인원·TBM 결과를 올려 주세요. TBM 보고 마감은 8시입니다.";
+            } elseif ($hasPlan) {
+                $gaps = $this->missingPlanDetails($site, $today);
+                if ($gaps === []) {
+                    return false;
+                }
+                $kind = 'today_missing';
+                $missing = true;
+                $title = '📋 오늘 작업계획서 누락 항목 확인 요청';
+                $body = "{$site->code} · 오늘 작업 내용은 접수되었으나 아래 항목이 비어 있습니다. 답글로 알려 주시거나 계획서에서 확정해 주세요:\n"
+                    .implode("\n", array_map(fn (string $g): string => '· '.$g, $gaps));
+            } else {
+                return false;
+            }
         } else {
             return false;
         }
@@ -242,7 +385,7 @@ class NextDayPlanner
             return false;
         }
         $room = $this->workRoom($site);
-        if (! $room || ! Cache::add("next-day-planner:{$kind}:{$site->id}:{$today}", true, now()->addDay())) {
+        if (! $room || ! $this->sharedCache()->add("next-day-planner:{$kind}:{$site->id}:{$today}", true, now()->addDay())) {
             return false;
         }
 
@@ -268,6 +411,72 @@ class NextDayPlanner
         return true;
     }
 
+    /**
+     * 오늘 작업 계획은 있으나 아직 확정·입력되지 않은 핵심 항목(투입 인원 · 미발행 작업허가서)을 찾는다.
+     *
+     * @return list<string>
+     */
+    public function missingPlanDetails(Site $site, string $date): array
+    {
+        $report = DailyClosingReport::query()
+            ->where('site_id', $site->id)
+            ->whereDate('report_date', $date)
+            ->first();
+        if ($report && $report->plan_status === DailyClosingReport::PLAN_SUBMITTED) {
+            return [];
+        }
+
+        $gaps = [];
+
+        $hasCrews = OpsLaborReport::query()->where('site_id', $site->id)->whereDate('work_date', $date)->exists()
+            || SafetyWorkItem::query()->where('site_id', $site->id)->whereDate('work_date', $date)
+                ->where('work_code', 'not like', self::CARD_PREFIX.'%')->where('crew', '>', 0)->exists()
+            || OpsIntakeItem::query()->where('site_id', $site->id)->where('category', 'plan')
+                ->whereDate('occurred_on', $date)->where('status', '!=', 'dismissed')->get()
+                ->contains(fn (OpsIntakeItem $i): bool => (int) (($i->proposed ?? [])['crew_size'] ?? 0) > 0)
+            || collect(($report?->plan ?? [])['crews'] ?? [])->contains(fn ($c): bool => (int) ($c['headcount'] ?? 0) > 0);
+
+        if (! $hasCrews) {
+            $gaps[] = '공종별 투입 인원(업체·공종·인원수)이 아직 입력되지 않았습니다.';
+        }
+
+        // AI 가 필요하다고 판단한 작업허가서 중 아직 발행되지 않은 것
+        $needPermits = [];
+        $day = $this->assessDay($site, $date, false);
+        foreach ((array) ($day['permits'] ?? []) as $p) {
+            if (is_string($p) && trim($p) !== '') {
+                $needPermits[] = trim($p);
+            }
+        }
+        SafetyWorkItem::query()->where('site_id', $site->id)->whereDate('work_date', $date)->get()
+            ->each(function (SafetyWorkItem $c) use (&$needPermits): void {
+                foreach ((array) (($c->plan_payload ?? [])['plan']['permits'] ?? []) as $p) {
+                    if (is_string($p) && trim($p) !== '') {
+                        $needPermits[] = trim($p);
+                    }
+                }
+            });
+
+        $needPermits = array_values(array_unique($needPermits));
+        if ($needPermits !== []) {
+            $issued = SafetyPermit::query()
+                ->where('site_id', $site->id)
+                ->whereDate('valid_from', '<=', $date)
+                ->where(fn ($q) => $q->whereNull('valid_to')->orWhereDate('valid_to', '>=', $date))
+                ->whereNotIn('status', ['취소', '만료'])
+                ->get(['type', 'title']);
+            $unissued = array_values(array_filter($needPermits, fn (string $name): bool => ! $issued->contains(
+                fn (SafetyPermit $p): bool => mb_stripos($p->type.' '.$p->title, $name) !== false
+                    || ($p->type !== '' && mb_stripos($name, (string) $p->type) !== false)
+            )));
+            if ($unissued !== []) {
+                $gaps[] = '작업허가서(PTW) 발행 확인 필요: '.implode(', ', $unissued);
+            }
+        }
+
+        return $gaps;
+    }
+
     /** 그날 이 현장에 일이 있었나 — 대화 보고·출역·공종 보고·작업카드 중 하나라도. 휴무일엔 묻지 않는다. */
     private function workedOn(Site $site, string $date): bool
     {
@@ -290,9 +499,11 @@ class NextDayPlanner
             ->whereDate('occurred_on', $date)->where('status', '!=', 'dismissed')->exists()) {
             return true;
         }
-        if ($closingDate !== null && DailyClosingReport::query()->where('site_id', $site->id)
-            ->whereDate('report_date', $closingDate)->whereNotNull('work_tomorrow')->where('work_tomorrow', '!=', '')->exists()) {
-            return true;
+        if ($closingDate !== null) {
+            $prev = DailyClosingReport::query()->where('site_id', $site->id)->whereDate('report_date', $closingDate)->first();
+            if ($prev && $this->tomorrowLinesFrom($prev) !== []) {
+                return true;
+            }
         }
 
         return SafetyWorkItem::query()->where('site_id', $site->id)->whereDate('work_date', $date)->exists();
