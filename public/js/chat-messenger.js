@@ -121,4 +121,160 @@
     window.addEventListener('pagehide', function () { leaving = true; stop(); });
     window.addEventListener('pageshow', function () { leaving = false; });
     document.addEventListener('visibilitychange', function () { if (document.hidden) stop(); });
+
+    // Read-only QR attendance log lookup & search panel on the unified workspace screen.
+    document.querySelectorAll('[data-att-panel]').forEach(function (panel) {
+        var url = panel.dataset.attUrl;
+        var toggle = panel.querySelector('[data-att-toggle]');
+        var body = panel.querySelector('[data-att-body]');
+        var qInput = panel.querySelector('[data-att-q]');
+        var rangeSelect = panel.querySelector('[data-att-range]');
+        var dateInput = panel.querySelector('[data-att-date]');
+        var eventSelect = panel.querySelector('[data-att-event]');
+        var siteSelect = panel.querySelector('[data-att-site]');
+        var listEl = panel.querySelector('[data-att-list]');
+        var metaEl = panel.querySelector('[data-att-meta]');
+        if (!url || !toggle || !body || !listEl) return;
+
+        var i18n = {};
+        try { i18n = JSON.parse(panel.dataset.attI18n || '{}'); } catch (_) {}
+        var timer = null;
+        var seq = 0;
+        var loadedOnce = false;
+
+        function setStat(key, val) {
+            var el = panel.querySelector('[data-att-stat="' + key + '"]');
+            if (el) el.textContent = String(val ?? 0);
+        }
+
+        function setMessage(text) {
+            listEl.replaceChildren();
+            var p = document.createElement('p');
+            p.className = 'work-att-empty';
+            p.textContent = text;
+            listEl.appendChild(p);
+        }
+
+        function renderItems(items) {
+            listEl.replaceChildren();
+            if (!items || !items.length) {
+                setMessage(i18n.empty || '');
+                return;
+            }
+            var frag = document.createDocumentFragment();
+            items.forEach(function (item) {
+                var row = document.createElement('div');
+                row.className = 'work-att-row';
+
+                var pill = document.createElement('span');
+                pill.className = 'work-att-pill ' + (item.eventType === 'clock_in' ? 'in' : 'out');
+                pill.textContent = item.eventLabel || '';
+                row.appendChild(pill);
+
+                var main = document.createElement('div');
+                main.className = 'work-att-main';
+                var nameEl = document.createElement('strong');
+                nameEl.textContent = item.employeeName || '';
+                if (item.employeeNumber) {
+                    var numEl = document.createElement('small');
+                    numEl.textContent = '#' + item.employeeNumber;
+                    nameEl.appendChild(document.createTextNode(' '));
+                    nameEl.appendChild(numEl);
+                }
+                var subEl = document.createElement('span');
+                subEl.textContent = [item.siteCode || item.siteName, item.teamName, item.role, item.sourceLabel]
+                    .filter(Boolean).join(' · ');
+                main.appendChild(nameEl);
+                main.appendChild(subEl);
+                row.appendChild(main);
+
+                var timeBox = document.createElement('div');
+                timeBox.className = 'work-att-time';
+                var clockEl = document.createElement('strong');
+                clockEl.textContent = item.time || '--:--';
+                if (item.tz) {
+                    var tzEl = document.createElement('small');
+                    tzEl.textContent = item.tz;
+                    clockEl.appendChild(document.createTextNode(' '));
+                    clockEl.appendChild(tzEl);
+                }
+                var dateEl = document.createElement('span');
+                dateEl.textContent = item.date || '';
+                timeBox.appendChild(clockEl);
+                timeBox.appendChild(dateEl);
+                row.appendChild(timeBox);
+
+                frag.appendChild(row);
+            });
+            listEl.appendChild(frag);
+        }
+
+        function fetchLogs() {
+            var current = ++seq;
+            var params = new URLSearchParams();
+            var q = qInput ? qInput.value.trim() : '';
+            var range = rangeSelect ? rangeSelect.value : 'today';
+            var date = dateInput ? dateInput.value : '';
+            var eventType = eventSelect ? eventSelect.value : 'all';
+            var siteId = siteSelect ? siteSelect.value : (panel.dataset.attDefaultSite || '');
+            if (q) params.set('q', q);
+            if (range) params.set('range', range);
+            if (range === 'date' && date) params.set('date', date);
+            if (eventType && eventType !== 'all') params.set('event_type', eventType);
+            if (siteId) params.set('site_id', siteId);
+
+            if (metaEl && i18n.loading) metaEl.textContent = i18n.loading;
+            fetch(url + '?' + params.toString(), {
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin',
+            }).then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+            }).then(function (data) {
+                if (current !== seq) return;
+                loadedOnce = true;
+                var sum = data.summary || {};
+                setStat('clockIn', sum.clockIn || 0);
+                setStat('clockOut', sum.clockOut || 0);
+                setStat('uniqueWorkers', sum.uniqueWorkers || 0);
+                if (metaEl) {
+                    metaEl.textContent = (i18n.totalTpl || '__N__').replace('__N__', String(sum.total || 0));
+                }
+                renderItems(data.items || []);
+            }).catch(function () {
+                if (current !== seq) return;
+                if (metaEl && i18n.error) metaEl.textContent = i18n.error;
+                setMessage(i18n.error || '');
+            });
+        }
+
+        function syncDateVisibility() {
+            if (!dateInput || !rangeSelect) return;
+            dateInput.hidden = rangeSelect.value !== 'date';
+        }
+
+        toggle.addEventListener('click', function () {
+            var opening = body.hidden;
+            body.hidden = !opening;
+            toggle.setAttribute('aria-expanded', opening ? 'true' : 'false');
+            toggle.textContent = opening ? (i18n.closeLabel || toggle.textContent) : (i18n.openLabel || toggle.textContent);
+            if (opening) {
+                if (!loadedOnce) fetchLogs();
+                qInput?.focus();
+            }
+        });
+
+        qInput?.addEventListener('input', function () {
+            clearTimeout(timer);
+            timer = setTimeout(fetchLogs, 220);
+        });
+        rangeSelect?.addEventListener('change', function () {
+            syncDateVisibility();
+            fetchLogs();
+        });
+        dateInput?.addEventListener('change', fetchLogs);
+        eventSelect?.addEventListener('change', fetchLogs);
+        siteSelect?.addEventListener('change', fetchLogs);
+        syncDateVisibility();
+    });
 })();

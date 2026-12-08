@@ -612,6 +612,9 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/attendance-app/sites/{site}', SiteWorkspaceController::class)->name('site-workspaces.show');
         Route::get('/attendance-app/sites/{site}/ai', ChatPersonalAssistantController::class)->name('communication.assistant.site');
         Route::get('/attendance-app/messages', [CommunicationController::class, 'index'])->name('communication.index');
+        Route::get('/attendance-app/messages/attendance-logs', [CommunicationController::class, 'attendanceLogs'])
+            ->middleware('throttle:60,1,chat-attendance-logs')
+            ->name('communication.attendance-logs');
         // Company receipt inboxes use only explicitly mapped shared folders and public site rooms.
         // Numeric throttles otherwise share the same user key with foreground chat polling.
         Route::get('/attendance-app/messages/receipt-inboxes', [\App\Http\Controllers\ReceiptInboxController::class, 'index'])->name('receipt-inboxes.index');

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AttendanceLog;
 use App\Models\ChatDriveDestination;
 use App\Models\CommunicationMessage;
 use App\Models\CommunicationMessageFile;
@@ -10,14 +11,22 @@ use App\Models\CommunicationNotification;
 use App\Models\CommunicationRoom;
 use App\Models\CommunicationRoomMember;
 use App\Models\Employee;
+use App\Models\Site;
+use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\CommunicationService;
 use App\Services\Communication\MessageSearch;
 use App\Services\Communication\RoomStreamService;
 use App\Services\Procurement\PurchaseRequestService;
+use App\Support\AccessPolicy;
+use App\Support\JobAccess;
+use App\Support\MaterialReceiptAccess;
+use App\Support\OperationalAccess;
 use App\Support\PurchaseAccess;
+use App\Support\SiteClock;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -42,18 +51,33 @@ class CommunicationController extends Controller
         $user = $request->user();
         $selectedSite = $request->integer('site_id')
             ? $this->communicationService->sitesForUser($user)->findOrFail($request->integer('site_id')) : null;
-        $rooms = $this->communicationService->roomsForUser($user);
-        if ($selectedSite) {
-            $rooms = $rooms->where('site_id', $selectedSite->id)->values();
-        }
+        $allRooms = $this->communicationService->roomsForUser($user);
+        $scope = $selectedSite
+            ? 'site'
+            : ($request->query('scope') === 'common' ? 'common' : 'all');
+
+        $rooms = match ($scope) {
+            'site' => $allRooms->where('site_id', $selectedSite->id)->values(),
+            'common' => $allRooms->whereNull('site_id')->values(),
+            default => $allRooms,
+        };
 
         $roomLabels = [];
         foreach ($rooms as $room) {
             $roomLabels[$room->id] = $this->roomLabel($room, $user);
         }
 
+        $siteOptions = $this->communicationService->sitesForUser($user)
+            ->where('status', 'active')
+            ->orderBy('code')
+            ->get(['id', 'code', 'name']);
+
         return view('communication.index', [
             'selectedSite' => $selectedSite,
+            'scope' => $scope,
+            'allRoomCount' => $allRooms->count(),
+            'commonRoomCount' => $allRooms->whereNull('site_id')->count(),
+            'siteRoomCounts' => $allRooms->whereNotNull('site_id')->groupBy('site_id')->map->count()->all(),
             'user' => $user,
             'employee' => $user->employee,
             'rooms' => $rooms,
@@ -69,8 +93,38 @@ class CommunicationController extends Controller
             'peopleSearch' => (string) $request->query('people', ''),
             // 방을 만들 수 있는 사람에게만 [+] 를 보여준다 — 눌러도 막히는 버튼은 안 만든다.
             'canManageRooms' => app(CommunicationAdminService::class)->canManage($user),
-            'siteOptions' => $this->communicationService->sitesForUser($user)->where('status', 'active')->orderBy('code')->get(['id', 'code', 'name']),
+            'canRequestPurchase' => PurchaseAccess::canRequest($user),
+            'canViewMaterialReceipts' => MaterialReceiptAccess::canView($user),
+            'siteOptions' => $siteOptions,
+            'attendanceSummary' => $this->buildAttendanceLogPayload($user, $selectedSite, 'today', null, '', 'all', 5),
         ]);
+    }
+
+    /** Read-only QR attendance log lookup & search scoped to the current user's authority boundary. */
+    public function attendanceLogs(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'q' => ['nullable', 'string', 'max:80'],
+            'range' => ['nullable', 'string', 'in:today,7d,30d,date'],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'site_id' => ['nullable', 'integer', 'min:1'],
+            'event_type' => ['nullable', 'string', 'in:all,clock_in,clock_out'],
+        ]);
+
+        $site = ! empty($data['site_id'])
+            ? $this->communicationService->sitesForUser($user)->findOrFail((int) $data['site_id'])
+            : null;
+
+        return response()->json($this->buildAttendanceLogPayload(
+            user: $user,
+            selectedSite: $site,
+            range: (string) ($data['range'] ?? 'today'),
+            date: isset($data['date']) ? (string) $data['date'] : null,
+            search: trim((string) ($data['q'] ?? '')),
+            eventType: (string) ($data['event_type'] ?? 'all'),
+            limit: 50,
+        ))->header('Cache-Control', 'no-store, private');
     }
 
     /** Open (creating if needed) the 1:1 DM room with another employee. */
@@ -286,10 +340,10 @@ class CommunicationController extends Controller
         // 대화 목록은 여기서 싣지 않는다 — 화면은 처음부터 stream 한 통로로만 그린다
         // (서버 렌더와 실시간 렌더를 두 벌 두면 언젠가 둘이 달라진다).
         $room->load(['site', 'team']);
+        // 옆 목록은 시작 화면 목록과 같은 한 벌이다. 예전엔 들어온 방의 현장으로 몰래 걸러,
+        // 방 하나 들어갔다 나오면 회사 공통방·다른 현장 방이 "사라진" 것처럼 보였다.
+        // 현장 거르기는 사람이 고른 경우(시작 화면 ?site_id=)에만 한다.
         $rooms = $this->communicationService->roomsForUser($user);
-        if ($room->site_id) {
-            $rooms = $rooms->where('site_id', $room->site_id)->values();
-        }
         $roomLabels = $rooms->mapWithKeys(fn (CommunicationRoom $item): array => [$item->id => $this->roomLabel($item, $user)])->all();
 
         return view('communication.show', [
@@ -686,5 +740,189 @@ class CommunicationController extends Controller
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "sandbox; default-src 'none'",
         ], $inline ? 'inline' : 'attachment');
+    }
+
+    private function scopedAttendanceQuery(User $user, ?Site $selectedSite): Builder
+    {
+        $query = AttendanceLog::query()
+            ->where('status', '!=', 'rejected')
+            ->whereIn('event_type', ['clock_in', 'clock_out']);
+
+        AccessPolicy::applyCompanyLock($query, $user);
+
+        if ($selectedSite) {
+            $query->where('site_id', $selectedSite->id);
+        }
+
+        if (OperationalAccess::hasUnrestrictedSites($user)) {
+            return $query;
+        }
+
+        if (JobAccess::managed($user) && $user->access_role !== 'super_admin') {
+            if (! JobAccess::can($user, 'attendance')) {
+                return $query->where('employee_id', (int) ($user->employee_id ?: 0));
+            }
+
+            $siteIds = OperationalAccess::siteIds($user);
+
+            return $siteIds === [] ? $query->whereRaw('1 = 0') : $query->whereIn('site_id', $siteIds);
+        }
+
+        if ($user->access_scope === 'self') {
+            return $query->where('employee_id', (int) ($user->employee_id ?: 0));
+        }
+
+        if ($user->access_scope === 'team') {
+            $teamId = (int) ($user->allowed_team_id ?: $user->employee?->team_id ?: 0);
+            $siteIds = OperationalAccess::siteIds($user);
+
+            return $teamId > 0 && $siteIds !== []
+                ? $query->where('team_id', $teamId)->whereIn('site_id', $siteIds)
+                : $query->whereRaw('1 = 0');
+        }
+
+        $siteIds = OperationalAccess::siteIds($user);
+        if ($siteIds === []) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $query->whereIn('site_id', $siteIds);
+
+        if ($user->access_scope === 'company') {
+            $companyId = (int) ($user->allowed_company_id ?: $user->employee?->company_id ?: 0);
+            if ($companyId > 0) {
+                $query->where('company_id', $companyId);
+            }
+        }
+
+        return $query;
+    }
+
+    /**
+     * @return array{
+     *     date: string,
+     *     range: string,
+     *     summary: array{total: int, clockIn: int, clockOut: int, uniqueWorkers: int},
+     *     items: array<int, array<string, mixed>>
+     * }
+     */
+    private function buildAttendanceLogPayload(
+        User $user,
+        ?Site $selectedSite,
+        string $range,
+        ?string $date,
+        string $search,
+        string $eventType,
+        int $limit,
+    ): array {
+        $tz = SiteClock::zone($selectedSite ?? $user->employee?->site);
+        $today = Carbon::now($tz)->toDateString();
+        $activeDate = ($range === 'date' && $date) ? $date : $today;
+
+        $query = $this->scopedAttendanceQuery($user, $selectedSite);
+
+        match ($range) {
+            'date' => $query->whereDate('attendance_date', $activeDate),
+            '7d' => $query
+                ->whereDate('attendance_date', '>=', Carbon::now($tz)->subDays(6)->toDateString())
+                ->whereDate('attendance_date', '<=', $today),
+            '30d' => $query
+                ->whereDate('attendance_date', '>=', Carbon::now($tz)->subDays(29)->toDateString())
+                ->whereDate('attendance_date', '<=', $today),
+            default => $query->whereDate('attendance_date', $today),
+        };
+
+        if (in_array($eventType, ['clock_in', 'clock_out'], true)) {
+            $query->where('event_type', $eventType);
+        }
+
+        if ($search !== '') {
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search);
+            $pattern = '%'.$escaped.'%';
+            $operator = DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+
+            $query->where(function (Builder $q) use ($pattern, $operator): void {
+                $q->where('notes', $operator, $pattern)
+                    ->orWhereHas('employee', function (Builder $emp) use ($pattern, $operator): void {
+                        $emp->where('name', $operator, $pattern)
+                            ->orWhere('first_name', $operator, $pattern)
+                            ->orWhere('last_name', $operator, $pattern)
+                            ->orWhere('employee_number', $operator, $pattern)
+                            ->orWhere('role', $operator, $pattern);
+                    })
+                    ->orWhereHas('site', function (Builder $site) use ($pattern, $operator): void {
+                        $site->where('code', $operator, $pattern)
+                            ->orWhere('name', $operator, $pattern);
+                    })
+                    ->orWhereHas('team', function (Builder $team) use ($pattern, $operator): void {
+                        $team->where('name', $operator, $pattern);
+                    });
+            });
+        }
+
+        $stats = (clone $query)
+            ->selectRaw("COUNT(*) AS total, SUM(CASE WHEN event_type = 'clock_in' THEN 1 ELSE 0 END) AS clock_in, SUM(CASE WHEN event_type = 'clock_out' THEN 1 ELSE 0 END) AS clock_out, COUNT(DISTINCT employee_id) AS unique_workers")
+            ->first();
+
+        $rows = $query
+            ->with([
+                'employee:id,name,first_name,last_name,employee_number,role,position',
+                'site:id,code,name,timezone',
+                'team:id,name',
+            ])
+            ->orderByDesc('event_at')
+            ->orderByDesc('id')
+            ->limit($limit)
+            ->get();
+
+        $items = $rows->map(function (AttendanceLog $log): array {
+            $emp = $log->employee;
+            $empName = $emp?->name
+                ?: trim(($emp?->first_name ?? '').' '.($emp?->last_name ?? ''))
+                ?: ('#'.$log->employee_id);
+            $eventAt = $log->event_at ? Carbon::parse($log->event_at) : null;
+
+            return [
+                'id' => (int) $log->id,
+                'date' => $log->attendance_date?->toDateString() ?? ($eventAt ? SiteClock::show($log->site, $eventAt, 'Y-m-d') : ''),
+                'time' => SiteClock::show($log->site, $eventAt, 'H:i') ?? '--:--',
+                'tz' => $eventAt ? SiteClock::label($log->site, $eventAt) : '',
+                'eventType' => (string) $log->event_type,
+                'eventLabel' => $log->event_type === 'clock_in' ? __('출근') : __('퇴근'),
+                'employeeName' => $empName,
+                'employeeNumber' => (string) ($emp?->employee_number ?? ''),
+                'role' => (string) ($emp?->role ?? ''),
+                'siteCode' => (string) ($log->site?->code ?? ''),
+                'siteName' => (string) ($log->site?->name ?? ''),
+                'teamName' => (string) ($log->team?->name ?? ''),
+                'source' => (string) ($log->source ?? ''),
+                'sourceLabel' => $this->attendanceSourceLabel($log->source),
+                'notes' => (string) ($log->notes ?? ''),
+            ];
+        })->values()->all();
+
+        return [
+            'date' => $activeDate,
+            'range' => $range,
+            'summary' => [
+                'total' => (int) ($stats?->total ?? 0),
+                'clockIn' => (int) ($stats?->clock_in ?? 0),
+                'clockOut' => (int) ($stats?->clock_out ?? 0),
+                'uniqueWorkers' => (int) ($stats?->unique_workers ?? 0),
+            ],
+            'items' => $items,
+        ];
+    }
+
+    private function attendanceSourceLabel(?string $source): string
+    {
+        return match (strtolower((string) $source)) {
+            'qr', 'gate_qr', 'site_qr', 'team_qr', 'badge_qr' => __('QR 스캔'),
+            'mobile', 'app', 'field_app' => __('모바일'),
+            'geo_auto', 'gps' => __('위치 자동'),
+            'auto_clockout' => __('자동 퇴근'),
+            'manual', 'admin' => __('관리자 입력'),
+            default => __('출퇴근'),
+        };
     }
 }
