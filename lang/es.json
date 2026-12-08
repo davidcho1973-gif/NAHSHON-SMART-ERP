@@ -913,5 +913,8 @@
     "확인 필요 :count건": ":count que requieren revisión",
     "원본 보관 대기": "Original pendiente de archivar",
     "Slack 자동 보관이 중지되어 있습니다. 이미 보관한 원본은 유지됩니다.": "El archivo automático de Slack está pausado. Los originales ya archivados se conservan.",
-    "자동 보관 취소됨": "Archivo automático cancelado"
+    "자동 보관 취소됨": "Archivo automático cancelado",
+    ":site 현장 대화방만 보는 중": "Solo salas de la obra :site",
+    ":name 메뉴": "Menú de :name",
+    "전체 보기": "Ver todo"
 }

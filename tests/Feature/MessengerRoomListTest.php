@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Employee;
 use App\Models\Site;
 use App\Models\User;
+use App\Services\Communication\CommunicationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -36,14 +37,13 @@ class MessengerRoomListTest extends TestCase
             'access_role' => 'admin', 'account_status' => 'active',
         ]);
 
-        $this->actingAsPersonalAppUser($admin)->post(route('communication.room.store'), [
-            'name' => '현장방-공정운영', 'type' => CommunicationRoom::TYPE_GROUP, 'site_id' => $site->id,
-        ])->assertRedirect();
-        $this->actingAsPersonalAppUser($admin)->post(route('communication.room.store'), [
-            'name' => '공통방-자재구매', 'type' => CommunicationRoom::TYPE_GROUP,
-        ])->assertRedirect();
-
-        $siteRoom = CommunicationRoom::query()->where('name', '현장방-공정운영')->firstOrFail();
+        $service = app(CommunicationService::class);
+        $siteRoom = CommunicationRoom::create(['company_id' => $company->id, 'site_id' => $site->id,
+            'type' => CommunicationRoom::TYPE_GROUP, 'name' => '현장방-공정운영', 'status' => 'active']);
+        $commonRoom = CommunicationRoom::create(['company_id' => $company->id, 'site_id' => null,
+            'type' => CommunicationRoom::TYPE_GROUP, 'name' => '공통방-자재구매', 'status' => 'active']);
+        $service->addMember($siteRoom, $admin, 'owner');
+        $service->addMember($commonRoom, $admin, 'owner');
 
         return [$admin, $site, $siteRoom];
     }
