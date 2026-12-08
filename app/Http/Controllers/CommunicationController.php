@@ -815,7 +815,7 @@ class CommunicationController extends Controller
         string $eventType,
         int $limit,
     ): array {
-        $tz = SiteClock::zone($selectedSite ?? $user->employee?->site_id);
+        $tz = SiteClock::zone($selectedSite ?? $user->employee?->site);
         $today = Carbon::now($tz)->toDateString();
         $activeDate = ($range === 'date' && $date) ? $date : $today;
 

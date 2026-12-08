@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\SiteClock;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +13,12 @@ use Illuminate\Support\Str;
 class Site extends Model
 {
     use HasFactory;
+
+    protected static function booted(): void
+    {
+        static::saved(fn () => SiteClock::forget());
+        static::deleted(fn () => SiteClock::forget());
+    }
 
     /**
      * 주소에서 현장을 찾을 때 <b>번호와 코드를 모두</b> 받는다.
