@@ -913,5 +913,8 @@
     "확인 필요 :count건": ":count needing attention",
     "원본 보관 대기": "Waiting to archive original",
     "Slack 자동 보관이 중지되어 있습니다. 이미 보관한 원본은 유지됩니다.": "Automatic Slack archiving is paused. Previously archived originals are preserved.",
-    "자동 보관 취소됨": "Automatic archive cancelled"
+    "자동 보관 취소됨": "Automatic archive cancelled",
+    ":site 현장 대화방만 보는 중": "Showing only :site site rooms",
+    ":name 메뉴": ":name menu",
+    "전체 보기": "Show all"
 }
