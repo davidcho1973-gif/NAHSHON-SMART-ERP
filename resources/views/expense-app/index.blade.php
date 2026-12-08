@@ -172,7 +172,7 @@
 @include('partials.field-app-nav')
 <div class="toast" id="toast"></div>
 
-<script src="{{ asset('js/receipt-photo.js') }}"></script>
+<script src="{{ asset('js/receipt-photo.js') }}?v={{ hash_file('sha256', public_path('js/receipt-photo.js')) }}"></script>
 <script src="{{ asset('js/document-photos.js') }}?v={{ filemtime(public_path('js/document-photos.js')) }}"></script>
 <script>
     // 화면 안의 글도 서버와 같은 사전을 읽는다. 블레이드는 __(), 여기서는 t().

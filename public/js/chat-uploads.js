@@ -4,18 +4,22 @@
   const states = new WeakMap();
   const prepared = new WeakMap();
   let preparing = Promise.resolve();
-  function photo(file) {
-    if (!prepared.has(file)) {
-      const result = preparing.then(() => root.ReceiptPhoto.prepare(file)).catch(() => file);
-      prepared.set(file, result); preparing = result;
+  function photo(file, mode = 'auto') {
+    if (mode === 'original') return Promise.resolve(file);
+    if (!prepared.has(file)) prepared.set(file, new Map());
+    const versions = prepared.get(file);
+    if (!versions.has(mode)) {
+      const result = preparing.then(() => root.ReceiptPhoto.prepare(file, {mode})).catch(() => file);
+      versions.set(mode, result); preparing = result;
     }
-    return prepared.get(file);
+    return versions.get(mode);
   }
   function bytes(size) { return size >= 1048576 ? (size / 1048576).toFixed(1) + ' MB' : Math.ceil(size / 1024) + ' KB'; }
   function bind(form, input, picked, textInput) {
-    const state = { original: false, locked: false, urls: [], files: [] };
+    const state = { quality: 'auto', locked: false, urls: [], files: [], renderVersion: 0 };
     states.set(form, state);
     function render() {
+      const version = ++state.renderVersion;
       state.urls.forEach(url => URL.revokeObjectURL(url)); state.urls = [];
       picked.replaceChildren();
       const files = Array.from(input.files);
@@ -23,13 +27,25 @@
       picked.style.display = files.length ? 'block' : 'none';
       const list = document.createElement('div'); list.className = 'chat-upload-list';
       files.forEach((file, index) => {
-        photo(file); // Start while the user is still composing; reuse on retry.
+        const mode = state.quality === 'original' ? 'original' : receiptMode?.value === '1' ? 'document' : state.quality;
+        const ready = photo(file, mode); // Cache separately by quality; never reuse a smaller version for high quality.
         const card = document.createElement('div'); card.className = 'chat-upload-preview';
         if (/^image\/(jpeg|png|webp|gif)$/.test(file.type)) {
           const img = document.createElement('img'); const url = URL.createObjectURL(file);
           state.urls.push(url); img.src = url; img.alt = ''; card.append(img);
         }
-        const name = document.createElement('span'); name.textContent = file.name; name.title = file.name; card.append(name);
+        const description = document.createElement('div'); description.className = 'chat-upload-description';
+        const name = document.createElement('span'); name.textContent = file.name; name.title = file.name; description.append(name);
+        if (/^image\//.test(file.type)) {
+          const quality = document.createElement('small'); quality.textContent = t('사진 준비 중…'); description.append(quality);
+          ready.then(result => {
+            if (version !== state.renderVersion) return;
+            const info = root.ReceiptPhoto.getInfo?.(result);
+            quality.textContent = t(mode === 'original' || result === file ? '원본 유지' : info?.mode === 'document' ? '고화질 · 글씨 보호' : '일반 사진');
+            quality.title = info?.width && info?.height ? info.width + ' × ' + info.height + ' · ' + bytes(result.size) : bytes(result.size);
+          });
+        }
+        card.append(description);
         const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×';
         remove.setAttribute('aria-label', file.name + ' ' + t('삭제')); remove.disabled = state.locked;
         remove.addEventListener('click', () => { if (!state.locked) setFiles(files.filter((_, i) => i !== index)); });
@@ -48,11 +64,17 @@
         const destination = document.createElement('div'); destination.className = 'chat-upload-quality';
         destination.textContent = '☁ ' + picked.dataset.archiveFolder + ' · ' + t('공용 보관'); picked.append(destination);
       }
-      if (files.some(file => /^image\/(jpeg|png|webp)$/.test(file.type))) {
+      if (files.some(file => /^image\//.test(file.type))) {
         const label = document.createElement('label'); label.className = 'chat-upload-quality';
-        const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.checked = state.original; checkbox.disabled = state.locked;
-        checkbox.addEventListener('change', () => { state.original = checkbox.checked; });
-        label.append(checkbox, document.createTextNode(t('원본으로 보내기'))); picked.append(label);
+        const select = document.createElement('select'); select.disabled = state.locked; select.setAttribute('data-photo-quality', '');
+        [['auto', '자동 · 일반 사진 / 글씨 사진'], ['document', '고화질 · 영수증 / 라벨'], ['original', '원본으로 보내기']].forEach(([value, text]) => {
+          const option = document.createElement('option'); option.value = value; option.textContent = t(text); select.append(option);
+        });
+        select.value = state.quality;
+        select.addEventListener('change', () => { if (!state.locked) { state.quality = select.value; render(); } });
+        label.append(document.createTextNode(t('사진 화질')), select); picked.append(label);
+        const hint = document.createElement('small'); hint.className = 'chat-upload-hint';
+        hint.textContent = t('글씨를 감지하면 고화질로 준비합니다. 중요한 작은 글씨는 고화질 또는 원본을 선택하세요.'); picked.append(hint);
       }
     }
     function setFiles(files) {
@@ -84,12 +106,13 @@
         const picker = form.querySelector('[data-receipt-' + kind + '-input]');
         form.querySelector('[data-receipt-' + kind + ']').addEventListener('click', () => { if (!state.locked) picker.click(); });
         picker.addEventListener('change', () => {
+          const previous = receiptMode.value;
+          if (picker.files.length) receiptMode.value = '1';
           if (picker.files.length && add(picker.files)) {
-            receiptMode.value = '1';
             const menu = form.querySelector('[data-compose-menu]') || form.querySelector('[data-receipt-menu]');
             if (menu) menu.open = false;
             render();
-          }
+          } else receiptMode.value = previous;
           picker.value = '';
         });
       });
@@ -103,16 +126,18 @@
       if (event.dataTransfer?.files.length) { event.preventDefault(); add(event.dataTransfer.files); }
     });
     state.clear = () => { input.value = ''; if (receiptMode) receiptMode.value = '0'; render(); };
-    state.lock = locked => { state.locked = locked; picked.querySelectorAll('button,input').forEach(el => { el.disabled = locked; }); };
+    state.lock = locked => { state.locked = locked; picked.querySelectorAll('button,input,select').forEach(el => { el.disabled = locked; }); };
     return state;
   }
-  async function preparePayload(payload, original) {
+  async function preparePayload(payload, quality = 'auto') {
+    const requested = quality === true ? 'original' : ['auto', 'document', 'original'].includes(quality) ? quality : 'auto';
+    const mode = requested === 'original' ? 'original' : payload.get?.('receipt_intake') === '1' ? 'document' : requested;
     const files = payload.getAll('files[]').filter(file => file && file.name);
     payload.delete('files[]');
     let before = 0, after = 0;
     // Sequential decoding bounds mobile memory, with already prepared selections reused.
     for (const file of files) {
-      const ready = original ? file : await photo(file);
+      const ready = await photo(file, mode);
       payload.append('files[]', ready, ready.name); before += file.size; after += ready.size;
     }
     return { before, after };
@@ -123,7 +148,7 @@
     const show = text => { if (status) { status.textContent = text; status.hidden = false; } };
     try {
       show(t('사진 준비 중…'));
-      const sizes = await preparePayload(payload, state?.original);
+      const sizes = await preparePayload(payload, state?.quality);
       const saving = sizes.before > sizes.after ? ' · ' + bytes(sizes.before) + ' → ' + bytes(sizes.after) : '';
       return await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest(); xhr.open('POST', form.action); xhr.withCredentials = true; xhr.timeout = 180000;
@@ -143,7 +168,7 @@
       });
     } finally { state?.lock(false); }
   }
-  root.ChatUploads = { bind, send, preparePayload, clear: form => states.get(form)?.clear(), original: form => !!states.get(form)?.original };
+  root.ChatUploads = { bind, send, preparePayload, clear: form => states.get(form)?.clear(), original: form => states.get(form)?.quality === 'original', quality: form => states.get(form)?.quality || 'auto' };
   document.addEventListener('click', async event => {
     const button = event.target.closest('[data-file-retry]');
     if (!button || button.disabled || !/^\/attendance-app\/messages\/\d+\/files\/\d+\/retry$/.test(button.dataset.fileRetry)) return;

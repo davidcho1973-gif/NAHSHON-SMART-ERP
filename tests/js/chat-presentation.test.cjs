@@ -54,6 +54,22 @@ test('message actions remain available and keep the server permission boundaries
     assert.equal(render.toolsHtml({ id: 3, removed: true, canRemove: true }), '');
 });
 
+test('four photos in one send render one album with four originals and independent receipt states', () => {
+    const render = renderer();
+    const photos = Array.from({length:4}, (_, i) => ({name:`photo-${i}.jpg`,isImage:true,url:`/photos/${i}`,
+        receipt:{label:`Receipt ${i}`,reviewUrl:`/mobile-expense/${i+1}/edit`}}));
+    const html = render.bubbleHtml({id:90,mine:true,body:'Site photos',files:photos});
+    assert.equal((html.match(/class="files photo-album"/g)||[]).length,1);
+    assert.equal((html.match(/class="photo-album-image"/g)||[]).length,4);
+    assert.match(html,/aria-label="사진 묶음 \(4\)"/);
+    photos.forEach((photo,i)=>{assert.ok(html.includes(`href="${photo.url}"`));assert.ok(html.includes(`Receipt ${i}`));});
+    assert.doesNotMatch(render.filesHtml([photos[0]]),/class="files photo-album"/);
+    assert.doesNotMatch(render.bubbleHtml({id:90,removed:true,files:photos}),/photo-album/);
+    const mixed = render.filesHtml([...photos,{name:'invoice.pdf',url:'/invoice',size:'1 KB'}]);
+    assert.match(mixed,/class="filecard" href="\/invoice"/);
+    assert.equal((mixed.match(/class="photo-album-item"/g)||[]).length,4);
+});
+
 test('important notice labels, urgency and human reply context are preserved', () => {
     const render = renderer();
     render.byId[1] = { sender: '현장 담당자', body: '작업 중지' };
