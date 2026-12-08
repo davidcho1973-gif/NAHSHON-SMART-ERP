@@ -1,7 +1,7 @@
 <nav class="chat-rail" aria-label="{{ __('메신저 메뉴') }}">
     @php($personalAiRoom = isset($room) && $room->type === \App\Models\CommunicationRoom::TYPE_ASSISTANT)
-    <a class="chat-brand" href="{{ route('communication.index', isset($selectedSite) ? ['site_id' => $selectedSite->id] : []) }}" aria-label="{{ \App\Support\Org::name() }} {{ __('메신저') }}">{{ mb_substr(\App\Support\Org::shortName(), 0, 1) }}<span></span></a>
-    <a class="rail-link {{ ! $personalAiRoom && request()->routeIs('communication.index', 'communication.show') ? 'active' : '' }}" href="{{ route('communication.index', isset($selectedSite) ? ['site_id' => $selectedSite->id] : []) }}">
+    <a class="chat-brand" href="{{ route('communication.index') }}" aria-label="{{ \App\Support\Org::name() }} {{ __('메신저') }}">{{ mb_substr(\App\Support\Org::shortName(), 0, 1) }}<span></span></a>
+    <a class="rail-link {{ ! $personalAiRoom && request()->routeIs('communication.index', 'communication.show') ? 'active' : '' }}" href="{{ route('communication.index') }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H4v-8a8 8 0 0 1 16 0Z"/><path d="M8 10h8M8 14h5"/></svg><span>{{ __('대화') }}</span>
     </a>
     <a class="rail-link {{ $personalAiRoom ? 'active' : '' }}" href="{{ isset($selectedSite) ? route('communication.assistant.site', $selectedSite) : route('communication.assistant') }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7Z"/></svg><span>{{ __('통합 물어보기') }}</span></a>

@@ -215,7 +215,7 @@
         @endphp
         <header class="field-header">
             <div class="top">
-                <a class="back field-back" href="{{ route('communication.index', ['site_id'=>$room->site_id]) }}" aria-label="목록">‹</a>
+                <a class="back field-back" href="{{ route('communication.index') }}" aria-label="목록">‹</a>
                 <div>
                     <h1>{{ $roomLabel ?? $room->name }}</h1>
                     @if($room->site)<span>{{ $room->site->code }} · {{ $room->site->name }}</span>@endif
