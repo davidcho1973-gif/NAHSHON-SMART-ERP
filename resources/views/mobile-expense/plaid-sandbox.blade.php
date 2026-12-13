@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>회사카드 영수증 대사 · 나손 ERP</title>
+    <title>회사카드 영수증 대사 · {{ \App\Support\Org::name() }}</title>
     <style>
         *{box-sizing:border-box} [hidden]{display:none!important}
         body{margin:0;background:#f3f6f9;color:#172c43;font:15px/1.55 system-ui,"Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums;word-break:keep-all}
@@ -47,7 +47,7 @@
     $counts = $report['counts'];
 @endphp
 <main>
-    <nav><a href="{{ route('mobile-expense.index') }}">← 내 경비 지출 목록</a><span class="tag">NAHSHON · SANDBOX</span></nav>
+    <nav><a href="{{ route('mobile-expense.index') }}">← 내 경비 지출 목록</a><span class="tag">{{ \App\Support\Org::code() }} · SANDBOX</span></nav>
     <header>
         <div>
             <h1>회사카드 영수증 대사</h1>
