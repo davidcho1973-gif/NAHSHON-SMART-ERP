@@ -20,7 +20,7 @@ final class AssistantMcpClient
         $server = new AssistantReadServer($this->transport, $knowledge, $room, $actor);
         $server->start();
         $hello = $this->transport->request('initialize', ['protocolVersion' => '2025-11-25',
-            'capabilities' => (object) [], 'clientInfo' => ['name' => 'Nahshon OpenAI assistant', 'version' => '1.0.0']]);
+            'capabilities' => (object) [], 'clientInfo' => ['name' => 'ERP OpenAI assistant', 'version' => '1.0.0']]);
         if (($hello['protocolVersion'] ?? null) !== '2025-11-25' || ! isset($hello['capabilities']['tools'])) {
             throw new RuntimeException('Assistant MCP negotiation failed.');
         }

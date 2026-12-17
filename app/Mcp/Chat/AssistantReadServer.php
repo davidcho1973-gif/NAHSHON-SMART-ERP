@@ -10,7 +10,7 @@ use Laravel\Mcp\Server;
 /** Private chat's MCP server, bound by the backend to one already-authorized question. */
 final class AssistantReadServer extends Server
 {
-    protected string $name = 'Nahshon private assistant reads';
+    protected string $name = 'ERP private assistant reads';
 
     protected string $version = '1.0.0';
 
