@@ -1,6 +1,10 @@
 <link rel="stylesheet" href="{{ asset('css/chat-work.css') }}?v={{ hash_file('sha256', public_path('css/chat-work.css')) }}">
 <nav class="chat-work-bar" aria-label="대화와 업무">
     <button type="button" id="chat-work-open">{{ __('업무 · 자료') }}</button>
+    {{-- Unified AI intentionally hides room header actions; keep its workspace entry in this visible work bar. --}}
+    @if($workspaceReady ?? false)
+        <button type="button" id="assistant-workspace-open" aria-haspopup="dialog" aria-controls="assistant-workspace-dialog">{{ __('업무 초안·자료') }}</button>
+    @endif
     @if($room->site_id)
         <a href="{{ route('attendance-app.work-followups', ['site_id' => $room->site_id, 'room_id' => $room->id]) }}">업무 끝까지 추적</a>
     @endif

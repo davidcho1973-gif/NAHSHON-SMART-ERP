@@ -4,7 +4,7 @@ namespace App\Services\Assistant;
 
 use App\Models\User;
 use App\Support\AiAssistantBudget;
-use App\Support\AnthropicChat;
+use App\Support\OpenAiChat;
 use DomainException;
 use Illuminate\Support\Facades\Validator;
 use stdClass;
@@ -19,13 +19,13 @@ final class AssistantDraftSuggestionService
 {
     public function __construct(
         private readonly AssistantProposalService $proposals,
-        private readonly AnthropicChat $claude,
+        private readonly OpenAiChat $openai,
         private readonly AiAssistantBudget $budget,
     ) {}
 
     public function available(): bool
     {
-        return config('ai_assistant.mutations_enabled', false) === true && $this->budget->enabled() && $this->claude->available();
+        return config('ai_assistant.mutations_enabled', false) === true && $this->budget->enabled() && $this->openai->available();
     }
 
     public function suggest(User $actor, array $input): array
@@ -54,14 +54,15 @@ final class AssistantDraftSuggestionService
 
         // Selected server IDs and source records are never attached to the prompt. Explicit selection only authorizes
         // checking the existing source, not OCR, retrieval, or interpreting its instructions.
-        $payload = ['max_tokens' => 1200, 'temperature' => 0,
-            'system' => $this->instructions(),
-            'messages' => [['role' => 'user', 'content' => json_encode([
+        $payload = ['max_tokens' => 1200,
+            'instructions' => $this->instructions(),
+            'text' => ['format' => $this->responseFormat($schema)],
+            'input' => [['role' => 'user', 'content' => json_encode([
                 'selected_operation' => $envelope['operation'], 'editable_fields' => $schema, 'user_request' => $text,
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]]];
         try {
             $raw = $this->budget->run($before['actor'], $envelope['company_id'], 'draft_suggestion', $payload,
-                fn (array $bounded): array => $this->claude->raw($bounded));
+                fn (array $bounded): array => $this->openai->raw($bounded));
         } catch (DomainException $e) {
             abort(422, $e->getMessage());
         } catch (Throwable) {
@@ -96,10 +97,12 @@ final class AssistantDraftSuggestionService
 
     private function parse(array $raw, string $operation): array
     {
-        abort_unless(($raw['stop_reason'] ?? null) === 'end_turn' && is_array($raw['content'] ?? null) && array_is_list($raw['content'])
-            && count($raw['content']) === 1 && ($raw['content'][0]['type'] ?? null) === 'text' && is_string($raw['content'][0]['text'] ?? null),
+        // A completed response may contain opaque reasoning, never extra actions or
+        // several independently generated patches. Do not salvage part of a response.
+        $messages = array_values(array_filter($raw['output'], fn (array $item): bool => $item['type'] === 'message'));
+        abort_unless($this->openai->functionCalls($raw) === [] && count($messages) === 1 && count($messages[0]['content']) === 1,
             422, '완료된 AI 필드 제안을 확인할 수 없습니다. 직접 입력해 주세요.');
-        $text = $this->claude->textOf($raw);
+        $text = $this->openai->outputText($raw);
         abort_if(strlen($text) > 32000, 422, 'AI 필드 제안이 너무 깁니다.');
         $decoded = json_decode($text);
         abort_unless($decoded instanceof stdClass && count(get_object_vars($decoded)) === 2
@@ -112,6 +115,31 @@ final class AssistantDraftSuggestionService
 
         return [$this->proposals->validateSuggestionFields($operation, get_object_vars($decoded->fields)),
             array_values(array_filter(array_map('trim', $decoded->questions), fn (string $value): bool => $value !== ''))];
+    }
+
+    private function responseFormat(array $schema): array
+    {
+        $properties = [];
+        foreach ($schema as $name => $field) {
+            $properties[$name] = ['type' => ['string', 'null']];
+            if (isset($field['enum'])) {
+                $properties[$name]['enum'] = [...$field['enum'], null];
+            }
+            if (isset($field['max_length'])) {
+                $properties[$name]['maxLength'] = $field['max_length'];
+            }
+        }
+
+        // Strict provider schemas constrain generation; server validation and
+        // grounding remain authoritative, including when a provider ignores it.
+        return ['type' => 'json_schema', 'name' => 'erp_draft_suggestion', 'strict' => true,
+            'schema' => ['type' => 'object', 'additionalProperties' => false,
+                'properties' => [
+                    'fields' => ['type' => 'object', 'additionalProperties' => false,
+                        'properties' => $properties, 'required' => array_keys($properties)],
+                    'questions' => ['type' => 'array', 'maxItems' => 5,
+                        'items' => ['type' => 'string', 'maxLength' => 200]],
+                ], 'required' => ['fields', 'questions']]];
     }
 
     /** Missing/ambiguous values remain blank; model confidence is never evidence. */
