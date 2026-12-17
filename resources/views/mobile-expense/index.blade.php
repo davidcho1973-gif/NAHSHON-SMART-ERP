@@ -324,6 +324,12 @@
       <div style="width: 36px"></div>
     </div>
 
+    @if(\App\Services\Finance\PlaidSandbox\Access::allowed(request()))
+      <a href="{{ route('plaid-sandbox.index') }}" style="display:block;padding:12px 16px;margin-bottom:12px;border:1px solid currentColor;border-radius:10px">
+        회사카드 영수증 대사 · Sandbox &rarr;
+      </a>
+    @endif
+
     <!-- KPI Summary Grid -->
     <div class="kpi-grid" style="grid-template-columns:repeat(2,1fr)">
       <div class="kpi-box">
