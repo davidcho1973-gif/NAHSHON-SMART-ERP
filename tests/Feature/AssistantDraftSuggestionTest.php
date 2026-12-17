@@ -53,8 +53,9 @@ class AssistantDraftSuggestionTest extends TestCase
             'ai_assistant.company_daily_requests' => 200, 'ai_assistant.company_monthly_requests' => 3000,
             'ai_assistant.user_daily_requests' => 20, 'ai_assistant.user_monthly_requests' => 300,
             'ai_assistant.max_input_bytes' => 64000, 'ai_assistant.max_output_tokens' => 1200,
-            'ai_assistant.companies' => [], 'services.anthropic.api_key' => 'synthetic-suggestion-key',
-            'services.anthropic.endpoint' => 'https://api.anthropic.com', 'filesystems.documents_disk' => 'public']);
+            'ai_assistant.companies' => [], 'services.openai.api_key' => 'synthetic-suggestion-key',
+            'services.openai.endpoint' => 'https://api.openai.com', 'services.openai.chat_model' => 'synthetic-openai-model',
+            'services.anthropic.api_key' => '', 'filesystems.documents_disk' => 'public']);
         $this->company = Company::create(['code' => 'SUGGEST-CO', 'name' => 'COMPANY_PRIVATE_SENTINEL', 'status' => 'active']);
         $this->site = Site::create(['company_id' => $this->company->id, 'code' => 'SUGGEST-SITE', 'name' => 'SITE_PRIVATE_SENTINEL', 'status' => 'active']);
         $this->actor = User::factory()->create(['account_status' => 'active', 'access_role' => 'site_manager', 'access_scope' => 'site',
@@ -79,13 +80,19 @@ class AssistantDraftSuggestionTest extends TestCase
 
     private function fakeProvider(mixed $fields = ['title' => 'Prepare revised drawings'], array $questions = [], ?callable $during = null): void
     {
-        $this->fakeRaw(['stop_reason' => 'end_turn', 'content' => [['type' => 'text',
-            'text' => json_encode(['fields' => is_array($fields) ? (object) $fields : $fields, 'questions' => $questions], JSON_THROW_ON_ERROR)]]], $during);
+        $this->fakeRaw($this->response(json_encode(['fields' => is_array($fields) ? (object) $fields : $fields,
+            'questions' => $questions], JSON_THROW_ON_ERROR)), $during);
+    }
+
+    private function response(string $text): array
+    {
+        return ['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant', 'status' => 'completed',
+            'content' => [['type' => 'output_text', 'text' => $text]]]]];
     }
 
     private function fakeRaw(array $body, ?callable $during = null, int $status = 200): void
     {
-        Http::fake(['https://api.anthropic.com/v1/messages' => function (Request $request) use ($body, $during, $status) {
+        Http::fake(['https://api.openai.com/v1/responses' => function (Request $request) use ($body, $during, $status) {
             $this->providerPayloads[] = $request->data();
             if ($during) {
                 $during();
@@ -200,8 +207,64 @@ class AssistantDraftSuggestionTest extends TestCase
         $this->assertSame($before, $this->businessSnapshot());
         $this->assertDatabaseCount('ai_assistant_requests', 1);
         $this->assertDatabaseHas('ai_assistant_requests', ['feature' => 'draft_suggestion', 'company_id' => $this->company->id, 'user_id' => $this->actor->id]);
+        $format = $this->providerPayloads[0]['text']['format'];
+        $schema = app(AssistantProposalService::class)->suggestionSchema($operation);
+        $this->assertSame('json_schema', $format['type']);
+        $this->assertTrue($format['strict']);
+        $this->assertFalse($format['schema']['additionalProperties']);
+        $this->assertFalse($format['schema']['properties']['fields']['additionalProperties']);
+        $this->assertSame(array_keys($schema), $format['schema']['properties']['fields']['required']);
+        foreach ($schema as $name => $field) {
+            $property = $format['schema']['properties']['fields']['properties'][$name];
+            $this->assertSame(['string', 'null'], $property['type']);
+            if (isset($field['enum'])) {
+                $this->assertSame([...$field['enum'], null], $property['enum']);
+            }
+        }
         Http::assertSentCount(1);
         $this->assertNoOutboundEffects();
+    }
+
+    public function test_uses_one_stateless_openai_request_with_no_tools_or_provider_fallback(): void
+    {
+        config(['services.anthropic.api_key' => 'unused-provider-key']);
+        $this->fakeProvider();
+        $this->suggest()->assertOk();
+        $payload = $this->providerPayloads[0];
+        $this->assertSame('synthetic-openai-model', $payload['model']);
+        $this->assertSame(1200, $payload['max_output_tokens']);
+        $this->assertSame(['effort' => 'low'], $payload['reasoning']);
+        foreach (['store', 'stream', 'background'] as $flag) {
+            $this->assertFalse($payload[$flag]);
+        }
+        foreach (['tools', 'tool_choice', 'previous_response_id', 'conversation', 'messages', 'system', 'max_tokens'] as $key) {
+            $this->assertArrayNotHasKey($key, $payload);
+        }
+        $this->assertCount(1, $payload['input']);
+        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://api.openai.com/v1/responses'
+            && $request->hasHeader('Authorization', 'Bearer synthetic-suggestion-key'));
+        Http::assertSentCount(1);
+    }
+
+    public function test_opaque_reasoning_is_neither_a_field_patch_nor_user_visible_content(): void
+    {
+        $body = $this->response('{"fields":{"title":"Prepare revised drawings"},"questions":[]}');
+        array_unshift($body['output'], ['type' => 'reasoning', 'summary' => [], 'encrypted_content' => 'OPAQUE_REASONING_SENTINEL']);
+        $this->fakeRaw($body);
+        $response = $this->suggest()->assertOk()->assertJsonPath('suggestion.fields.title', 'Prepare revised drawings');
+        $this->assertStringNotContainsString('OPAQUE_REASONING_SENTINEL', $response->getContent());
+        $this->assertStringNotContainsString('OPAQUE_REASONING_SENTINEL', DB::table('ai_assistant_requests')->get()->toJson());
+        $this->assertDatabaseCount('assistant_proposals', 0);
+        Http::assertSentCount(1);
+    }
+
+    public function test_anthropic_credentials_do_not_activate_openai_drafts_or_trigger_a_fallback(): void
+    {
+        config(['services.openai.api_key' => '', 'services.anthropic.api_key' => 'unused-provider-key']);
+        $this->fakeProvider();
+        $this->suggest()->assertForbidden();
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('ai_assistant_requests', 0);
     }
 
     #[DataProvider('operations')]
@@ -374,7 +437,7 @@ class AssistantDraftSuggestionTest extends TestCase
     public function test_malformed_or_action_bearing_provider_output_is_rejected_as_a_whole(string $text): void
     {
         $before = $this->businessSnapshot();
-        $this->fakeRaw(['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => $text]]]);
+        $this->fakeRaw($this->response($text));
         $response = $this->suggest()->assertUnprocessable()->assertJsonMissingPath('suggestion');
         $this->assertStringNotContainsString('PRIVATE_PROVIDER_BODY_SENTINEL', $response->getContent());
         $this->assertSame($before, $this->businessSnapshot());
@@ -384,14 +447,29 @@ class AssistantDraftSuggestionTest extends TestCase
 
     public static function stoppedOutputs(): array
     {
-        return [['max_tokens', 422], ['refusal', 503], ['tool_use', 422], [null, 422]];
+        $message = ['type' => 'message', 'role' => 'assistant', 'status' => 'completed',
+            'content' => [['type' => 'output_text', 'text' => '{"fields":{"title":"Safe"},"questions":[]}']]];
+
+        return [
+            'truncated' => [['status' => 'incomplete', 'incomplete_details' => ['reason' => 'max_output_tokens'], 'output' => [$message]], 503],
+            'refusal' => [['status' => 'completed', 'output' => [['type' => 'message', 'role' => 'assistant',
+                'content' => [['type' => 'refusal', 'refusal' => 'PRIVATE_PROVIDER_BODY_SENTINEL']]]]], 503],
+            'tool call' => [['status' => 'completed', 'output' => [['type' => 'function_call', 'call_id' => 'call_draft',
+                'name' => 'execute', 'arguments' => '{}']]], 422],
+            'text and tool call' => [['status' => 'completed', 'output' => [$message, ['type' => 'function_call', 'call_id' => 'call_draft',
+                'name' => 'execute', 'arguments' => '{}']]], 422],
+            'multiple patches' => [['status' => 'completed', 'output' => [$message, $message]], 422],
+            'missing completion' => [['output' => [$message]], 503],
+            'message incomplete' => [['status' => 'completed', 'output' => [array_replace($message, ['status' => 'incomplete'])]], 503],
+        ];
     }
 
     #[DataProvider('stoppedOutputs')]
-    public function test_incomplete_or_refused_output_is_not_salvaged_or_retried(?string $reason, int $status): void
+    public function test_incomplete_or_refused_output_is_not_salvaged_or_retried(array $body, int $status): void
     {
-        $this->fakeRaw(['stop_reason' => $reason, 'content' => [['type' => 'text', 'text' => '{"fields":{"title":"Safe"},"questions":[]}']]]);
-        $this->suggest()->assertStatus($status)->assertJsonMissingPath('suggestion');
+        $this->fakeRaw($body);
+        $response = $this->suggest()->assertStatus($status)->assertJsonMissingPath('suggestion');
+        $this->assertStringNotContainsString('PRIVATE_PROVIDER_BODY_SENTINEL', $response->getContent());
         Http::assertSentCount(1);
         $this->assertDatabaseCount('ai_assistant_requests', 1);
         $this->assertDatabaseCount('assistant_proposals', 0);
@@ -593,7 +671,7 @@ class AssistantDraftSuggestionTest extends TestCase
     public static function disabledGates(): array
     {
         return [[['ai_assistant.enabled' => false]], [['ai_assistant.mutations_enabled' => false]],
-            [['services.anthropic.api_key' => '']], [['ai_assistant.user_daily_requests' => 0]], [['ai_assistant.max_input_bytes' => 10]]];
+            [['services.openai.api_key' => '']], [['ai_assistant.user_daily_requests' => 0]], [['ai_assistant.max_input_bytes' => 10]]];
     }
 
     #[DataProvider('disabledGates')]
@@ -655,7 +733,7 @@ class AssistantDraftSuggestionTest extends TestCase
             $this->assertSame($baseline, DB::transactionLevel());
         });
         $this->suggest()->assertOk();
-        $this->assertSame(32, $this->providerPayloads[0]['max_tokens']);
+        $this->assertSame(32, $this->providerPayloads[0]['max_output_tokens']);
         $this->assertDatabaseHas('ai_assistant_requests', ['max_output_tokens' => 32, 'feature' => 'draft_suggestion']);
     }
 

@@ -14,17 +14,21 @@ use App\Models\Employee;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Admin\CommunicationAdminService;
+use App\Services\Assistant\AssistantReportService;
+use App\Services\Auth\EmailPasswordAuthService;
 use App\Services\Communication\ChatAttachmentService;
 use App\Services\Communication\CommunicationService;
 use App\Services\Communication\MessageSearch;
 use App\Services\Communication\RoomStreamService;
 use App\Services\Procurement\PurchaseRequestService;
 use App\Support\AccessPolicy;
+use App\Support\AiAssistantBudget;
 use App\Support\JobAccess;
 use App\Support\MaterialReceiptAccess;
 use App\Support\OperationalAccess;
 use App\Support\PurchaseAccess;
 use App\Support\SiteClock;
+use App\Support\WorkerDeviceSession;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -346,6 +350,19 @@ class CommunicationController extends Controller
         $rooms = $this->communicationService->roomsForUser($user);
         $roomLabels = $rooms->mapWithKeys(fn (CommunicationRoom $item): array => [$item->id => $this->roomLabel($item, $user)])->all();
 
+        // The chat and reviewed forms belong to one private workspace. Loading a
+        // shared room must never load the owner's personal report/form context.
+        $workspaceReady = $room->type === CommunicationRoom::TYPE_ASSISTANT
+            && (int) $room->created_by_id === (int) $user->id
+            && $user->account_status === 'active'
+            && EmailPasswordAuthService::hasStrongAuthentication($request, $user)
+            && ! WorkerDeviceSession::isDeviceOnly($request);
+        $workspace = $workspaceReady ? app(AssistantReportService::class)->options($user) : [];
+        if ($workspaceReady) {
+            $workspace['default_company_id'] = $room->company_id;
+            $workspace['default_site_id'] = $room->site_id ?: $workspace['default_site_id'];
+        }
+
         return view('communication.show', [
             'user' => $user,
             'selectedSite' => $room->site,
@@ -369,6 +386,9 @@ class CommunicationController extends Controller
             'focusId' => max(0, (int) $request->integer('focus')),
             // Reuse authenticated transport with a separate, uncluttered AI presentation.
             'isUnifiedAi' => $room->type === CommunicationRoom::TYPE_ASSISTANT,
+            'workspaceReady' => $workspaceReady,
+            'workspace' => $workspace,
+            'budget' => $workspaceReady ? app(AiAssistantBudget::class)->status($user, $room->company_id) : [],
             'driveFolderName' => ChatAttachmentService::shouldFileToHub($room)
                 ? ChatDriveDestination::where('company_id', $room->company_id)->where('enabled', true)->latest('id')->value('folder_name') : null,
         ]);

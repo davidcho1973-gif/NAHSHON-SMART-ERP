@@ -17,6 +17,9 @@
   function bPairs(a) { return a.map(function (p) { return [b(p[0]), b(p[1])]; }); }
 
   const exactEn = new Map(Object.entries(bMap({
+    "업무 초안·자료": "Work drafts & records",
+    "자료를 조회하고 입력할 내용을 준비하세요. 변경안은 검토하고 승인한 뒤 ERP에 반영됩니다.": "Look up records and prepare entries. Changes are applied to the ERP after you review and approve them.",
+    "문서함·파일 등록 (새 창)": "Documents & file upload (new window)",
     "사용 공정": "Work process",
     "공정 지정": "Assign work process",
     "공정 연결": "Link work process",
@@ -444,6 +447,9 @@
   ];
 
   const exactEs = new Map(Object.entries(bMap({
+    "Work drafts & records": "Borradores y registros",
+    "Look up records and prepare entries. Changes are applied to the ERP after you review and approve them.": "Consulta registros y prepara entradas. Los cambios se aplican al ERP después de revisarlos y aprobarlos.",
+    "Documents & file upload (new window)": "Documentos y carga de archivos (ventana nueva)",
     "사용 공정": "Proceso de trabajo",
     "공정 지정": "Asignar proceso de trabajo",
     "공정 연결": "Vincular proceso de trabajo",
