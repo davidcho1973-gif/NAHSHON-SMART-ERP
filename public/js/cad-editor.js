@@ -65,7 +65,7 @@
     if(proofMode){$('sites').disabled=true;$('drawings').disabled=true;$('history').disabled=true;}
     let gesture = null, inspectorKey = "",hoverPoint=null,snapMark=null,textDraft=null;
     let measurements=[];
-    let markup=null, parts=null, sketch=null, recovery=null, reviewWorkbench=null, workflow=null, packets=null, printing=false, cadBaseline="";
+    let markup=null, parts=null, sketch=null, recovery=null, reviewWorkbench=null, workflow=null, packets=null, capture=null, printing=false, cadBaseline="";
     const backgroundKey = 'cad:canvas-background:' + (document.body.dataset.editorOwner || 'guest');
     let canvasBackground = 'dark';
     try { if (localStorage.getItem(backgroundKey) === 'white') canvasBackground = 'white'; } catch (_) {}
@@ -158,7 +158,7 @@
         $('upload').disabled=busy||!uploadAllowed||proofMode||!capabilitiesReady;
         $('save').disabled=busy||!canAnnotate||!record;$('reload').disabled=busy||!record;
         $('history').disabled=busy||proofMode||!record;$('print-markups').disabled=busy||!record?.canExport;inspector();markup?.refresh();if(doc)refreshGuideControls();
-        reviewWorkbench?.refresh();workflow?.refresh();packets?.refresh();
+        reviewWorkbench?.refresh();workflow?.refresh();packets?.refresh();capture?.refresh();
     }
     function startIO(kind,title){
         if(busy||gesture)return null;
@@ -211,7 +211,7 @@
         if(!j)throw Error(r.status===413?'파일이 서버 업로드 한도를 넘었습니다. 파일 크기를 줄이거나 관리자에게 문의하세요.':r.status===419?'로그인 세션이 만료되었습니다. 편집 중인 도면은 DXF로 보관한 뒤 다시 로그인하세요.':'서버 응답을 읽지 못했습니다. 잠시 후 다시 시도하세요. (HTTP '+r.status+')');
         if (!r.ok||j.success===false)
             throw Error(
-                r.status === 409
+                r.status === 409 && !/^\/\d+\/capture(?:[/?]|$)/.test(path)
                     ? (path.endsWith("/claim-draft") ? "기성 초안이 다른 화면에서 변경되었습니다. CAD 편집은 유지됩니다. 기성으로 돌아가 최신 초안을 확인한 뒤 다시 연결하세요." : "다른 사용자가 저장했습니다. 현재 편집과 표시는 이 화면에 유지됩니다. 다시 열면 저장하지 않은 변경이 사라집니다. 현재 화면을 PDF로 보관하고 변경 내용을 확인하세요.")
                     : safeApiMessage(j,r.status),
             );
@@ -458,6 +458,7 @@
         reviewWorkbench?.refresh();
         workflow?.refresh();
         packets?.refresh();
+        capture?.refresh();
         ctx.fillStyle = displayColor('#5eead4');
         points.forEach((p) => {
             const s = screen(p);
@@ -486,6 +487,7 @@
         markup?.render(ctx,{paper:printing,background:canvasBackground,color:printing?undefined:displayColor});
         if(!printing)parts?.render(ctx,screen,scale);
         if(!printing)workflow?.renderOverlay(ctx,screen);
+        if(!printing)capture?.renderOverlay(ctx,screen);
         if(!printing)sketch?.render(ctx);
         ctx.restore();
     }
@@ -1562,6 +1564,8 @@
     });
     workflow=window.createCADWorkflow?.({state:()=>({doc,record,version:aiVersion,canManage:canAnnotate,dirty,busy,pending:!!gesture||markup.pending()}),request:api,status,render,
         selected:()=>markup.selected(),select:ids=>markup.select(ids),focus:focusBounds});
+    capture=window.createCADCapture?.({state:()=>({doc,record,version:aiVersion,canManage:canAnnotate,dirty,busy,pending:!!gesture||markup.pending()}),request:api,status,render,canvas,screen,fit,
+        selected:()=>markup.selected(),select:ids=>markup.select(ids),focus:focusBounds,beginMarkup:kind=>{markup.setMode('markup');markup.setTool(kind);}});
     packets=window.createCADPackets?.({state:()=>({record,busy,pending:!!gesture||markup.pending()}),request:api,status});
     document.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='p'){event.preventDefault();printWorkbench?.open();}});
     new ResizeObserver(render).observe($("viewport"));

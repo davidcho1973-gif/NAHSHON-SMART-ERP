@@ -104,6 +104,8 @@ jobs:
           timeout 90s node tests/browser/cad-review.cjs
           timeout 90s node tests/browser/cad-reference.cjs
           timeout 90s node tests/browser/cad-workflow.cjs
+          timeout 120s node tests/browser/cad-capture.cjs
+          timeout 120s node tests/browser/cad-capture-e2e.cjs
           timeout 60s node tests/browser/cad-import.cjs
           timeout 90s node tests/browser/cad-upload-limits.cjs
           timeout 60s node tests/browser/claim-drawing.cjs
