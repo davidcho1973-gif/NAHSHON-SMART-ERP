@@ -7,6 +7,10 @@
 <title>{{ \App\Support\Org::name() }} · CAD 도면 편집</title>
 <link rel="stylesheet" href="{{ asset('css/cad-editor.css') }}?v={{ filemtime(public_path('css/cad-editor.css')) }}">
 <link rel="stylesheet" href="{{ asset('css/cad-parts.css') }}?v={{ filemtime(public_path('css/cad-parts.css')) }}">
+<link rel="stylesheet" href="{{ asset('vendor/pannellum/pannellum.css') }}?v=2.5.7">
+<link rel="stylesheet" href="{{ asset('css/cad-capture.css') }}?v={{ filemtime(public_path('css/cad-capture.css')) }}">
+<script defer src="{{ asset('vendor/pannellum/pannellum.js') }}?v=2.5.7"></script>
+<script defer src="{{ asset('js/cad-capture.js') }}?v={{ filemtime(public_path('js/cad-capture.js')) }}"></script>
 <script defer src="{{ asset('js/cad-core.js') }}?v={{ filemtime(public_path('js/cad-core.js')) }}">
 </script>
 <script defer src="{{ asset('js/cad-fidelity.js') }}?v={{ filemtime(public_path('js/cad-fidelity.js')) }}"></script>

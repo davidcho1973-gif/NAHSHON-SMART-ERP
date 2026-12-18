@@ -393,6 +393,7 @@ Route::middleware('auth')->group(function (): void {
         require __DIR__.'/cad_ai.php';
     });
     require __DIR__.'/cad_parts.php';
+    require __DIR__.'/cad_capture.php';
 
     Route::prefix('admin-api/cad')->controller(CadDrawingController::class)->group(function (): void {
         Route::get('/', 'drawings');
