@@ -88,6 +88,7 @@ use App\Http\Controllers\MaterialStockController;
 use App\Http\Controllers\Mcp\CadConnectionController;
 use App\Http\Controllers\PersonalDriveController;
 use App\Http\Controllers\PersonalPayslipController;
+use App\Http\Controllers\PlaidSandboxController;
 use App\Http\Controllers\SiteWorkspaceController;
 use App\Http\Controllers\WbsTimeAllocationController;
 use App\Http\Controllers\WorkFollowupController;
@@ -272,6 +273,10 @@ Route::middleware('auth')->group(function (): void {
 
     // Mobile Expense Routes
     Route::get('/mobile-expense/index', [MobileExpenseController::class, 'index'])->name('mobile-expense.index');
+    Route::get('/mobile-expense/plaid-sandbox', [PlaidSandboxController::class, 'index'])
+        ->middleware(RequireApprovedErpAccess::class)->name('plaid-sandbox.index');
+    Route::post('/mobile-expense/plaid-sandbox', [PlaidSandboxController::class, 'refresh'])
+        ->middleware([RequireApprovedErpAccess::class, 'throttle:3,1'])->name('plaid-sandbox.refresh');
     Route::get('/mobile-expense/wizard-ai', [MobileExpenseController::class, 'wizard'])->name('mobile-expense.wizard');
     Route::get('/mobile-expense/receipt/{expense}', [MobileExpenseController::class, 'receipt'])->name('mobile-expense.receipt');
     Route::get('/mobile-expense/{expense}/edit', [MobileExpenseController::class, 'edit'])->name('mobile-expense.edit');
