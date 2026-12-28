@@ -20,7 +20,13 @@ class ContractChange extends Model
 
     protected function casts(): array
     {
-        return ['amount' => 'decimal:2', 'submitted_on' => 'date', 'decided_on' => 'date'];
+        return [
+            'amount' => 'decimal:2',
+            'nte_cap_amount' => 'decimal:2',
+            'markup_percent' => 'decimal:2',
+            'submitted_on' => 'date',
+            'decided_on' => 'date',
+        ];
     }
 
     public function contract(): BelongsTo
@@ -31,5 +37,10 @@ class ContractChange extends Model
     public function items(): HasMany
     {
         return $this->hasMany(ContractChangeLine::class)->orderBy('id');
+    }
+
+    public function expenses(): HasMany
+    {
+        return $this->hasMany(MobileExpense::class, 'contract_change_id');
     }
 }
