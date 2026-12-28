@@ -12,13 +12,21 @@ class MobileExpense extends Model
 {
     use HasFactory;
 
+    public const DEDUP_CANONICAL = 'canonical';
+
+    public const DEDUP_SUPPORTING = 'supporting_evidence';
+
     protected $fillable = [
         'company_id',
         'vendor_id',
         'site_id',
         'project_id',
+        'contract_change_id',
         'wbs_code',
         'source_ref',
+        'transaction_group_key',
+        'cost_dedup_role',
+        'canonical_expense_id',
         'employee_id',
         'expense_pre_approval_id',
         'payment_type',
@@ -49,6 +57,11 @@ class MobileExpense extends Model
 
     protected static function booted(): void
     {
+        static::creating(function (MobileExpense $expense): void {
+            if (blank($expense->cost_dedup_role)) {
+                $expense->cost_dedup_role = self::DEDUP_CANONICAL;
+            }
+        });
         static::saved(function (MobileExpense $expense): void {
             if ($expense->wasChanged(['status', 'reviewed_by_user_id', 'reviewed_at', 'paid_by_user_id', 'paid_at', 'amount', 'accounting_account'])) {
                 CommunicationMessage::where('payload->expense_id', $expense->id)->update(['updated_at' => now()]);
@@ -77,6 +90,15 @@ class MobileExpense extends Model
         ];
     }
 
+    /** Exclude supporting_evidence rows so merged multi-channel proofs are counted once in cost totals. */
+    public function scopeCanonicalCost($query)
+    {
+        return $query->where(function ($q): void {
+            $q->whereNull('mobile_expenses.cost_dedup_role')
+                ->orWhere('mobile_expenses.cost_dedup_role', self::DEDUP_CANONICAL);
+        });
+    }
+
     /** Metadata only; the receipt endpoint deliberately loads the single original. */
     public function scopeWithoutReceiptContent($query)
     {
@@ -100,6 +122,16 @@ class MobileExpense extends Model
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    public function contractChange(): BelongsTo
+    {
+        return $this->belongsTo(ContractChange::class, 'contract_change_id');
+    }
+
+    public function canonicalExpense(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'canonical_expense_id');
     }
 
     public function preApproval(): BelongsTo

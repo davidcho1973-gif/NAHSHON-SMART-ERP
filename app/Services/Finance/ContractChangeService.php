@@ -7,6 +7,7 @@ use App\Models\ContractBoqLine;
 use App\Models\ContractChange;
 use App\Models\ContractChangeLine;
 use App\Models\IntelligentDocument;
+use App\Models\MobileExpense;
 use App\Models\ProjectContract;
 use App\Models\WorkSection;
 use App\Services\Admin\BillingAdminService;
@@ -51,6 +52,18 @@ class ContractChangeService
             if (! in_array($kind, ContractChange::KINDS, true)) {
                 throw new InvalidArgumentException('RFI 종류(추가·감액)를 고르세요.');
             }
+            $pricingModel = trim((string) ($input['pricingModel'] ?? ''));
+            if ($pricingModel !== '' && ! array_key_exists($pricingModel, ProjectContract::PRICING_MODEL_OPTIONS)) {
+                throw new InvalidArgumentException('추가공사 정산 유형을 확인하세요.');
+            }
+            $nteCap = $input['nteCapAmount'] ?? null;
+            if ($nteCap !== null && $nteCap !== '' && (! is_numeric($nteCap) || (float) $nteCap < 0)) {
+                throw new InvalidArgumentException('추가공사 상한액(NTE)은 0 이상 숫자로 입력하세요.');
+            }
+            $markup = $input['markupPercent'] ?? null;
+            if ($markup !== null && $markup !== '' && (! is_numeric($markup) || (float) $markup < 0 || (float) $markup > 200)) {
+                throw new InvalidArgumentException('추가공사 가산율(O&P)은 0~200 사이로 입력하세요.');
+            }
             $rfiNo = strtoupper(trim((string) ($input['rfiNo'] ?? '')));
             if (! preg_match('/^[A-Z0-9][A-Z0-9._-]{0,29}$/D', $rfiNo)) {
                 throw new InvalidArgumentException('RFI 번호는 영문·숫자·-·. 으로 30자 이내로 적으세요. 예) 003');
@@ -65,13 +78,16 @@ class ContractChangeService
             }
             $requestDoc = ! empty($input['requestDocumentId']) ? $this->document((int) $input['requestDocumentId'], $contract) : null;
 
-            return DB::transaction(function () use ($input, $section, $contract, $kind, $rfiNo, $title, $items, $requestDoc): array {
+            return DB::transaction(function () use ($input, $section, $contract, $kind, $pricingModel, $nteCap, $markup, $rfiNo, $title, $items, $requestDoc): array {
                 ProjectContract::whereKey($contract->id)->lockForUpdate()->firstOrFail();
                 if (ContractChange::where('project_contract_id', $contract->id)->where('rfi_no', $rfiNo)->where('kind', $kind)->exists()) {
                     throw new InvalidArgumentException('RFI '.$rfiNo.' ('.($kind === 'add' ? '추가' : '감액').')가 이미 있습니다.');
                 }
                 $change = ContractChange::create([
                     'project_contract_id' => $contract->id, 'work_section_id' => $section->id, 'rfi_no' => $rfiNo, 'kind' => $kind,
+                    'pricing_model' => $pricingModel !== '' ? $pricingModel : null,
+                    'nte_cap_amount' => ($nteCap !== null && $nteCap !== '') ? round((float) $nteCap, 2) : null,
+                    'markup_percent' => ($markup !== null && $markup !== '') ? round((float) $markup, 2) : null,
                     'title' => $title, 'status' => 'submitted', 'submitted_on' => $this->date($input['submittedOn'] ?? null),
                     'request_document_id' => $requestDoc?->id, 'note' => $this->optional($input['note'] ?? null),
                     'created_by' => auth()->id(),
@@ -304,14 +320,82 @@ class ContractChangeService
         }
     }
 
+    /**
+     * 추가공사(CO/RFI)에 실제 투입 경비를 연결한다.
+     *
+     * 승인 전 투입된 비용도 원가에는 남고 미승인 CO 비용으로 별도 집계되며,
+     * 계약액과 기성 청구는 원청 승인 전까지 절대 변하지 않는다.
+     *
+     * @param  array<string, mixed>  $input  expenseId, changeId (null to unlink)
+     * @return array<string, mixed>
+     */
+    public function linkExpense(array $input): array
+    {
+        return $this->respond(function () use ($input): array {
+            $expense = MobileExpense::find((int) ($input['expenseId'] ?? 0));
+            if (! $expense) {
+                throw new InvalidArgumentException('경비 기록을 찾을 수 없습니다.');
+            }
+            $changeId = ! empty($input['changeId']) ? (int) $input['changeId'] : null;
+            if ($changeId === null) {
+                if (! $this->billing->canManage()) {
+                    throw new InvalidArgumentException('추가공사 비용 연결 권한이 없습니다.');
+                }
+                $expense->forceFill(['contract_change_id' => null])->save();
+
+                return ['success' => true, 'expenseId' => $expense->id, 'changeId' => null];
+            }
+
+            $change = ContractChange::find($changeId);
+            if (! $change) {
+                throw new InvalidArgumentException('추가공사(RFI)를 찾을 수 없습니다.');
+            }
+            $contract = $this->accessibleContract($change->project_contract_id);
+            if ((int) $expense->site_id !== (int) $contract->site_id || (int) $expense->company_id !== (int) $contract->company_id) {
+                throw new InvalidArgumentException('같은 회사·같은 현장의 비용만 추가공사에 연결할 수 있습니다.');
+            }
+            if ($expense->status === 'rejected') {
+                throw new InvalidArgumentException('반려된 경비는 추가공사에 연결할 수 없습니다.');
+            }
+
+            return DB::transaction(function () use ($expense, $change): array {
+                $locked = MobileExpense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
+                $locked->forceFill(['contract_change_id' => $change->id])->save();
+
+                // If supporting proofs are linked to this canonical row, keep group attribution consistent.
+                if ($locked->cost_dedup_role !== MobileExpense::DEDUP_SUPPORTING) {
+                    MobileExpense::where('canonical_expense_id', $locked->id)
+                        ->update(['contract_change_id' => $change->id]);
+                }
+
+                return [
+                    'success' => true,
+                    'expenseId' => $locked->id,
+                    'changeId' => $change->id,
+                    'changeStatus' => $change->status,
+                ];
+            });
+        });
+    }
+
     // ── 공통 ─────────────────────────────────────────────────────────
 
     /** @return array<string, mixed> */
     private function row(ContractChange $c): array
     {
+        $incurredCost = round((float) MobileExpense::query()
+            ->canonicalCost()
+            ->where('contract_change_id', $c->id)
+            ->whereIn('status', ['pending', 'approved', 'paid'])
+            ->sum('amount'), 2);
+
         return [
             'id' => $c->id, 'rfiNo' => $c->rfi_no, 'kind' => $c->kind, 'title' => $c->title, 'status' => $c->status,
-            'amount' => (float) $c->amount, 'submittedOn' => $c->submitted_on?->toDateString(), 'decidedOn' => $c->decided_on?->toDateString(),
+            'pricingModel' => $c->pricing_model,
+            'nteCapAmount' => $c->nte_cap_amount !== null ? (float) $c->nte_cap_amount : null,
+            'markupPercent' => $c->markup_percent !== null ? (float) $c->markup_percent : null,
+            'amount' => (float) $c->amount, 'incurredCost' => $incurredCost,
+            'submittedOn' => $c->submitted_on?->toDateString(), 'decidedOn' => $c->decided_on?->toDateString(),
             'note' => $c->note, 'decisionNote' => $c->decision_note,
             'requestDocumentUrl' => $c->request_document_id ? route('document-intelligence.preview', ['document' => $c->request_document_id]) : null,
             'approvalDocumentUrl' => $c->approval_document_id ? route('document-intelligence.preview', ['document' => $c->approval_document_id]) : null,

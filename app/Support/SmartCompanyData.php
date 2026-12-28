@@ -67,6 +67,7 @@ use App\Services\Finance\ClaimEvidenceService;
 use App\Services\Finance\ClaimLineWorkspaceService;
 use App\Services\Finance\ClaimSourceImportService;
 use App\Services\Finance\ClaimSubmissionService;
+use App\Services\Finance\ClaimToCashControlService;
 use App\Services\Finance\ClaimWorklistService;
 use App\Services\Finance\ContractChangeService;
 use App\Services\Finance\ContractSheetImportService;
@@ -75,6 +76,7 @@ use App\Services\Finance\GcClaimWorkbookService;
 use App\Services\Finance\ProgressBillingDrafter;
 use App\Services\Finance\ReceiptClaimConnector;
 use App\Services\Finance\SiteCostLedger;
+use App\Services\Finance\TransactionCostDeduplicator;
 use App\Services\GeminiReceiptAnalyzer;
 use App\Services\Hr\GlobalHrService;
 use App\Services\IntegratedDocumentService;
@@ -395,15 +397,25 @@ class SmartCompanyData
             'api_getSiteCostReport' => app(SiteCostLedger::class)->report((int) ($args[0] ?? 0)),
             'api_getSiteCostLinks' => app(SiteCostLedger::class)->links((int) ($args[0] ?? 0)),
             'api_linkBoqToContractLine' => app(SiteCostLedger::class)->link(is_array($args[0] ?? null) ? $args[0] : []),
+            'api_getClaimToCashReport' => app(ClaimToCashControlService::class)->evaluateContract((int) ($args[0] ?? 0), (float) ($args[1] ?? 0)),
+            'api_syncDeferredReceiptClaims' => app(ClaimToCashControlService::class)->syncDeferredReceipts((int) ($args[0] ?? 0)),
+            'api_mergeDuplicateExpense' => app(TransactionCostDeduplicator::class)->linkAsSupportingEvidence(
+                (int) (($args[0]['canonicalExpenseId'] ?? 0)),
+                (int) (($args[0]['supportingExpenseId'] ?? 0)),
+                isset($args[0]['transactionGroupKey']) ? (string) $args[0]['transactionGroupKey'] : null,
+                isset($args[0]['note']) ? (string) $args[0]['note'] : null,
+            ),
             'api_linkReceiptLine' => app(ReceiptClaimConnector::class)->link(is_array($args[0] ?? null) ? $args[0] : []),
             'api_submitRfi' => app(ContractChangeService::class)->submit(is_array($args[0] ?? null) ? $args[0] : []),
             'api_decideRfi' => app(ContractChangeService::class)->decide(is_array($args[0] ?? null) ? $args[0] : []),
+            'api_linkExpenseToChange' => app(ContractChangeService::class)->linkExpense(is_array($args[0] ?? null) ? $args[0] : []),
             'api_previewContractSheet' => app(ContractSheetImportService::class)->preview((int) ($args[0] ?? 0)),
             'api_importContractSheet' => app(ContractSheetImportService::class)->import(is_array($args[0] ?? null) ? $args[0] : []),
             'api_importClaimSource' => app(ClaimSourceImportService::class)->import((int) ($args[0] ?? 0), is_array($args[1] ?? null) ? $args[1] : [], (int) ($args[2] ?? 0), (int) ($args[3] ?? 0)),
             'api_getBillings' => app(BillingAdminService::class)->getBillings((int) ($args[0] ?? 0)),
             'api_getBillingOptions' => app(BillingAdminService::class)->getBillingOptions(),
             'api_saveBilling' => app(BillingAdminService::class)->saveBilling(is_array($args[0] ?? null) ? $args[0] : []),
+            'api_updateCollectionFollowup' => app(BillingAdminService::class)->updateCollectionFollowup(is_array($args[0] ?? null) ? $args[0] : []),
             'api_draftBillingFromProgress' => app(ProgressBillingDrafter::class)->draft((int) ($args[0] ?? 0), isset($args[1]) ? (string) $args[1] : null),
             'api_setBillingStatus' => app(BillingAdminService::class)->setBillingStatus(is_array($args[0] ?? null) ? $args[0] : []),
             'api_deleteBilling' => app(BillingAdminService::class)->deleteBilling((int) ($args[0] ?? 0)),

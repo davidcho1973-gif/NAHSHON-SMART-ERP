@@ -59,6 +59,8 @@ class PayApplication extends Model
         'unconditional_waiver_on',
         'paid_at',
         'paid_by_user_id',
+        'collection_owner_user_id',
+        'next_collection_action_on',
         'intelligent_document_id',
         'source_ref',
         'notes',
@@ -91,6 +93,7 @@ class PayApplication extends Model
             'due_on' => 'date',
             'conditional_waiver_on' => 'date',
             'unconditional_waiver_on' => 'date',
+            'next_collection_action_on' => 'date',
             'this_period_amount' => 'decimal:2',
             'stored_materials_amount' => 'decimal:2',
             'previous_billed_amount' => 'decimal:2',
@@ -110,6 +113,11 @@ class PayApplication extends Model
     public function contract(): BelongsTo
     {
         return $this->belongsTo(ProjectContract::class, 'project_contract_id');
+    }
+
+    public function collectionOwner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'collection_owner_user_id');
     }
 
     /** 이 회차에 배정된 수금들 — 미배정(계약 직속) 입금은 여기에 나타나지 않는다. */

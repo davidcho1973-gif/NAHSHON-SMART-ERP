@@ -37,6 +37,14 @@ class ProjectContract extends Model
         'other' => 'Other / 기타',
     ];
 
+    public const PRICING_MODEL_OPTIONS = [
+        'lump_sum' => 'Lump Sum / 총액 정액',
+        'unit_price' => 'Unit Price / 단가 정산',
+        'time_and_material' => 'T&M / 실비 정산',
+        'gmp_nte' => 'GMP · T&M NTE / 상한 실비',
+        'milestone' => 'Milestone / 단계별 정산',
+    ];
+
     public const STATUS_OPTIONS = [
         'draft' => 'Draft / 작성 중',
         'under_review' => 'Under Review / 검토 중',
@@ -61,12 +69,14 @@ class ProjectContract extends Model
         'site_id',
         'project_id',
         'manager_employee_id',
+        'collection_owner_user_id',
         'internal_reference',
         'contract_number',
         'title',
         'direction',
         'counterparty_role',
         'contract_type',
+        'pricing_model',
         'status',
         'risk_level',
         'executed_on',
@@ -80,8 +90,10 @@ class ProjectContract extends Model
         'original_amount',
         'approved_change_amount',
         'current_amount',
+        'nte_cap_amount',
         'currency',
         'retainage_percent',
+        'markup_percent',
         'payment_terms',
         'insurance_required',
         'bond_required',
@@ -101,6 +113,9 @@ class ProjectContract extends Model
         static::creating(function (ProjectContract $contract): void {
             if (blank($contract->internal_reference)) {
                 $contract->internal_reference = static::nextInternalReference();
+            }
+            if (blank($contract->pricing_model)) {
+                $contract->pricing_model = 'lump_sum';
             }
         });
 
@@ -129,7 +144,9 @@ class ProjectContract extends Model
             'original_amount' => 'decimal:2',
             'approved_change_amount' => 'decimal:2',
             'current_amount' => 'decimal:2',
+            'nte_cap_amount' => 'decimal:2',
             'retainage_percent' => 'decimal:2',
+            'markup_percent' => 'decimal:2',
             'insurance_required' => 'boolean',
             'bond_required' => 'boolean',
             'prevailing_wage_required' => 'boolean',

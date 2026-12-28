@@ -5,7 +5,9 @@ namespace App\Services\Finance;
 use App\Models\BoqItem;
 use App\Models\ClaimWorkRecord;
 use App\Models\ContractBoqLine;
+use App\Models\ContractChange;
 use App\Models\MaterialReceiptLine;
+use App\Models\MobileExpense;
 use App\Models\Project;
 use App\Models\ProjectContract;
 use App\Models\User;
@@ -167,12 +169,43 @@ class SiteCostLedger
         $totals['margin'] = round($totals['earned'] - $totals['material'] - $totals['labor'], 2);
 
         $unlinked = $boq->whereNull('contract_boq_line_id');
+        $dedup = app(TransactionCostDeduplicator::class);
+        $projectCode = $contract->project_id ? Project::query()->whereKey($contract->project_id)->value('project_code') : null;
+        $poMetrics = $contract->site_id
+            ? $dedup->openPoCommitment((int) $contract->site_id, $contract->project_id, $projectCode)
+            : ['openPoCommitment' => 0.0, 'totalPoAmount' => 0.0, 'postedAgainstPo' => 0.0, 'openPoCount' => 0];
+        $canonicalExpenses = $contract->site_id
+            ? $dedup->canonicalCostTotal((int) $contract->site_id, $contract->project_id)
+            : 0.0;
+        $submittedChangeIds = ContractChange::query()
+            ->where('project_contract_id', $contract->id)
+            ->where('status', 'submitted')
+            ->pluck('id')->all();
+        $unapprovedCoCost = $submittedChangeIds !== []
+            ? round((float) MobileExpense::query()->canonicalCost()
+                ->whereIn('contract_change_id', $submittedChangeIds)
+                ->whereIn('status', ['pending', 'approved', 'paid'])
+                ->sum('amount'), 2)
+            : 0.0;
+        $approvedContract = round((float) ($contract->current_amount ?? $totals['contract']), 2);
+        $eacSummary = ClaimToCashControlService::calculateEac(
+            $approvedContract,
+            max($canonicalExpenses, round($totals['material'] + $totals['labor'], 2)),
+            $poMetrics['openPoCommitment'],
+            0.0,
+            $contract->markup_percent !== null ? (float) $contract->markup_percent : null,
+        );
 
         return [
             'success' => true,
             'contract' => $this->contractRow($contract),
             'rows' => $rows,
             'totals' => $totals,
+            'eac' => $eacSummary + [
+                'canonicalExpenseTotal' => $canonicalExpenses,
+                'unapprovedCoCost' => $unapprovedCoCost,
+                'openPoCount' => $poMetrics['openPoCount'],
+            ],
             'gaps' => [
                 'boqUnlinkedCount' => $unlinked->count(),
                 'boqUnlinkedAmount' => round((float) $unlinked->sum('amount'), 2),
