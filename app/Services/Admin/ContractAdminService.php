@@ -47,7 +47,7 @@ class ContractAdminService
      * @var array<int, string>
      */
     private const DB_DEFAULTED = [
-        'direction', 'contract_type', 'status', 'risk_level',
+        'direction', 'contract_type', 'pricing_model', 'status', 'risk_level',
         'renewal_notice_days', 'approved_change_amount', 'currency',
     ];
 
@@ -161,6 +161,8 @@ class ContractAdminService
                 $alerts[] = ['label' => '다음 조치', 'date' => $next, 'state' => $next < $today ? 'expired' : 'soon'];
             }
 
+            $pricingModel = (string) ($c->pricing_model ?: 'lump_sum');
+
             return [
                 'id' => $c->id,
                 'title' => $c->title,
@@ -170,6 +172,8 @@ class ContractAdminService
                 'directionLabel' => ProjectContract::DIRECTION_OPTIONS[$c->direction] ?? (string) $c->direction,
                 'contractType' => $c->contract_type,
                 'contractTypeLabel' => ProjectContract::TYPE_OPTIONS[$c->contract_type] ?? (string) $c->contract_type,
+                'pricingModel' => $pricingModel,
+                'pricingModelLabel' => ProjectContract::PRICING_MODEL_OPTIONS[$pricingModel] ?? $pricingModel,
                 'counterpartyRole' => $c->counterparty_role,
                 'counterparty' => $c->counterparty?->name,
                 'counterpartyId' => $c->counterparty_company_id,
@@ -180,6 +184,7 @@ class ContractAdminService
                 'projectId' => $c->project_id,
                 'project' => $c->project?->name,
                 'managerEmployeeId' => $c->manager_employee_id,
+                'collectionOwnerUserId' => $c->collection_owner_user_id,
                 'status' => $c->status,
                 'statusLabel' => ProjectContract::STATUS_OPTIONS[$c->status] ?? (string) $c->status,
                 'riskLevel' => $c->risk_level,
@@ -187,8 +192,10 @@ class ContractAdminService
                 'currentAmount' => $c->current_amount !== null ? (float) $c->current_amount : null,
                 'originalAmount' => $c->original_amount !== null ? (float) $c->original_amount : null,
                 'approvedChangeAmount' => $c->approved_change_amount !== null ? (float) $c->approved_change_amount : null,
+                'nteCapAmount' => $c->nte_cap_amount !== null ? (float) $c->nte_cap_amount : null,
                 'currency' => $c->currency ?: 'USD',
                 'retainagePercent' => $c->retainage_percent !== null ? (float) $c->retainage_percent : null,
+                'markupPercent' => $c->markup_percent !== null ? (float) $c->markup_percent : null,
                 'paymentTerms' => $c->payment_terms,
                 'claimProfile' => ContractClaimProfile::read($c),
                 'executedOn' => $c->executed_on?->toDateString(),
@@ -238,6 +245,7 @@ class ContractAdminService
             'directions' => $pairs(ProjectContract::DIRECTION_OPTIONS),
             'counterpartyRoles' => $pairs(ProjectContract::COUNTERPARTY_ROLE_OPTIONS),
             'contractTypes' => $pairs(ProjectContract::TYPE_OPTIONS),
+            'pricingModels' => $pairs(ProjectContract::PRICING_MODEL_OPTIONS),
             'statuses' => $pairs(ProjectContract::STATUS_OPTIONS),
             'risks' => $pairs(ProjectContract::RISK_OPTIONS),
             'documentTypes' => $pairs(ProjectContractDocument::TYPE_OPTIONS),
@@ -281,6 +289,7 @@ class ContractAdminService
             return ['success' => false, 'error' => '계약 상태·승인 금액 변경에는 승인 권한이 필요합니다.'];
         }
         $type = (string) ($input['contractType'] ?? '');
+        $pricingModel = trim((string) ($input['pricingModel'] ?? ''));
 
         $errors = [];
         if ($row && array_key_exists('internalReference', $input) && trim((string) $input['internalReference']) === '') {
@@ -297,6 +306,9 @@ class ContractAdminService
         }
         if ($type !== '' && ! array_key_exists($type, ProjectContract::TYPE_OPTIONS)) {
             $errors['contractType'] = '계약 종류를 선택하세요.';
+        }
+        if ($pricingModel !== '' && ! array_key_exists($pricingModel, ProjectContract::PRICING_MODEL_OPTIONS)) {
+            $errors['pricingModel'] = '계약 정산 유형을 선택하세요.';
         }
 
         $companyId = $this->intOrNull($input['companyId'] ?? null);
@@ -332,7 +344,8 @@ class ContractAdminService
 
         $nums = [];
         foreach (['originalAmount' => '계약 금액', 'approvedChangeAmount' => '승인된 변경 금액',
-            'currentAmount' => '현재 금액', 'retainagePercent' => '유보율'] as $k => $label) {
+            'currentAmount' => '현재 금액', 'nteCapAmount' => '상한액(NTE/GMP)',
+            'retainagePercent' => '유보율', 'markupPercent' => '가산율(O&P)'] as $k => $label) {
             $v = trim((string) ($input[$k] ?? ''));
             if ($v === '') {
                 $nums[$k] = null;
@@ -348,6 +361,12 @@ class ContractAdminService
         }
         if (($nums['retainagePercent'] ?? null) !== null && ($nums['retainagePercent'] < 0 || $nums['retainagePercent'] > 100)) {
             $errors['retainagePercent'] = '유보율은 0~100 사이여야 합니다.';
+        }
+        if (($nums['nteCapAmount'] ?? null) !== null && $nums['nteCapAmount'] < 0) {
+            $errors['nteCapAmount'] = '상한액(NTE/GMP)은 0 이상이어야 합니다.';
+        }
+        if (($nums['markupPercent'] ?? null) !== null && ($nums['markupPercent'] < 0 || $nums['markupPercent'] > 200)) {
+            $errors['markupPercent'] = '가산율(O&P)은 0~200 사이여야 합니다.';
         }
 
         if ($errors !== []) {
@@ -367,12 +386,14 @@ class ContractAdminService
             'site_id' => $this->intOrNull($input['siteId'] ?? null),
             'project_id' => $this->intOrNull($input['projectId'] ?? null),
             'manager_employee_id' => $this->intOrNull($input['managerEmployeeId'] ?? null),
+            'collection_owner_user_id' => $this->intOrNull($input['collectionOwnerUserId'] ?? null),
             'internal_reference' => trim((string) ($input['internalReference'] ?? '')) ?: null,
             'contract_number' => trim((string) ($input['contractNumber'] ?? '')) ?: null,
             'title' => mb_substr($title, 0, 255),
             'direction' => $direction,
             'counterparty_role' => (string) ($input['counterpartyRole'] ?? '') ?: null,
             'contract_type' => $type ?: null,
+            'pricing_model' => $pricingModel ?: null,
             'status' => $status,
             'risk_level' => (string) ($input['riskLevel'] ?? '') ?: null,
             'executed_on' => $dates['executedOn'],
@@ -386,8 +407,10 @@ class ContractAdminService
             'original_amount' => $nums['originalAmount'],
             'approved_change_amount' => $nums['approvedChangeAmount'],
             'current_amount' => $current,
+            'nte_cap_amount' => $nums['nteCapAmount'],
             'currency' => trim((string) ($input['currency'] ?? '')) ?: 'USD',
             'retainage_percent' => $nums['retainagePercent'],
+            'markup_percent' => $nums['markupPercent'],
             'payment_terms' => trim((string) ($input['paymentTerms'] ?? '')) ?: null,
             'insurance_required' => (bool) ($input['insuranceRequired'] ?? false),
             'bond_required' => (bool) ($input['bondRequired'] ?? false),

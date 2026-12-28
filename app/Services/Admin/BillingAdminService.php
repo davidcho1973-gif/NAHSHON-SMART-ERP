@@ -3,6 +3,7 @@
 namespace App\Services\Admin;
 
 use App\Models\BillingReceipt;
+use App\Models\ClaimSubmission;
 use App\Models\ContractBoqLine;
 use App\Models\PayApplication;
 use App\Models\ProjectContract;
@@ -10,7 +11,6 @@ use App\Models\User;
 use App\Services\Finance\BillingCalculator;
 use App\Services\Finance\ClaimEvidenceService;
 use App\Services\Finance\ClaimSubmissionService;
-use App\Models\ClaimSubmission;
 use App\Support\JobAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -217,6 +217,7 @@ class BillingAdminService
         $cumulative = 0.0;
         $rows = [];
 
+        $today = Carbon::today();
         foreach ($applications as $app) {
             $receipts = $app->receipts;
             $received = round((float) $receipts->sum(fn (BillingReceipt $r): float => (float) $r->amount), 2);
@@ -225,6 +226,13 @@ class BillingAdminService
             // 잔액은 승인 이후에만 의미가 있다 — 미승인 회차는 수금 기대액이 아직 없다
             $outstanding = $isBilled ? BillingCalculator::outstanding($expected, $receipts->all()) : null;
             $disputed = BillingCalculator::disputedDeductions($receipts->all());
+            $shortfall = ($app->approved_amount !== null && (float) $app->amount_due > (float) $app->approved_amount + 0.004)
+                ? round((float) $app->amount_due - (float) $app->approved_amount, 2)
+                : 0.0;
+            $overdueDays = ($app->status === 'approved' && $outstanding !== null && ! BillingCalculator::isSettled($outstanding)
+                && $app->due_on && $app->due_on->lt($today))
+                ? (int) $app->due_on->diffInDays($today)
+                : 0;
 
             if ($isBilled) {
                 $billedTotal += $expected;
@@ -253,6 +261,7 @@ class BillingAdminService
                 'submittedOn' => $app->submitted_on?->toDateString(),
                 'approvedOn' => $app->approved_on?->toDateString(),
                 'dueOn' => $app->due_on?->toDateString(),
+                'overdueDays' => $overdueDays,
                 'thisPeriodAmount' => (float) $app->this_period_amount,
                 'storedMaterialsAmount' => (float) $app->stored_materials_amount,
                 'previousBilledAmount' => (float) $app->previous_billed_amount,
@@ -264,11 +273,14 @@ class BillingAdminService
                 'previousCertificates' => (float) $app->previous_certificates,
                 'amountDue' => (float) $app->amount_due,
                 'approvedAmount' => $app->approved_amount !== null ? (float) $app->approved_amount : null,
+                'shortfallAmount' => $shortfall,
                 'expectedAmount' => $expected,
                 'receivedTotal' => $received,
                 'outstanding' => $outstanding,
                 'disputedDeductions' => $disputed,
                 'paidAt' => $app->paid_at?->toDateTimeString(),
+                'collectionOwnerUserId' => $app->collection_owner_user_id ?: $contract->collection_owner_user_id,
+                'nextCollectionActionOn' => $app->next_collection_action_on?->toDateString(),
                 'conditionalWaiverOn' => $app->conditional_waiver_on?->toDateString(),
                 'unconditionalWaiverOn' => $app->unconditional_waiver_on?->toDateString(),
                 'notes' => $app->notes,
@@ -291,6 +303,8 @@ class BillingAdminService
             ->get()
             ->map(fn (BillingReceipt $r): array => $this->receiptRow($r))->values()->all();
 
+        $pricingModel = (string) ($contract->pricing_model ?: 'lump_sum');
+
         return [
             'success' => true,
             'contract' => [
@@ -298,6 +312,10 @@ class BillingAdminService
                 'title' => $contract->title,
                 'contractNumber' => $contract->contract_number,
                 'internalReference' => $contract->internal_reference,
+                'pricingModel' => $pricingModel,
+                'pricingModelLabel' => ProjectContract::PRICING_MODEL_OPTIONS[$pricingModel] ?? $pricingModel,
+                'nteCapAmount' => $contract->nte_cap_amount !== null ? (float) $contract->nte_cap_amount : null,
+                'markupPercent' => $contract->markup_percent !== null ? (float) $contract->markup_percent : null,
                 'counterparty' => $contract->counterparty?->name,
                 'status' => $contract->status,
                 'statusLabel' => ProjectContract::STATUS_OPTIONS[$contract->status] ?? (string) $contract->status,
@@ -319,6 +337,51 @@ class BillingAdminService
             'rows' => $rows,
             'unassignedReceipts' => $unassignedReceipts,
             'canManage' => $this->canManage(),
+        ];
+    }
+
+    /**
+     * 연체 미수금 담당자·다음 조치일 갱신 — 승인 이후에도 수금 추적은 갱신할 수 있다.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function updateCollectionFollowup(array $input): array
+    {
+        if (! $this->canManage()) {
+            return ['success' => false, 'error' => '수금 추적 수정 권한이 없습니다.'];
+        }
+        $app = $this->findAccessibleApplication((int) ($input['id'] ?? $input['payApplicationId'] ?? 0));
+        if (! $app) {
+            return ['success' => false, 'error' => '기성 회차를 찾을 수 없습니다.'];
+        }
+
+        $ownerId = $this->intOrNull($input['collectionOwnerUserId'] ?? null);
+        if ($ownerId !== null && ! User::query()->whereKey($ownerId)->where('account_status', 'active')->exists()) {
+            return ['success' => false, 'error' => '활성 상태인 담당자를 선택하세요.'];
+        }
+
+        $nextDate = trim((string) ($input['nextCollectionActionOn'] ?? ''));
+        if ($nextDate !== '') {
+            try {
+                $nextDate = Carbon::parse($nextDate)->toDateString();
+            } catch (\Throwable) {
+                return ['success' => false, 'error' => '다음 조치일 형식을 확인하세요(YYYY-MM-DD).'];
+            }
+        } else {
+            $nextDate = null;
+        }
+
+        $app->forceFill([
+            'collection_owner_user_id' => $ownerId,
+            'next_collection_action_on' => $nextDate,
+        ])->save();
+
+        return [
+            'success' => true,
+            'id' => $app->id,
+            'collectionOwnerUserId' => $app->collection_owner_user_id,
+            'nextCollectionActionOn' => $app->next_collection_action_on?->toDateString(),
         ];
     }
 

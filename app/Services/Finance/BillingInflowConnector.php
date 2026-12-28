@@ -130,7 +130,11 @@ class BillingInflowConnector
     }
 
     /**
-     * 문서 → 수주 계약. 유일할 때만 — 프로젝트 우선, 다음 현장.
+     * 문서 → 수주 계약.
+     *
+     * 현장에 수주 계약이 여러 건 있어도 문서 제목·원문에 계약번호(contract_number)나
+     * 내부 관리번호(internal_reference)가 유일하게 일치하면 특정한다. 그 외에는
+     * 프로젝트 우선, 다음 현장 순으로 유일할 때만 연결한다(애매하면 연결 금지).
      */
     private function contractFor(IntelligentDocument $document): ?ProjectContract
     {
@@ -138,6 +142,34 @@ class BillingInflowConnector
             ->where('direction', 'receivable')
             ->whereIn('status', ['active', 'suspended', 'completed', 'expired']);
 
+        // 1) Multi-contract site disambiguation via explicit contract number / internal reference.
+        $haystack = mb_strtoupper(implode(' ', array_filter([
+            (string) $document->title,
+            (string) $document->original_file_name,
+            (string) data_get($document->ai_payload, 'money.purpose', ''),
+            (string) data_get($document->ai_payload, 'summary', ''),
+        ])));
+        if ($haystack !== '' && ($document->site_id || $document->project_id)) {
+            $scoped = (clone $base)
+                ->when($document->project_id, fn ($q) => $q->where('project_id', $document->project_id))
+                ->when(! $document->project_id && $document->site_id, fn ($q) => $q->where('site_id', $document->site_id))
+                ->get();
+            $explicit = $scoped->filter(function (ProjectContract $c) use ($haystack): bool {
+                foreach ([$c->contract_number, $c->internal_reference] as $ref) {
+                    $token = mb_strtoupper(trim((string) $ref));
+                    if (mb_strlen($token) >= 4 && str_contains($haystack, $token)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            });
+            if ($explicit->count() === 1) {
+                return $explicit->first();
+            }
+        }
+
+        // 2) Fallback: unique contract by project_id, then site_id.
         foreach ([
             ['project_id', $document->project_id],
             ['site_id', $document->site_id],
