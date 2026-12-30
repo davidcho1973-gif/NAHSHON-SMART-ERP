@@ -18,7 +18,7 @@
         "laravel/passport": "^13.8.0",
         "laravel/tinker": "^3.0",
         "league/flysystem-aws-s3-v3": "^3.35",
-        "livewire/livewire": "^4.3",
+        "livewire/livewire": "^4.4.14",
         "minishlink/web-push": "^11.0",
         "openspout/openspout": "^4.32",
         "phpoffice/phpspreadsheet": "^5.9",
